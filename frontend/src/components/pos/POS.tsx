@@ -16,6 +16,7 @@
  */
 
 import Sentences from '../shared/Sentences.tsx'
+import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import { Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react'
 import { flushSync } from 'react-dom'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
@@ -1199,9 +1200,7 @@ export default function POS() {
 // Autocomplete suggestions (UI-level, not per-order)
   const [customerSuggestions,  setCustomerSuggestions]  = useState<CustomerRecord[]>([])
   const [customerResultsQuery, setCustomerResultsQuery] = useState('')
-  const [deliverySuggestions,  setDeliverySuggestions]  = useState<DeliveryContactRecord[]>([])
   const [showCustomerDrop,     setShowCustomerDrop]     = useState(false)
-  const [showDeliveryDrop,     setShowDeliveryDrop]     = useState(false)
 
 // Inline quick-add modals
   const [showAddCustomer,  setShowAddCustomer]  = useState(false)
@@ -2077,21 +2076,6 @@ export default function POS() {
     setShowCustomerDrop(true)
   }
 
-// Delivery autocomplete
-  useEffect(() => {
-    const q = (active?.deliverySearch || '').toLowerCase().trim()
-    if (!q) { setDeliverySuggestions([]); return }
-    setDeliverySuggestions(
-      deliveryContacts
-        .filter(d =>
-          d.name.toLowerCase().includes(q) ||
-          (d.phone || '').includes(q) ||
-          (d.area  || '').toLowerCase().includes(q)
-        )
-        .slice(0, LAYOUT.AUTOCOMPLETE_MAX_RESULTS)
-    )
-  }, [active?.deliverySearch, deliveryContacts])
-
   useEffect(() => {
     if (!isActive) {
       invalidateTrackedRequest(membershipRequestRef)
@@ -2307,8 +2291,6 @@ export default function POS() {
 // Delivery actions
   const selectDelivery = (d: DeliveryContactRecord) => {
     patchActive({ selectedDelivery: d, deliverySearch: d.name })
-    setDeliverySuggestions([])
-    setShowDeliveryDrop(false)
   }
   const clearDelivery = () => patchActive({ selectedDelivery: null, deliverySearch: '', deliveryActualCostUsd: '' })
 
@@ -4577,23 +4559,12 @@ export default function POS() {
                       </div>
                     </div>
                     <div className="flex items-start gap-2">
-                      <div className="relative min-w-0 flex-1">
+                      <div className="flex min-w-0 flex-1 items-center gap-1">
                         <label htmlFor="pos-delivery-search" className="sr-only">{t('search')}</label>
-                        <input id="pos-delivery-search" name="pos_delivery_search" autoComplete="name" className="input text-xs py-1.5 pr-8" placeholder={`${t('search')}...`} value={active.deliverySearch || ''}
-                          onChange={e => { patchActive({ deliverySearch: e.target.value }); setShowDeliveryDrop(true) }}
-                          onFocus={() => setShowDeliveryDrop(true)} />
-                        {active.deliverySearch && <button className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500" onClick={clearDelivery}>{t('clear')||'Clear'}</button>}
-                        {showDeliveryDrop && deliverySuggestions.length > 0 && (
-                          <div className="absolute top-full left-0 right-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg z-20 max-h-32 overflow-auto mt-0.5">
-                            {deliverySuggestions.map(d => (
-                              <button key={d.id} className="w-full text-left px-3 py-2 hover:bg-orange-50 dark:hover:bg-orange-900/20 text-xs" onClick={() => selectDelivery(d)}>
-                                <span className="font-medium text-gray-900 dark:text-white">{d.name}</span>
-                                {d.phone && <span className="text-gray-400 ml-2">{d.phone}</span>}
-                                {d.area  && <span className="text-orange-500 ml-2 text-[10px]">{d.area}</span>}
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                        <SuggestionTextInput id="pos-delivery-search" name="pos_delivery_search" className="min-w-0 flex-1" inputClassName="input w-full text-xs py-1.5" ariaLabel={t('search')} placeholder={`${t('search')}...`} value={active.deliverySearch || ''}
+                          options={deliveryContacts.map(d => ({ value: d.name, key: String(d.id), meta: [d.phone, d.area].filter(Boolean).join(' · '), selected: String(active.selectedDelivery?.id ?? '') === String(d.id), payload: d }))}
+                          onChange={(value, option) => { if (option) selectDelivery(option.payload as DeliveryContactRecord); else patchActive({ deliverySearch: value }) }} />
+                        {active.deliverySearch && <button type="button" className="shrink-0 min-h-11 px-1 text-xs text-gray-400 hover:text-red-500" onClick={clearDelivery}>{t('clear')||'Clear'}</button>}
                       </div>
                       <div className="relative w-24 flex-shrink-0">
                         <label htmlFor="pos-delivery-fee-usd" className="sr-only">{t('delivery_fee')||'Delivery fee'}</label>
@@ -4679,9 +4650,6 @@ export default function POS() {
                   <div className="text-xs text-gray-500 font-medium">{t('payment_methods') || 'Payment methods'}</div>
                   <button type="button" className="whitespace-nowrap text-xs text-blue-600 hover:underline" onClick={addPaymentDetail}>+ {t('add_payment_method') || 'Add payment method'}</button>
                 </div>
-                <datalist id="pos-payment-method-options">
-                  {posPaymentMethods.map((method) => <option key={method} value={method} />)}
-                </datalist>
                 <div className="mt-1.5 space-y-1.5">
                   {/* Method column narrowed (a method name is short); the
                       amount inputs take the freed room (user, Aug 28). */}
@@ -4689,15 +4657,16 @@ export default function POS() {
                     // Inputs minimized further (user screenshot, Part 388):
                     // shorter boxes (py-1), narrower method column -- the
                     // whole row stays ONE line.
-                    <div key={detail.id} className="grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)_minmax(0,1fr)_auto] gap-1">
-                      <input
-                        aria-label={`${t('payment_method') || 'Payment method'} ${index + 1}`}
-                        className="input min-w-0 py-1 text-xs"
-                        list="pos-payment-method-options"
+                    <div key={detail.id} className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_minmax(0,1fr)_auto] gap-1">
+                      <SuggestionTextInput
+                        id={`pos-payment-method-${detail.id}`}
+                        ariaLabel={`${t('payment_method') || 'Payment method'} ${index + 1}`}
+                        className="min-w-0"
+                        inputClassName="input w-full min-w-0 py-1 text-xs"
+                        options={posPaymentMethods}
                         value={detail.method}
-                        onChange={(event) => updatePaymentDetail(detail.id, { method: event.target.value })}
+                        onChange={(method) => updatePaymentDetail(detail.id, { method })}
                         placeholder={t('payment_method_placeholder') || 'Payment method'}
-                        autoComplete="off"
                       />
                       <div className="relative"><span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 text-xs pointer-events-none">{usdSymbol}</span><input aria-label={`${t('amount_paid') || 'Amount paid'} USD ${index + 1}`} className="input w-full py-1 pl-5 text-xs" type="number" step="any" placeholder="0.00" value={detail.usd} onChange={(event) => updatePaymentDetail(detail.id, { usd: event.target.value })} autoComplete="off" /></div>
                       <div className="relative"><input aria-label={`${t('amount_paid') || 'Amount paid'} KHR ${index + 1}`} aria-invalid={rielCashInvalidIds.has(detail.id) || undefined} className="input w-full py-1 pr-5 text-xs" type="number" step="any" placeholder="0" value={detail.khr} onChange={(event) => updatePaymentDetail(detail.id, { khr: event.target.value })} autoComplete="off" /><span className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 text-xs pointer-events-none">{khrSymbol}</span></div>

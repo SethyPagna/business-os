@@ -5882,6 +5882,7 @@
   "show_emojis_receipt_desc": "ប្ដូររូបតំណាង (📞 🚚 🏷 ។ល។)",
   "show_footer": "បង្ហាញសារបិទ",
   "show_less": "បង្ហាញតិច",
+  "show_choices": "បង្ហាញជម្រើស",
   "show_more": "បង្ហាញបន្ថែម",
   "show_n_more": "បង្ហាញ {n} ទៀត",
   "search_results_shown": "{shown} នៃ {total}",

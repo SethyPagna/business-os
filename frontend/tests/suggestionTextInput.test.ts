@@ -172,8 +172,8 @@ check('the shared supplier picker delegates to the same control (one implementat
 })
 
 check('the control opens on focus AND on typing, and floats above the form', () => {
-  assert.match(component, /onFocus=\{\(\) => \{ setOpen\(true\); requestOptions\(\) \}\}/, 'focus opens the list')
-  assert.match(component, /onChange=\{\(event\) => \{ onChange\(event\.target\.value\); setOpen\(true\)/, 'typing opens the list')
+  assert.match(component, /onFocus=\{openList\}/, 'focus opens the list')
+  assert.match(component, /onChange=\{\(event\) => \{ onChange\(event\.target\.value\); setTyped\(true\); setOpen\(true\)/, 'typing opens the list')
   assert.match(component, /\{listOpen \? createPortal\([\s\S]*position: 'fixed'[\s\S]*zIndex: 10000[\s\S]*document\.body,\s*\) : null\}/, 'the list stands on the page itself: it never pushes the form down, and no button or window lies over it (owner, 30 Dec)')
   assert.match(component, /placeList\(fieldRef\.current\.getBoundingClientRect\(\), [^)]+, 224\)/, 'under the field or above it, never taller than the room there')
 })

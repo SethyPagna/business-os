@@ -126,7 +126,7 @@ runTest('reference managers preview exact impact and keep custom return entry av
   assert.match(returnReasonManagerSource, /scope: replaceLinked \? 'linked' : 'presets_only'/)
   assert.match(newReturnSource, /useReturnReasonPresets\(t\)/)
   assert.match(editReturnSource, /useReturnReasonPresets\(t\)/)
-  assert.match(supplierReturnSource, /list="supplier-return-reason-presets"/)
+  assert.match(supplierReturnSource, /<SuggestionTextInput id="supplier-return-reason"[^>]*options=\{returnReasonPresets\.supplier\}/)
   assert.match(supplierReturnSource, /Choose a saved reason or type your own/)
   assert.match(expenseLabelManagerSource, /getFeeLabelImpact/)
   assert.match(expenseLabelManagerSource, /replaceFeeLabel/)

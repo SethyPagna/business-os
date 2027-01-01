@@ -238,7 +238,7 @@ export default function NotesPage() {
                       type="button"
                       onClick={() => handleTogglePin(note)}
                       aria-label={note.pinned ? (t('notes_unpin') || 'Unpin') : (t('notes_pin') || 'Pin')}
-                      className="shrink-0 rounded-full p-1 text-slate-300 opacity-0 hover:bg-slate-100 hover:text-slate-500 group-hover:opacity-100 dark:hover:bg-slate-700"
+                      className="shrink-0 rounded-full p-1 text-slate-300 opacity-0 hover:bg-slate-100 hover:text-slate-500 group-hover:opacity-100 dark:hover:bg-slate-700 [@media(hover:none)]:opacity-100"
                     >
                       {note.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
                     </button>
@@ -247,7 +247,7 @@ export default function NotesPage() {
                       onClick={() => deleteHere(note)}
                       disabled={busy}
                       aria-label={t('delete') || 'Delete'}
-                      className="shrink-0 rounded-full p-1 text-slate-300 opacity-0 hover:bg-red-50 hover:text-red-500 disabled:opacity-50 group-hover:opacity-100 dark:hover:bg-red-950"
+                      className="shrink-0 rounded-full p-1 text-slate-300 opacity-0 hover:bg-red-50 hover:text-red-500 disabled:opacity-50 group-hover:opacity-100 dark:hover:bg-red-950 [@media(hover:none)]:opacity-100"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

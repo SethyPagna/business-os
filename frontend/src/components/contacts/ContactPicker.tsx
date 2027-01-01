@@ -7,6 +7,7 @@ import { onVisibleAreaChange, visibleArea } from '../../utils/useVisualViewportI
 import { nextSuggestionIndex } from '../../utils/suggestionMatching.ts'
 import { useApp } from '../../AppContext.tsx'
 import { shownOfText } from './NamePickList.tsx'
+import FieldArrow from '../shared/FieldArrow.tsx'
 
 // Generic contact shape this picker needs -- customers/suppliers/delivery
 // contacts all satisfy this already (see CustomerRow/SupplierRow/
@@ -204,7 +205,9 @@ export default function ContactPicker({
           id={id}
           type="text"
           autoComplete="off"
-          className="input w-full pl-8 pr-7 text-sm"
+          className="input suggest-input w-full pl-8 pr-7 text-sm"
+          data-arrow={contacts.length ? (selected || query ? '2' : '') : undefined}
+          onClick={() => { if (!open) { setOpen(true); setTimeout(reposition, 0) } }}
           placeholder={placeholder || 'Search by name or phone'}
           role="combobox"
           aria-expanded={open}
@@ -222,11 +225,23 @@ export default function ContactPicker({
           <button
             type="button"
             onClick={clear}
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500"
+            className={`absolute top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500 ${contacts.length ? 'right-9 z-10' : 'right-2'}`}
             aria-label={t('clear_selection') || 'Clear selection'}
           >
             <X className="h-3.5 w-3.5" />
           </button>
+        ) : null}
+        {!disabled && contacts.length ? (
+          <FieldArrow
+            open={open}
+            controls={listId}
+            onToggle={() => {
+              if (open) { setOpen(false); return }
+              inputRef.current?.focus()
+              setOpen(true)
+              setTimeout(reposition, 0)
+            }}
+          />
         ) : null}
       </div>
 
@@ -254,6 +269,7 @@ export default function ContactPicker({
             >
               <span className="min-w-0 flex-1 detail-scroll-text font-medium">{contact.name || `#${contact.id}`}</span>
               {contact.phone ? <span className="shrink-0 text-xs text-gray-400">{contact.phone}</span> : null}
+              {String(contact.id) === String(value ?? '') ? <span aria-hidden="true" className="shrink-0 text-xs text-blue-500">✓</span> : null}
             </button>
           ))}
           {matching > results.length ? <p className="px-3 py-1.5 text-xs text-gray-500 dark:text-gray-400">{shownOfText(t, results.length, matching)}</p> : null}
