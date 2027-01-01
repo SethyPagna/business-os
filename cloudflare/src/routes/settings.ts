@@ -344,6 +344,8 @@ type PaymentMethodImpactSummary = {
   sourceVariants: string[]
   identityVariants: string[]
   variantLimitExceeded: boolean
+  /** A sale already names the target. */
+  targetUsed: boolean
 }
 
 const PAYMENT_SUMMARY_SOURCE_MATCH_SQL = `EXISTS(
@@ -374,7 +376,7 @@ const VALID_PAYMENT_DETAILS_SQL = `(
 )`
 
 // An exchange refund credit row keeps the method it was booked under when a rename would change its drawer kind (the drawer reads the credit
-// by its own method). When the kind is kept (@renameCredits=1) it is the same method under a new name, so it is renamed with the rest. Appended to every row test below that decides what a rename rewrites or counts (alias `detail`).
+// by its own method). When the kind is kept (@renameCredits=1; since 1 Jan 2027 every rename that is allowed keeps it) it is the same method under a new name, so it is renamed with the rest. Appended to every row test below that decides what a rename rewrites or counts (alias `detail`).
 const REFUND_CREDIT_UNTOUCHED_SQL = `AND (@renameCredits=1 OR json_extract(detail.value,'$.refund_credit') IS NOT 1)`
 
 const PAYMENT_DETAILS_RENAME_SQL = `(
@@ -484,7 +486,7 @@ const PAYMENT_METHOD_MALFORMED_RELEVANT_SQL = `(
   )
 )`
 
-// The refunds that name the method (returns.refund_payments). Whether a part was cash is stored in the part, so a rename moves no money between drawer and bank.
+// The refunds that name the method (returns.refund_payments). Whether a part was cash is stored in the part, so the kind of the new name does not reach it.
 const refundPartNamedSql = (names: string) => `lower(trim(COALESCE(json_extract(part.value,'$.method'),''))) IN (${names})`
 const REFUND_RENAME_WHERE = `r.refund_payments IS NOT NULL AND EXISTS(SELECT 1 FROM json_each(r.refund_payments) part
   WHERE ${refundPartNamedSql('lower(@from)')} AND trim(json_extract(part.value,'$.method'))<>@target)`
@@ -567,6 +569,31 @@ function renameKeepsDrawerKind(setting: PaymentMethodSettingSnapshot, from: stri
   return resolvePaymentMethodKind(from, kinds) === resolvePaymentMethodKind(to, kinds)
 }
 
+/**
+ * Past sales are judged by the name of their method, so a rename into a method of the other drawer kind would move their money between drawer and bank,
+ * in closed shifts too. Where the new name is in use (in the list or on a sale) it is refused; where it is free it takes over the kind (kindsAfterRename).
+ */
+function renameKindRefusal(setting: PaymentMethodSettingSnapshot, from: string, to: string, usedBySales: boolean) {
+  const target = paymentMethodKey(to)
+  if (paymentMethodKey(from) === target || renameKeepsDrawerKind(setting, from, to)) return null
+  if (!usedBySales && !setting.methods.some((method) => paymentMethodKey(method) === target)) return null
+  return { error: 'Cash cannot be merged with a method that is not cash: use the right one for new sales, past sales keep theirs.', code: 'payment_method_kind_differs' }
+}
+
+/**
+ * The stored kinds after an allowed rename, or null when they stay. A new name of the other kind takes the old kind along when past sales take the name, or
+ * when the kind was stored. A name that no sale keeps loses its stored kind, so a method added under it later starts clean.
+ */
+function kindsAfterRename(setting: PaymentMethodSettingSnapshot, from: string, to: string, linked: boolean): string | null {
+  const source = paymentMethodKey(from), target = paymentMethodKey(to)
+  const before = parsePaymentMethodKinds(setting.kindsRaw)
+  if (source === target || (!linked && !before[source])) return null
+  const after = { ...before }
+  if (linked) delete after[source]
+  if (!renameKeepsDrawerKind(setting, from, to)) after[target] = resolvePaymentMethodKind(from, before)
+  return JSON.stringify(after) === JSON.stringify(before) ? null : JSON.stringify(after)
+}
+
 async function loadPaymentMethodCandidates(
   env: Env,
   from: string,
@@ -589,6 +616,7 @@ async function loadPaymentMethodCandidates(
     sourceVariants: [],
     identityVariants: [],
     variantLimitExceeded: false,
+    targetUsed: false,
   }
   // One D1 call per page (planTier.ts paymentMethodScanPageSize). Keyset on the
   // unique sales.id, so a page edge never splits a sale; only the three columns
@@ -624,6 +652,7 @@ async function loadPaymentMethodCandidates(
             sourceVariants.add(label)
           }
         } else if (key === target) {
+          summary.targetUsed = true
           identityVariants.add(label)
         }
       }
@@ -730,10 +759,12 @@ app.get('/payment-methods/impact', async (c) => {
   if (!setting) {
     return c.json({ error: 'Configured payment methods are unreadable. Repair them before renaming a method.', code: 'invalid_payment_methods_setting' }, 409)
   }
-  const impact = await loadPaymentMethodCandidates(c.env, from, to, renameKeepsDrawerKind(setting, from, to))
+  const impact = await loadPaymentMethodCandidates(c.env, from, to, true)
   if (impact.variantLimitExceeded) {
     return c.json({ error: 'Too many distinct historical spellings match this payment method. Repair the labels before renaming it.', code: 'payment_method_variant_limit' }, 409)
   }
+  const kindRefused = renameKindRefusal(setting, from, to, impact.targetUsed)
+  if (kindRefused) return c.json(kindRefused, 409)
   const refunds = Number((await getDb(c.env).prepare(`SELECT ${REFUND_RENAME_COUNT_SQL} AS refunds`).get<{ refunds: number }>({ from, target: to }))?.refunds || 0)
   const sourceKey = paymentMethodKey(from)
   const targetKey = paymentMethodKey(to)
@@ -832,10 +863,12 @@ app.post('/payment-methods/replace', async (c) => {
     ? await db.prepare('SELECT COALESCE(SUM(revision),0) AS revision_sum FROM sale_write_revisions').get<{ revision_sum: number }>()
     : null
   const expectedSaleRevisionSum = Number(saleRevisionRow?.revision_sum || 0)
-  const impact = await loadPaymentMethodCandidates(c.env, from, to, renameKeepsDrawerKind(setting, from, to))
+  const impact = await loadPaymentMethodCandidates(c.env, from, to, true)
   if (impact.variantLimitExceeded) {
     return c.json({ error: 'Too many distinct historical spellings match this payment method. Repair the labels before renaming it.', code: 'payment_method_variant_limit' }, 409)
   }
+  const kindRefused = renameKindRefusal(setting, from, to, impact.targetUsed)
+  if (kindRefused) return c.json(kindRefused, 409)
   if (scope === 'linked' && impact.malformedSales > 0) {
     return c.json({
       error: `${impact.malformedSales} linked sale${impact.malformedSales === 1 ? '' : 's'} have unreadable payment allocations. Repair them before renaming this method.`,
@@ -848,7 +881,8 @@ app.post('/payment-methods/replace', async (c) => {
   const stamp = new Date().toISOString()
   const operationId = crypto.randomUUID()
   const nextRaw = JSON.stringify(next)
-  const renameCredits = renameKeepsDrawerKind(setting, from, to) ? 1 : 0
+  const renameCredits = 1
+  const nextKinds = kindsAfterRename(setting, from, to, scope === 'linked')
   const sourceVariants = JSON.stringify(impact.sourceVariants)
   const identityVariants = JSON.stringify(impact.identityVariants)
   // The configured-methods before/after already existed, but only nested in
@@ -874,10 +908,11 @@ app.post('/payment-methods/replace', async (c) => {
       sql: `INSERT INTO sale_mutation_guards(id,guard_value)
             SELECT 1,CASE WHEN
               EXISTS(SELECT 1 FROM settings WHERE key='pos_payment_methods' AND value=@expectedRaw)
+              AND (SELECT value FROM settings WHERE key='${PAYMENT_METHOD_KINDS_SETTING}') IS @expectedKinds
               ${scope === 'linked' ? `AND COALESCE((SELECT SUM(revision) FROM sale_write_revisions),0)=@expectedSaleRevisionSum
               AND NOT EXISTS(SELECT 1 FROM sales s WHERE ${PAYMENT_METHOD_MALFORMED_RELEVANT_SQL})` : ''}
             THEN 1 ELSE 0 END`,
-      params: { expectedRaw: setting.raw, expectedSaleRevisionSum, sourceVariants, identityVariants, renameCredits },
+      params: { expectedRaw: setting.raw, expectedKinds: setting.kindsRaw, expectedSaleRevisionSum, sourceVariants, identityVariants, renameCredits },
     },
     {
       sql: `INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,old_value,new_value,device_name,device_tz,created_at)
@@ -896,6 +931,13 @@ app.post('/payment-methods/replace', async (c) => {
       params: { value: nextRaw, stamp },
     },
   ]
+  if (nextKinds !== null) {
+    statements.push({
+      sql: `INSERT INTO settings(key,value,updated_at) VALUES('${PAYMENT_METHOD_KINDS_SETTING}',@value,@stamp)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`,
+      params: { value: nextKinds, stamp },
+    })
+  }
   if (scope === 'linked') {
     statements.push({
       sql: `UPDATE sales AS s SET

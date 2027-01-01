@@ -1894,7 +1894,7 @@ assert.match(
 )
 assert.match(
   newReturnModal,
-  /function loadSalesTransport\(\): Promise<SalesTransportModule>[\s\S]*import\('\.\.\/\.\.\/api\/salesTransport\.ts'\)[\s\S]*async function loadSaleById\(saleId: number \| string\): Promise<SaleRow \| null>[\s\S]*getSales\(\{ id: saleId \}\)/,
+  /function loadSalesTransport\(\): Promise<SalesTransportModule>[\s\S]*import\('\.\.\/\.\.\/api\/salesTransport\.ts'\)[\s\S]*async function loadSaleById\(saleId: number \| string, fresh = false\): Promise<SaleRow \| null>[\s\S]*getSales\(\{ id: saleId \}, \{ fresh \}\)/,
   'customer return sale read should use the focused sales transport, by exact id, instead of the broad API registry',
 )
 assert.match(

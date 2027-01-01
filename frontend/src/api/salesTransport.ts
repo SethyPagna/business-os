@@ -15,7 +15,7 @@ import { stampOfflineSaleOwner } from './offlineQueueOwnership.ts'
 type SalePayload = Record<string, unknown>
 type ResultRecord = Record<string, unknown>
 type AttemptedError = Error & { attempted?: unknown }
-export type SalesReadOptions = { signal?: AbortSignal; timeoutMs?: number }
+export type SalesReadOptions = { signal?: AbortSignal; timeoutMs?: number; /** Ask the Worker, not the answer read a moment ago. */ fresh?: boolean }
 export const SALES_LIST_REQUEST_TIMEOUT_MS = 20_000
 
 function encodeId(id: number | string): string {
@@ -145,6 +145,7 @@ export function getSales(params: QueryParams = {}, options: SalesReadOptions = {
       // abort its own still-running background request in `finally`.
       staleWhileRevalidate: false,
       retryTimedOutRead: false,
+      bypassCache: options.fresh === true,
       signal: options.signal,
     },
   )

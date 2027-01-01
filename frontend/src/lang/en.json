@@ -9286,6 +9286,7 @@
   "payment_method_renamed_linked": "Payment method and linked records updated.",
   "payment_method_renamed_option": "Payment method updated. Past sales are unchanged.",
   "payment_method_rename_failed": "The payment method was not renamed.",
+  "payment_method_kind_differs": "Cash cannot be merged with a method that is not cash: use the right one for new sales, past sales keep theirs.",
   "timezone_note": "All times are Phnom Penh time, on every device.",
   "otp_setup_failed": "Setup did not work. Try again.",
   "otp_invalid_code": "Wrong code. Check the time on your phone.",

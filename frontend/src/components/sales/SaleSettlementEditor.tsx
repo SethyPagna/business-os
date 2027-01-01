@@ -29,7 +29,7 @@ type Props = {
   /** R40: true while the cash check blocks this save, so the form's Save waits with the note's reason showing. */
   onCashShiftBlockedChange?: (blocked: boolean) => void
   /** Money going back to the customer (returns/RefundParts.tsx): the words and the balance are those of a refund, and one tap turns what is left into riel. */
-  refund?: { loweredUsd: number; balance: { label: string; text: string; wrong: boolean }; inRiel: { text: string; onClick: () => void } | null } | null
+  refund?: { loweredUsd: number; maxRows: number; balance: { label: string; text: string; wrong: boolean }; inRiel: { text: string; onClick: () => void } | null } | null
   translate: (key: string, english: string, khmer?: string) => string
   fmtUSD: (value: number | string) => string
   fmtKHR: (value: number | string) => string
@@ -92,7 +92,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
               type="button"
               className={`min-h-8 max-w-full rounded-lg border px-2 py-1 text-xs font-medium leading-tight ${selected ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-gray-300 bg-white text-gray-700 hover:border-emerald-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'}`}
               aria-label={`${translate('add_payment_method', 'Add payment method', 'បន្ថែមវិធីទូទាត់')}: ${method}`}
-              disabled={saving || rows.length >= MAX_SETTLEMENT_ROWS}
+              disabled={saving || rows.length >= (refund?.maxRows ?? MAX_SETTLEMENT_ROWS)}
               onClick={() => addMethod(method)}
             >
               <span className="inline-flex min-w-0 items-center gap-1"><Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="detail-scroll-text">{method}</span></span>

@@ -8,6 +8,8 @@ import { refundPartList, type RefundPart } from './refundPartsText.ts'
 
 export type RefundDue = { dueUsd: number; /** Riel per dollar of the sale. */ rate: number }
 export type RefundMethods = { configured: readonly string[]; kinds: PaymentMethodKindMap }
+/** The Worker takes no more (RETURN_EXCHANGE_MAX_TENDER_ROWS in lib/returnExchangeIntent.ts). */
+export const MAX_REFUND_ROWS = 11
 
 const rielFor = (usd: number, rate: number, method: string, kinds: PaymentMethodKindMap): number =>
   isCashPaymentMethod(method, kinds) ? rielCashFloor(usd * rate) : Math.max(0, Math.floor(usd * rate + 1e-6))
@@ -53,6 +55,7 @@ export function refundBalance(rows: readonly SettlementRow[], due: RefundDue): {
 export type RefundIssue = 'method' | 'amount' | 'riel_cash' | 'total' | null
 export function refundPartsIssue(rows: readonly SettlementRow[], due: RefundDue, { configured, kinds }: RefundMethods): RefundIssue {
   const used = filled(rows)
+  if (used.length > MAX_REFUND_ROWS) return 'amount'
   return (used.length ? settlementRowsIssue(used, configured, false, kinds) : null) ?? (refundBalance(used, due).matches ? null : 'total')
 }
 

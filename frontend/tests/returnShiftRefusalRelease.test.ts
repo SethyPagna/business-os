@@ -73,7 +73,7 @@ await runTest('the modal wires the release: clear first, drop the panel, then sh
   const catchBody = body.slice(catchAt)
   const release = catchBody.indexOf('releaseRefusedReturnRequest(error, attempted')
   assert.ok(release > 0, 'the catch asks for the release')
-  assert.match(catchBody, /if \(await releaseRefusedReturnRequest\(error, attempted, async \(saved, recovery\) => \{ await \(await loadReturnsTransport\(\)\)\.clearPendingReturnCreateV1\(user\?\.id, saved, recovery\) \}\)\) \{ if \(!current\(\)\) return; setPendingV1\(null\); setReviewedPendingBody\(null\) \}/)
+  assert.match(catchBody, /if \(await releaseRefusedReturnRequest\(error, attempted, async \(saved, recovery\) => \{ await \(await loadReturnsTransport\(\)\)\.clearPendingReturnCreateV1\(user\?\.id, saved, recovery\) \}\)\) \{\s+if \(!current\(\)\) return\s+setPendingV1\(null\); setReviewedPendingBody\(null\)\n/)
   assert.ok(release < catchBody.indexOf('notify(saleSubmitRefusalText'), 'the release comes before the message')
 })
 

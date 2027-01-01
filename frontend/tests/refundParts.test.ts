@@ -10,22 +10,29 @@ import assert from 'node:assert/strict'
 import { buildSync } from 'esbuild'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { initialRefundRows, refundBalance, refundInRiel, refundIssueCode, refundPartsBody, refundPartsIssue, salePaidParts } from '../src/components/returns/helpers/refundParts.ts'
+import { saleRefundDue, refundTotalUsd } from '../src/components/returns/helpers/saleRefundDue.ts'
+import { MAX_REFUND_ROWS, initialRefundRows, refundBalance, refundInRiel, refundIssueCode, refundPartsBody, refundPartsIssue, salePaidParts } from '../src/components/returns/helpers/refundParts.ts'
 import { refundMethodNames, refundPartsText, refundsAsked, storedRefundParts } from '../src/components/returns/helpers/refundPartsText.ts'
 import { releaseRefusedReturnRequest } from '../src/components/returns/helpers/returnCashShiftRefusal.ts'
 import { returnRefusalText } from '../src/components/returns/helpers/returnRefusalError.ts'
 import { rowsWithMethod, type SettlementRow } from '../src/components/sales/saleSettlement.ts'
 
 const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
-const bundled = buildSync({ entryPoints: [path('../../cloudflare/src/lib/refundParts.ts')], bundle: true, write: false, format: 'cjs', platform: 'neutral' }).outputFiles[0].text
-const worker = { exports: {} as { checkRefundParts: (input: Record<string, unknown>) => unknown } }
-new Function('module', 'exports', bundled)(worker, worker.exports)
+const load = <T>(file: string): T => {
+  const text = buildSync({ entryPoints: [path(`../../cloudflare/src/lib/${file}`)], bundle: true, write: false, format: 'cjs', platform: 'neutral' }).outputFiles[0].text
+  const module = { exports: {} }
+  new Function('module', 'exports', text)(module, module.exports)
+  return module.exports as T
+}
+const worker = { exports: load<{ checkRefundParts: (input: Record<string, unknown>) => unknown }>('refundParts.ts') }
+const intent = load<{ refundPaymentsKey: (body: Record<string, unknown>) => { refund_payments?: unknown }; RETURN_EXCHANGE_MAX_TENDER_ROWS: number }>('returnExchangeIntent.ts')
 
 const shop = { configured: ['Cash', 'ABA', 'Wing'], kinds: {} }
 const row = (method: string, usd: number | string, khr: number | string = '', id = `settlement-${method}`): SettlementRow => ({ id, method, usd: String(usd), khr: String(khr) })
 const workerCode = (rows: SettlementRow[], dueUsd: number, rate: number): string | null => {
   try {
-    worker.exports.checkRefundParts({ dueUsd, rate, parts: refundPartsBody(rows, shop.configured), methods: shop.configured, kinds: {} })
+    const { refund_payments: parts } = intent.refundPaymentsKey({ refund_payments: refundPartsBody(rows, shop.configured) })
+    worker.exports.checkRefundParts({ dueUsd, rate, parts, methods: shop.configured, kinds: {} })
     return null
   } catch (error) { return (error as { code: string }).code }
 }
@@ -54,7 +61,29 @@ for (const rate of [4100, 4080, 4000, 4087.5]) for (const due of [0, 0.01, 0.02,
 }
 compare([row('Card', 10)], 10, 4100)
 compare([], 10, 4100)
+const ones = (count: number, last = '1') => Array.from({ length: count }, (_, index) => row('Cash', index === count - 1 ? last : '1', '', `settlement-${index}`))
+compare(ones(11, '2.5'), 12.5, 4100)
+compare(ones(12, '1.5'), 12.5, 4100)
+assert.deepEqual([MAX_REFUND_ROWS, refundPartsIssue(ones(11, '2.5'), { dueUsd: 12.5, rate: 4100 }, shop), refundPartsIssue(ones(12, '1.5'), { dueUsd: 12.5, rate: 4100 }, shop)], [intent.RETURN_EXCHANGE_MAX_TENDER_ROWS, null, 'amount'], 'no more parts than the Worker takes')
 assert.ok(agreed > 800 && taken > 100 && agreed - taken > 300, `both answers were met often: ${taken} of ${agreed}`)
+
+// An old sale has prices with four decimals: what is due is rounded as the Worker rounds it, so the line the page fills in is never refused.
+const paidSale = { total_usd: 1000, amount_paid_usd: 1000, sale_status: 'completed', payment_method: 'Cash' }
+assert.deepEqual(saleRefundDue({ ...paidSale, exchange_rate: 4000 }, refundTotalUsd([{ unitUsd: 0.1333, quantity: 3 }])), { dueUsd: 0.4, rate: 4000 })
+let amounts = 0
+for (const rate of [4000, 4080, 4100]) for (let unit = 1; unit <= 200000; unit += 37) for (const quantity of [1, 3]) {
+  const unitUsd = unit / 10000, atWorker = Number((unitUsd * quantity).toFixed(2))
+  const due = saleRefundDue({ ...paidSale, exchange_rate: rate }, refundTotalUsd([{ unitUsd, quantity }]))
+  amounts += 1
+  for (const currency of [{ amount_usd: 1, amount_khr: 0 }, { amount_usd: 0, amount_khr: 1 }]) {
+    const lines = initialRefundRows(due, [{ method: 'Cash', ...currency }], shop)
+    assert.deepEqual([refundPartsIssue(lines, due, shop), workerCode(lines, atWorker, rate)], [null, null], `the filled-in line is taken: ${JSON.stringify({ unitUsd, quantity, rate, lines })}`)
+  }
+}
+assert.equal(amounts, 32436)
+// A Not Paid sale pays back what is above its debt; once it is paid, all of it.
+const debt = { total_usd: 25, amount_paid_usd: 0, sale_status: 'awaiting_payment', exchange_rate: 4100 }
+assert.deepEqual([saleRefundDue(debt, 12.5).dueUsd, saleRefundDue({ ...debt, amount_paid_usd: 20 }, 12.5).dueUsd, saleRefundDue({ ...debt, amount_paid_usd: 25, sale_status: 'completed' }, 12.5).dueUsd], [0, 7.5, 12.5])
 
 // The usual case needs no tap: one line, the whole amount, by the method the sale was paid with.
 const ten = { dueUsd: 10, rate: 4100 }
@@ -115,8 +144,26 @@ assert.equal(windowSource.match(/\.\.\.refundBody,/g)?.length, 2, 'both ways a r
 assert.match(windowSource, /asksRefundMethods = !!foundSale && replacements\.length === 0/, 'an exchange names none')
 assert.match(windowSource, /disabled=\{[^}]*!!refundIssue/)
 assert.match(source('EditReturnModal.tsx'), /refundsAsked\(error\)/)
+/** The value the window gives a name, worked out by its own line of code. */
+const valueOf = (file: string, name: string, bindings: Record<string, unknown>) => {
+  const line = source(file).split('\n').find((text) => text.trim().startsWith(`const ${name} = `))
+  assert.ok(line, `${file}: ${name}`)
+  return new Function(...Object.keys(bindings), `return ${line.trim().slice(`const ${name} = `.length)}`)(...Object.values(bindings))
+}
+const halfPaid = [row('Cash', '4')], allPaid = [row('Cash', '4'), row('ABA', '6')]
+const editIssue = (rows: SettlementRow[] | null) => valueOf('EditReturnModal.tsx', 'refundIssue', { refundAsked: rows && { due: ten, rows }, refundPartsIssue, refundMethods: shop })
+assert.deepEqual([editIssue(halfPaid), editIssue(allPaid), editIssue(null)], ['total', null, null])
+assert.match(source('EditReturnModal.tsx'), /onClick=\{handleSubmit\}\s+disabled=\{[^}]*\|\| !!refundIssue\}/, 'Save in the edit window waits for parts that add up')
+const bulkReady = (...lists: SettlementRow[][]) => valueOf('ReturnsBulkActionModal.tsx', 'refundsReady', { asked: lists.map((rows) => ({ due_usd: 10, exchange_rate: 4100, rows })), refundPartsIssue, refundMethods: shop,
+  refundDue: (item: { due_usd: number; exchange_rate: number }) => ({ dueUsd: item.due_usd, rate: item.exchange_rate }) })
+const canApply = (refundsReady: boolean) => valueOf('ReturnsBulkActionModal.tsx', 'canApply', { saving: false, matches: 2, source: 'cancelled', target: 'completed', rows: [1, 2], RETURN_BULK_LIMIT: 100, lookup: 'done', answersReady: true, refundsReady })
+assert.deepEqual([canApply(bulkReady(allPaid, halfPaid)), canApply(bulkReady(allPaid, allPaid)), canApply(bulkReady())], [false, true, true])
+assert.match(source('ReturnsBulkActionModal.tsx'), /disabled: !canApply, onConfirm/, 'Apply in the group window waits for every return')
 assert.doesNotMatch(source('EditReturnModal.tsx'), /useEffect\(\(\) => [^{\n]*scrollIntoView/, 'scrollIntoView answers with a promise in newer browsers: returned from an effect it closes the page')
 assert.match(source('ReturnsBulkActionModal.tsx'), /refund_payments: named\.get\(item\.id\)/)
 assert.match(fs.readFileSync(path('../src/api/http.ts'), 'utf8'), /error\.refunds = /, 'the returns a refusal names reach the page')
 assert.match(source('RefundParts.tsx'), /<SaleSettlementEditor/, 'one payment editor')
+assert.match(source('RefundParts.tsx'), /maxRows: MAX_REFUND_ROWS/)
+assert.match(windowSource, /totalRefund\s+= isV1Sale \? \(quote\?\.total_refund_usd \?\? 0\) : refundTotalUsd\(/)
+assert.match(windowSource, /const refundDue = foundSale \? saleRefundDue\(foundSale as ReceiptTotalsSale, totalRefund\)/)
 console.log(`PASS refund methods: the page and the Worker agree on ${agreed} refunds (${taken} right)`)

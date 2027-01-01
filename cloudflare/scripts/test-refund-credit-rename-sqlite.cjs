@@ -1,11 +1,10 @@
 // The Settings payment-method rename over exchange refund-credit rows, driven through the REAL settings route on the full in-memory
 // schema (node + d1compat, as test-payment-method-route-sqlite.cjs does), so it needs no native lock.
 //
-// Rule under test: a rename is the same method under a new name.
-//   - same drawer kind (cash to cash, non-cash to non-cash): the credit row is renamed with the rest; flag and amounts untouched;
-//   - kind would change: the credit keeps its method, a credit-only sale is neither counted nor written, and the "methods used in sales
-//     but missing from the list" check ignores credit rows, so its backfill never puts the old name back.
-// Each rename mutant in the review (S1-S5) and the preview-count mutant (S4) is red here.
+// Rule under test: a rename is the same method under a new name, of the same drawer kind.
+//   - the credit row is renamed with the rest, a credit-only sale included; flag and amounts untouched;
+//   - a free name that reads as the other kind takes the old kind along; a name in use of the other kind is refused (test-payment-method-rename-kind-pure.cjs);
+//   - the "methods used in sales but missing from the list" check ignores credit rows, so its backfill never puts an old name back.
 
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -80,37 +79,39 @@ async function check(name, fn) {
 }
 
 ;(async () => {
-  // --- Kind changes (Cash -> Bank transfer): the credit keeps its method, the missing-methods check never offers it back.
+  // --- A free name that reads as the other kind (Cash -> Bank): the stored kind goes along, so the credit is renamed with the rest.
   {
     const w = makeWorld()
     w.setMethods(['Cash', 'ABA'])
     w.seed(201, 'Cash', [cr('Cash'), cust('Cash')])
     w.seed(202, 'Cash + ABA', [cr('Cash'), cust('ABA')])
     w.seed(203, 'Cash', [cust('Cash', 5)])
-    const before202 = w.sale(202)
+    w.seed(204, 'Till + ABA', [cr('Till'), cust('ABA')]) // a credit that an earlier rename left under its old name
+    const before204 = w.sale(204)
     const impact = await w.impact('Cash', 'Bank')
-    await check('kind change: the preview counts the two sales with a customer Cash row, not the credit-only one', () => {
+    await check('free name: the preview counts the three sales, the credit-only one included', () => {
       assert.equal(impact.status, 200, JSON.stringify(impact.body).slice(0, 200))
-      assert.equal(impact.body.live_snapshots.sales, 2, JSON.stringify(impact.body.live_snapshots))
-      assert.equal(impact.body.live_snapshots.payment_detail_lines, 2, JSON.stringify(impact.body.live_snapshots))
+      assert.equal(impact.body.live_snapshots.sales, 3, JSON.stringify(impact.body.live_snapshots))
+      assert.equal(impact.body.live_snapshots.payment_detail_lines, 4, JSON.stringify(impact.body.live_snapshots))
     })
     const renamed = await w.rename('Cash', 'Bank')
-    await check('kind change: rename succeeds', () => assert.equal(renamed.status, 200, JSON.stringify(renamed.body).slice(0, 200)))
-    await check('kind change: 201 credit keeps Cash, the customer row is renamed', () => assert.deepEqual(w.details(201), [cr('Cash'), cust('Bank')]))
-    await check('kind change: 201 summary keeps both names', () => assert.equal(w.sale(201).payment_method, 'Cash + Bank'))
-    await check('kind change: 202 (credit-only Cash) is not written at all', () => assert.deepEqual(w.sale(202), before202))
-    await check('kind change: 203 (no credit) is renamed as before', () => { assert.equal(w.sale(203).payment_method, 'Bank'); assert.deepEqual(w.details(203), [cust('Bank', 5)]) })
-    await check('kind change: the audit counts 2 sales and 2 lines', () => {
+    await check('free name: rename succeeds', () => assert.equal(renamed.status, 200, JSON.stringify(renamed.body).slice(0, 200)))
+    await check('free name: Bank is now drawer cash', () => assert.equal(w.get("SELECT value FROM settings WHERE key='pos_payment_method_kinds'").value, '{"bank":"cash"}'))
+    await check('free name: 201 credit and customer row are renamed', () => { assert.deepEqual(w.details(201), [cr('Bank'), cust('Bank')]); assert.equal(w.sale(201).payment_method, 'Bank') })
+    await check('free name: 202 (credit-only Cash) is renamed', () => { assert.deepEqual(w.details(202), [cr('Bank'), cust('ABA')]); assert.equal(w.sale(202).payment_method, 'Bank + ABA') })
+    await check('free name: 203 (no credit) is renamed', () => { assert.equal(w.sale(203).payment_method, 'Bank'); assert.deepEqual(w.details(203), [cust('Bank', 5)]) })
+    await check('free name: 204 names neither and is not written', () => assert.deepEqual(w.sale(204), before204))
+    await check('free name: the audit counts 3 sales and 4 lines', () => {
       const d = JSON.parse(w.get("SELECT details FROM audit_logs WHERE action='replace' AND entity='payment_method' ORDER BY id DESC LIMIT 1").details)
-      assert.equal(d.linkedSales, 2); assert.equal(d.linkedDetails, 2)
+      assert.equal(d.linkedSales, 3); assert.equal(d.linkedDetails, 4)
     })
-    await check('kind change: the missing-methods check ignores credit rows, so the old name is not offered back', async () => {
+    await check('the missing-methods check ignores credit rows, so an old name is not offered back', async () => {
       const un = await w.request('/payment-methods/unregistered')
       assert.equal(un.status, 200)
       assert.deepEqual(un.body.missing, [], JSON.stringify(un.body))
       assert.equal(un.body.missing_count, 0)
     })
-    await check('kind change: the backfill adds nothing and leaves the list as renamed', async () => {
+    await check('the backfill adds nothing and leaves the list as renamed', async () => {
       const list = () => JSON.parse(w.get("SELECT value FROM settings WHERE key='pos_payment_methods'").value)
       const before = list()
       const back = await w.request('/payment-methods/backfill', 'POST', {})
@@ -165,7 +166,7 @@ async function check(name, fn) {
     const a = await w.rename('Drawer', 'Cash')
     await check('kinds setting: Drawer (pinned cash) to Cash renames the credit', () => { assert.equal(a.status, 200); assert.deepEqual(w.details(401), [cr('Cash')]) })
     const b = await w.rename('Wing', 'Cash')
-    await check('kinds setting: Wing (digital) to Cash would change the kind, so the credit keeps Wing', () => { assert.equal(b.status, 200); assert.deepEqual(w.details(402), [cr('Wing')]) })
+    await check('kinds setting: Wing (digital) into Cash, which is in use, is refused and the credit keeps Wing', () => { assert.equal(b.body.code, 'payment_method_kind_differs'); assert.deepEqual(w.details(402), [cr('Wing')]) })
   }
 
   // --- Preview equals write, including a case-only rename (same key, so same kind).
@@ -190,7 +191,7 @@ async function check(name, fn) {
     })
   }
 
-  // --- Preview equals write on a kind change with a credit-only sale in the mix.
+  // --- Preview equals write on a free name of the other kind with a credit-only sale in the mix.
   {
     const w = makeWorld()
     w.setMethods(['Cash', 'ABA'])
@@ -198,10 +199,10 @@ async function check(name, fn) {
     w.seed(602, 'Cash', [cust('Cash')])
     const impact = await w.impact('Cash', 'Bank')
     const renamed = await w.rename('Cash', 'Bank')
-    await check('kind change: preview count equals what is written when a credit-only sale is present', () => {
-      assert.equal(impact.body.live_snapshots.sales, 1)
-      assert.equal(renamed.body.linkedSales, 1)
-      assert.equal(w.get("SELECT COUNT(*) n FROM sales WHERE updated_at<>@stamp", { stamp: STAMP }).n, 1)
+    await check('free name: preview count equals what is written when a credit-only sale is present', () => {
+      assert.equal(impact.body.live_snapshots.sales, 2)
+      assert.equal(renamed.body.linkedSales, 2)
+      assert.equal(w.get("SELECT COUNT(*) n FROM sales WHERE updated_at<>@stamp", { stamp: STAMP }).n, 2)
     })
   }
 

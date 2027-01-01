@@ -1,7 +1,7 @@
 import SaleSettlementEditor from '../sales/SaleSettlementEditor.tsx'
 import type { SettlementRow } from '../sales/saleSettlement.ts'
 import { rielCashFloor } from '../../utils/saleStatusResolution.ts'
-import { refundBalance, refundInRiel, type RefundDue, type RefundMethods } from './helpers/refundParts.ts'
+import { MAX_REFUND_ROWS, refundBalance, refundInRiel, type RefundDue, type RefundMethods } from './helpers/refundParts.ts'
 
 type Props = {
   due: RefundDue
@@ -53,7 +53,7 @@ export default function RefundParts({ due, loweredUsd = 0, rows, methods, branch
         methodKinds={methods.kinds}
         cashShift={{ branchId, direction: 'out' }}
         refund={{
-          loweredUsd, balance,
+          loweredUsd, balance, maxRows: MAX_REFUND_ROWS,
           inRiel: inRiel ? { text: `${tr('refund_in_riel', 'In riel')}: ${fmtKHR(inRiel.khr)}`, onClick: () => onChange(inRiel.rows) } : null,
         }}
         translate={tr}

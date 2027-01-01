@@ -965,7 +965,8 @@ export default function Settings() {
       await loadSettings({ force: true })
       notify(scope === 'linked' ? copy('payment_method_renamed_linked', 'Payment method and linked records updated.') : copy('payment_method_renamed_option', 'Payment method updated. Past sales are unchanged.'), 'success')
     } catch (error) {
-      notify(stepUpRefusalText(error, t) || (error instanceof Error ? error.message : copy('payment_method_rename_failed', 'The payment method was not renamed.')), 'error')
+      const kindRefused = (error as { code?: string } | null)?.code === 'payment_method_kind_differs'
+      notify(stepUpRefusalText(error, t) || (kindRefused ? copy('payment_method_kind_differs', 'Cash cannot be merged with a method that is not cash: use the right one for new sales, past sales keep theirs.') : error instanceof Error ? error.message : copy('payment_method_rename_failed', 'The payment method was not renamed.')), 'error')
     }
   }
 
