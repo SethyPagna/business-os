@@ -8389,6 +8389,7 @@
   "stock_reason_not_set": "Not set",
   "stock_reason_admin_only": "Only an administrator can change this reason.",
   "stock_add_no_date": "No received date here, so a person who can edit costs must enter it.",
+  "stock_changed_since_entry": "Stock changed from {from} to {to} after you entered this: confirm the line or remove it.",
   "stock_date_required": "Choose the received date.",
   "stock_dates_load_failed": "Received dates not loaded",
   "stock_new_date_not_allowed": "Only a person who may add stock with cost can add a new received date.",

@@ -56,6 +56,9 @@ import {
   lineEntryHasTypedValues,
   lineEntryRefusal,
   lineNeedsCreate,
+  linesToLookAt,
+  markStockChanged,
+  withStockNow,
   modeSwitchBlocked,
   normalizeStockSessionDraft,
   openingDraft,
@@ -902,6 +905,53 @@ export default function FastStockInModal({
     if (editingKey === key) { setEditingKey(''); resetLine() }
   }
 
+  // ---- quantity-only lines: the branch figure is read again ----
+  const receivedRef = useRef(received)
+  receivedRef.current = received
+  const persistRef = useRef(persistSessionDraft)
+  persistRef.current = persistSessionDraft
+  const lookRef = useRef(0)
+  const openedRef = useRef(false)
+  const shownRef = useRef(true)
+  useEffect(() => { shownRef.current = true; return () => { shownRef.current = false } }, [])
+  /** The lines as they stand now, each changed one marked; null when the figures could not be read. No such line, no read. */
+  const lookAtStock = async (): Promise<StockSessionLine[] | null> => {
+    const targets = linesToLookAt(receivedRef.current)
+    if (!targets.length) return receivedRef.current
+    const look = ++lookRef.current
+    try {
+      const { getProductsByIds } = await import('../../api/productReadTransport.ts')
+      // The stamp keeps an answer read earlier from standing in for this one.
+      const answer = await getProductsByIds(targets.map((line) => line.product.id), { surface: 'inventory', include: 'branch_stock', stock_check: Date.now() }) as { items?: ProductCandidate[] } | null
+      if (look !== lookRef.current || !shownRef.current || !isActorWriteIdentityCurrent(receivingIdentity)) return null
+      const next = markStockChanged(receivedRef.current, destinationRef.current.branchId, answer?.items || [])
+      if (next && next !== receivedRef.current) {
+        receivedRef.current = next
+        persistRef.current(next)
+        setReceived(next)
+      }
+      return next
+    } catch (error) {
+      console.error('[FastStockInModal] stock figures not read:', error)
+      return null
+    }
+  }
+  const stockChangedText = (line: StockSessionLine): string => tr('stock_changed_since_entry', 'Stock changed from {from} to {to} after you entered this: confirm the line or remove it.')
+    .replace('{from}', String(adjustBranchQuantity(line.product.branch_stock, branchId, line.product.stock_quantity))).replace('{to}', String(line.stockNow))
+  const confirmStock = (key: string) => {
+    if (saving) return
+    const nextLines = received.map((line) => (line.key === key ? withStockNow(line, branchId) : line))
+    persistSessionDraft(nextLines)
+    setReceived(nextLines)
+  }
+  // When the session opens with such a line, and each time Review opens.
+  useEffect(() => {
+    const opening = !openedRef.current
+    openedRef.current = true
+    if (opening || currentStep === 'review') void lookAtStock()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStep])
+
   // ---- + Create "text" -> ProductForm -> the payload is held on the line ----
   const createText = mode === 'add' && canCreate && !picked && query.trim().length >= 2 && searchCompleteFor === query.trim() ? query.trim() : null
   const openCreate = () => {
@@ -1110,6 +1160,26 @@ export default function FastStockInModal({
     setSaving(true)
     let failed = 0
 
+    // A changed figure waits for the person; figures that cannot be read hold the quantity-only lines back.
+    let unread = false
+    if (linesToLookAt(lines).length) {
+      const looked = await lookAtStock()
+      if (!isActorWriteIdentityCurrent(receivingIdentity)) { stopForSignInChange(); return }
+      unread = looked === null
+      if (looked) {
+        const waiting = linesToLookAt(looked).find((line) => line.stockNow !== undefined)
+        if (waiting) { setSaving(false); notify(stockChangedText(waiting), 'error'); return }
+        lines = looked
+      } else {
+        const detail = tr('inventory_products_load_failed', 'Products could not be loaded.')
+        const targets = new Set(linesToLookAt(lines).map((line) => line.key))
+        lines = lines.map((line) => (targets.has(line.key) ? { ...line, status: 'error' as const, detail } : line))
+        persistSessionDraft(lines)
+        setReceived(lines)
+        notify(detail, 'error')
+      }
+    }
+
     // 1. New products first, each id durable before the next request.
     for (const line of pending.filter(lineNeedsCreate)) {
       lines = applyLineOutcome(lines, line.key, { status: 'saving' })
@@ -1145,8 +1215,8 @@ export default function FastStockInModal({
 
     // 2. The stock lines, one request per round; answered rounds durable before the next.
     // A quantity-only line that can only be removed is never sent again: the count it waited for may hold the same units.
-    const toCommit = lines.filter((line) => line.status !== 'saved' && !(line.quantityOnly && line.needsRemoval))
-    failed += lines.filter((line) => line.status !== 'saved' && line.quantityOnly && line.needsRemoval).length
+    const toCommit = lines.filter((line) => line.status !== 'saved' && !(line.quantityOnly && (line.needsRemoval || unread)))
+    failed += lines.filter((line) => line.status !== 'saved' && line.quantityOnly && (line.needsRemoval || unread)).length
     let requestFailure = ''
     if (toCommit.length) {
       if (refuseDestination(toCommit)) { persistSessionDraft(lines); setReceived(lines); setSaving(false); return }
@@ -1203,7 +1273,7 @@ export default function FastStockInModal({
       if (batched === null) {
         const sequential = await performCommitSequential(toCommit, lines)
         if (!isActorWriteIdentityCurrent(receivingIdentity)) { stopForSignInChange(sequential.lines); return }
-        failed = sequential.failed
+        failed += sequential.failed
         lines = sequential.lines
       }
     }
@@ -1425,7 +1495,8 @@ export default function FastStockInModal({
     })()
     return () => { controller.abort(); if (previewAbortRef.current === controller) previewAbortRef.current = null }
   }, [previewSignature])
-  const reviews = currentStep === 'review' ? pendingLines.map(line => reviewStockLine(line, branchId,
+  const changedSentences = Object.fromEntries(linesToLookAt(received).filter((line) => line.stockNow !== undefined).map((line) => [line.key, stockChangedText(line)]))
+  const reviews = currentStep === 'review' ? pendingLines.map(line => reviewStockLine(withStockNow(line, branchId), branchId,
     canPreview && isActorReadScopeCurrent(previewScope) && costEstimates.signature === previewSignature
       ? costEstimates.values[line.key] ?? { status: 'unavailable' }
       : { status: canPreview && previewKeys.has(line.key) ? 'calculating' : 'unavailable' })) : []
@@ -1637,7 +1708,7 @@ export default function FastStockInModal({
               canReset={paymentLines.some((line) => line.typedUnitCost != null)}
             />
           ) : (
-            <StockSessionReviewStep tr={tr} usdSymbol={usdSymbol} canViewCosts={canViewCosts} summary={reviewSummary} reviews={reviews} />
+            <StockSessionReviewStep tr={tr} usdSymbol={usdSymbol} canViewCosts={canViewCosts} summary={reviewSummary} reviews={reviews} changed={changedSentences} onConfirm={confirmStock} onRemove={removeLine} busy={editLocked} />
           )}
         </div>
 

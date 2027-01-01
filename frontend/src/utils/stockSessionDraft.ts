@@ -39,6 +39,8 @@ export type StockSessionLine = {
   requestId: string
   // A 0192 guard refusal this line cannot recover from under its own id.
   needsRemoval?: boolean
+  /** quantityOnly: the branch figure read since the line was entered, when it differs. Not sent until the person confirms it. */
+  stockNow?: number
   product: StockSessionProduct
   productName: string
   mode: StockMode
@@ -143,6 +145,7 @@ function normalizeLine(raw: unknown, mintRequestId: () => string): StockSessionL
     requestId: asString(line.requestId) || mintRequestId(),
     ...(line.needsRemoval ? { needsRemoval: true } : {}),
     ...(mode === 'add' && line.quantityOnly === true ? { quantityOnly: true as const } : {}),
+    ...(mode === 'add' && typeof line.stockNow === 'number' && Number.isFinite(line.stockNow) ? { stockNow: line.stockNow } : {}),
     product: line.product as StockSessionProduct,
     productName: asString(line.productName) || String(line.product.name || `#${line.product.id}`),
     mode,
@@ -309,6 +312,39 @@ const toNumber = (value: unknown): number => {
 /** A product created in this session that has not been written yet. */
 export function lineNeedsCreate(line: Pick<StockSessionLine, 'createPayload' | 'product'>): boolean {
   return Boolean(line.createPayload) && !(Number(line.product.id) > 0)
+}
+
+// A quantity-only Add carries no figure the server can check, so the branch figure is read again before it is sent.
+
+export function linesToLookAt(lines: readonly StockSessionLine[]): StockSessionLine[] {
+  return lines.filter((line) => line.quantityOnly && line.status !== 'saved' && !line.needsRemoval && Number(line.product.id) > 0)
+}
+
+/** Each such line with the figure it must still be confirmed for; null when `read` lacks one of their products. */
+export function markStockChanged(lines: StockSessionLine[], branchId: string, read: readonly StockSessionProduct[]): StockSessionLine[] | null {
+  const now = new Map(read.map((product) => [Number(product.id), product]))
+  const looked = new Set(linesToLookAt(lines))
+  if ([...looked].some((line) => !now.has(Number(line.product.id)))) return null
+  let changed = false
+  const next = lines.map((line) => {
+    if (!looked.has(line)) return line
+    const product = now.get(Number(line.product.id)) as StockSessionProduct
+    const figure = adjustBranchQuantity(product.branch_stock, branchId, product.stock_quantity)
+    const stockNow = figure === adjustBranchQuantity(line.product.branch_stock, branchId, line.product.stock_quantity) ? undefined : figure
+    if (stockNow === line.stockNow) return line
+    changed = true
+    const { stockNow: _was, ...rest } = line
+    return stockNow === undefined ? rest : { ...rest, stockNow }
+  })
+  return changed ? next : lines
+}
+
+/** The figure the person confirmed is the line's own from here on. */
+export function withStockNow(line: StockSessionLine, branchId: string): StockSessionLine {
+  if (line.stockNow === undefined) return line
+  const { stockNow, ...rest } = line
+  const others = (line.product.branch_stock || []).filter((row) => Number(row.branch_id) !== Number(branchId))
+  return { ...rest, product: { ...line.product, branch_stock: [...others, { branch_id: Number(branchId), quantity: stockNow }] } }
 }
 
 /** Owner "qty 0 + free = declared free": the gate reads it as the $0 declaration. */

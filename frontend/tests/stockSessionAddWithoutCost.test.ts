@@ -54,7 +54,15 @@ const harness = await createHarness()
 type Wire = { key: string; wire: string; body: Record<string, unknown> }
 const commits: Array<{ lines: Wire[]; session: unknown }> = [], notices: string[] = []
 let refusal: { code: string; error: string } | null = null
+let refusalFor: (item: Wire) => { code: string; error: string } = () => refusal!
 let dates: unknown[] = [{ id: 11, quantity: 6, received_at: '2026-09-12T03:00:00.000Z', lot_code: '2026-09-12', batch_number: 1 }]
+// The branch figure the server holds, read again before a quantity-only line is sent.
+let figure = 6, unreadable = false
+const reads: Array<{ ids: unknown[]; params: Record<string, unknown> }> = []
+// A small server: one save for each request id, and the saved answer before a waiting count's hold (routes/inventory.ts).
+let server: null | { saved: Set<unknown>; waits: boolean; lose: boolean } = null
+let oldRoad = false
+const singles: unknown[] = []
 // The default Manager's rights: adds stock, neither sees nor edits costs.
 const manager = { id: 4, username: 'fixture', role_code: 'manager', permissions: JSON.stringify({ inventory: true, products: true, product_cost_view: false, product_cost_edit: false }) }
 async function open(props: Record<string, unknown>): Promise<MountedSurface> {
@@ -67,7 +75,30 @@ async function open(props: Record<string, unknown>): Promise<MountedSurface> {
       'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: dates }) },
       'api/inventoryWriteTransport.ts': {
         isDeferredStockInResult: () => false,
-        commitFastStockIn: async (lines: Wire[], settled: (value: unknown) => void, options: { session: unknown }) => { commits.push({ lines: structuredClone(lines), session: options.session }); const results = lines.map(item => (refusal ? { ok: false, key: item.key, ...refusal } : { ok: true, key: item.key })); settled(results.map((result, index) => ({ index, result }))); return results },
+        commitFastStockIn: async (lines: Wire[], settled: (value: unknown) => void, options: { session: unknown }) => {
+          if (oldRoad) return null
+          commits.push({ lines: structuredClone(lines), session: options.session })
+          const results = lines.map(item => {
+            const id = item.body.client_request_id
+            if (server && !server.saved.has(id)) {
+              if (server.waits) return { ok: false, key: item.key, code: 'inventory_check_count_pending', error: 'held' }
+              server.saved.add(id)
+              figure += Number(item.body.quantity)
+            }
+            return refusal ? { ok: false, key: item.key, ...refusalFor(item), } : { ok: true, key: item.key }
+          })
+          if (server?.lose) { server.lose = false; throw Object.assign(new Error('Network lost'), { code: 'network' }) }
+          settled(results.map((result, index) => ({ index, result })))
+          return results
+        },
+        adjustStock: async (body: Record<string, unknown>) => { singles.push(body); return {} },
+      },
+      'api/productReadTransport.ts': {
+        getProductsByIds: async (ids: unknown[], params: Record<string, unknown>) => {
+          reads.push({ ids, params })
+          if (unreadable) throw new Error('offline')
+          return { items: ids.map(id => ({ id: Number(id), branch_stock: [{ branch_id: 1, quantity: figure }] })) }
+        },
       },
       'api/methods.ts': { getProductFilters: async () => ({ brands: [] }), searchProducts: async () => ({ items: [], total: 0 }) },
       'api/productSearchIndex.ts': { useProductSearchIndex: () => 0 },
@@ -141,6 +172,156 @@ try {
     await float.unmount()
   }
   console.log('PASS the stock window of a person without the cost right')
+
+  // ---- a kept line whose branch figure changed: confirmed or removed before it is sent
+  const handed = (over: Record<string, unknown> = {}) => ({ product, quantity: 5, batchId: 11, mode: 'add', reason: 'Found behind the shelf', ...over })
+  const sentence = (from: number, to: number) => en.stock_changed_since_entry.replace('{from}', String(from)).replace('{to}', String(to))
+  const reviewText = (float: MountedSurface) => float.find(node => node.getAttribute('data-stock-session-review') !== null, 'the review').textContent
+  const asked = (float: MountedSurface) => float.findAll(node => node.getAttribute('data-stock-changed') !== null).map(node => node.textContent)
+  const answer = (float: MountedSurface, label: string) => float.click(float.find(node => node.tagName === 'BUTTON' && node.textContent === label && node.parentElement?.getAttribute('data-stock-changed') != null, `${label} of the changed line`))
+  const toReview = async (float: MountedSurface) => { if (float.findAll(node => node.getAttribute('data-stock-session-review') !== null).length === 0) await press(float, 'Next') }
+  const complete = async (float: MountedSurface) => { await toReview(float); const before = reads.length; await press(float, 'Complete Session'); await float.waitFor(() => reads.length > before || commits.length > 0, 'the answer') }
+  /** A draft with +5 entered while the branch held 6, closed, then opened again. */
+  const keptDraft = async (): Promise<MountedSurface> => {
+    localStorage.clear(); commits.length = 0; reads.length = 0; notices.length = 0; refusal = null; server = null; unreadable = false; oldRoad = false; figure = 6
+    const first = await open({ initialMode: 'add', initialLines: [handed()] })
+    await first.waitFor(() => items(first).length === 1 && reads.length === 1, 'the line, looked at once')
+    await first.unmount()
+    reads.length = 0
+    return open({})
+  }
+  {
+    // Unchanged: nothing is shown and nothing extra is asked.
+    const float = await keptDraft()
+    await float.waitFor(() => reads.length === 1, 'read when the draft opens')
+    assert.deepEqual([reads[0].ids, reads[0].params.surface, reads[0].params.include], [[7], 'inventory', 'branch_stock'])
+    await press(float, 'Next')
+    await float.waitFor(() => reads.length === 2, 'read when Review opens')
+    assert.deepEqual(asked(float), [])
+    await complete(float)
+    await float.waitFor(() => commits.length === 1, 'the request')
+    assert.equal(reads.length, 3, 'read when Complete is pressed, one call each time')
+    await float.unmount()
+  }
+  {
+    // Approved to 11 meanwhile: no request before the confirmation; removed, nothing is sent.
+    const float = await keptDraft()
+    figure = 11
+    await toReview(float)
+    await float.waitFor(() => asked(float).length === 1, 'the changed figure')
+    assert.match(asked(float)[0], new RegExp(sentence(6, 11)))
+    assert.match(reviewText(float), /11.*→.*16/)
+    await complete(float)
+    await float.waitFor(() => notices.includes(sentence(6, 11)), 'told why')
+    assert.equal(commits.length, 0)
+    await answer(float, 'Remove')
+    assert.deepEqual([items(float).length, commits.length], [0, 0])
+    await float.unmount()
+  }
+  {
+    // Confirmed: one request, 11 to 16. The mark and the confirmed figure are in the saved draft.
+    let float = await keptDraft()
+    figure = 11
+    await toReview(float)
+    await float.waitFor(() => asked(float).length === 1, 'the changed figure')
+    await float.unmount()
+    unreadable = true
+    float = await open({})
+    await toReview(float)
+    assert.equal(asked(float).length, 1, 'the mark survives a reload')
+    unreadable = false
+    await answer(float, 'Confirm')
+    assert.deepEqual(asked(float), [])
+    assert.match(reviewText(float), /11.*→.*16/)
+    await float.unmount()
+    float = await open({})
+    await toReview(float)
+    assert.deepEqual([asked(float), /11.*→.*16/.test(reviewText(float))], [[], true], 'the new figure is the line’s own')
+    await complete(float)
+    await float.waitFor(() => commits.length === 1, 'the request')
+    assert.deepEqual([commits.length, commits[0].lines.length, commits[0].lines[0].body.quantity], [1, 1, 5])
+    await float.unmount()
+  }
+  {
+    // Changed between Review and Complete, and again after the confirmation.
+    const float = await keptDraft()
+    await press(float, 'Next')
+    await float.waitFor(() => reads.length === 2, 'the review')
+    figure = 11
+    await complete(float)
+    await float.waitFor(() => asked(float).length === 1, 'asked at Complete')
+    await answer(float, 'Confirm')
+    figure = 12
+    await complete(float)
+    await float.waitFor(() => asked(float).length === 1, 'asked again')
+    assert.match(asked(float)[0], new RegExp(sentence(11, 12)))
+    assert.equal(commits.length, 0)
+    await answer(float, 'Confirm')
+    await complete(float)
+    await float.waitFor(() => commits.length === 1, 'the request')
+    await float.unmount()
+  }
+  {
+    // Figures that cannot be read: the line is not sent, and says why.
+    const float = await keptDraft()
+    await float.waitFor(() => reads.length === 1, 'the first read')
+    unreadable = true
+    await complete(float)
+    await float.waitFor(() => items(float)[0]?.includes(en.inventory_products_load_failed) === true, 'the sentence on the line')
+    assert.equal(commits.length, 0)
+    unreadable = false
+    await complete(float)
+    await float.waitFor(() => commits.length === 1, 'sent once it can be read')
+    await float.unmount()
+  }
+  {
+    // A saved line whose answer was lost, then a count waits: asked about the figure, confirmed, and it ends as saved.
+    localStorage.clear(); commits.length = 0; reads.length = 0; figure = 6
+    server = { saved: new Set(), waits: false, lose: true }
+    const float = await open({ initialMode: 'add', initialLines: [handed()] })
+    await float.waitFor(() => items(float).length === 1 && reads.length === 1, 'the line')
+    await complete(float)
+    await float.waitFor(() => commits.length === 1 && float.text().includes('Network lost'), 'the lost answer')
+    server.waits = true
+    await toReview(float)
+    await float.waitFor(() => asked(float).length === 1, 'its own 5 units')
+    await answer(float, 'Confirm')
+    notices.length = 0
+    await complete(float)
+    await float.waitFor(() => commits.length === 2 && notices.includes(en.stock_session_completed.replace('{count}', '1')), 'saved')
+    assert.deepEqual([figure, commits[1].lines[0].body.client_request_id], [11, commits[0].lines[0].body.client_request_id])
+    assert.doesNotMatch(float.text(), new RegExp(en.inventoryCheckCountPending))
+    server = null
+    await float.unmount()
+  }
+  {
+    // On the old road (the batched route answers 404) a line that is only to be removed still counts as not saved.
+    localStorage.clear(); commits.length = 0; reads.length = 0; notices.length = 0; figure = 6; singles.length = 0
+    const second = { ...product, id: 8, name: 'Toner 100ml', barcode: '8850002' }
+    refusal = { code: '', error: '' }
+    refusalFor = (item) => (item.body.productId === 8 ? { code: 'inventory_check_count_pending', error: 'held' } : { code: 'stock_request_in_flight', error: 'busy' })
+    const float = await open({ initialMode: 'add', initialLines: [handed(), handed({ product: second })] })
+    await float.waitFor(() => items(float).length === 2, 'two lines')
+    await complete(float)
+    await float.waitFor(() => commits.length === 1 && float.text().includes(en.inventoryCheckCountPending), 'one held, one to try again')
+    refusal = null; oldRoad = true; notices.length = 0
+    await complete(float)
+    await float.waitFor(() => singles.length === 1 && notices.length === 2, 'the other line saved')
+    assert.deepEqual(notices, [en.stock_session_completed.replace('{count}', '1'), en.stock_session_partial.replace('{n}', '1')])
+    assert.equal(items(float).length, 2, 'the session is not closed')
+    oldRoad = false
+    await float.unmount()
+  }
+  {
+    // A session without such a line makes no read.
+    localStorage.clear(); reads.length = 0
+    const float = await open({ initialMode: 'remove', initialLines: [handed({ mode: 'remove', quantity: 1, savedReason: 'Missing' })] })
+    await float.waitFor(() => items(float).length === 1, 'the removal')
+    await toReview(float)
+    assert.equal(reads.length, 0)
+    await float.unmount()
+  }
+  console.log('PASS a kept line is confirmed against the branch figure before it is sent')
 } finally {
   await harness.close()
   MemoryNode.prototype.getClientRects = rects
