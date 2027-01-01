@@ -233,7 +233,7 @@ test('the other pages open their details beside the list too, and under it where
   const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10)
   await call(request, '/api/suppliers', 'POST', { name: 'Beside Supplier', phone: '012777009' })
   const supplier = (await selectRows(request, "SELECT id FROM suppliers WHERE name='Beside Supplier'"))[0]
-  await call(request, '/api/promotions/rules', 'POST', { title: 'Beside three percent', rule_type: 'percent_off', percent_off: 3, applies_to: 'products', product_ids: [seed.products[0].id], is_active: 1 })
+  for (const [name, percent] of [['three', 3], ['five', 5]]) await call(request, '/api/promotions/rules', 'POST', { title: `Beside ${name} percent`, rule_type: 'percent_off', percent_off: percent, scope_type: 'products', product_ids: [seed.products[0].id], is_active: 1, client_request_id: `beside-${name}-percent` })
   await call(request, '/api/inventory/fast-stock-in/commit', 'POST', { lines: [{ key: 'b1', wire: 'receive', body: {
     product_id: seed.products[0].id, branch_id: 1, quantity: 5, unit_cost_usd: 2, received_at: today, supplier_id: supplier.id, supplier_name: 'Beside Supplier', payment_status: 'paid', reason: 'Beside stock in',
   } }] })
@@ -277,4 +277,31 @@ test('the other pages open their details beside the list too, and under it where
       await shot(page, `beside-${width}-${name.replaceAll(' ', '-')}`)
     }
   }
+
+  // Another row takes the window over; the product names that arrive later are not typed work; typed work holds the list and a press on it asks.
+  const panel = page.locator('.window-beside > *').filter({ visible: true }), held = page.locator('.window-beside-held')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`${MONEY_ORIGIN}/promotions`)
+  await row('Beside three percent')
+  await expect(panel.getByText(seed.products[0].name).first()).toBeVisible({ timeout: 15_000 })
+  await expect(held, 'nothing is typed').toHaveCount(0)
+  await row('Beside five percent')
+  const title = panel.locator('input').first()
+  await expect(title).toHaveValue('Beside five percent')
+  await title.fill('Beside five percent, typed')
+  await expect(held).toHaveCount(1)
+  await page.mouse.click(300, 650)
+  await expect(page.getByText('Discard unsaved changes?').first()).toBeVisible()
+  await expect(title).toHaveValue('Beside five percent, typed')
+
+  // A line of a session that is being edited opens on top of it.
+  await page.goto('about:blank')
+  await page.goto(`${MONEY_ORIGIN}/products#hub:products:stock_in_sessions`)
+  await main.getByRole('button', { name: /^Stock-in sessions$/i }).filter({ visible: true }).first().click()
+  await row('Beside Supplier')
+  await panel.getByRole('button', { name: 'Edit', exact: true }).first().click()
+  await panel.getByText(seed.products[0].name).first().click()
+  const line = page.getByRole('heading', { name: seed.products[0].name })
+  await expect(line).toBeVisible()
+  expect(await line.evaluate((node) => { const box = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(box.x + 20, box.y + box.height / 2)) }), 'the line stands on top').toBe(true)
 })

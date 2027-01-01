@@ -238,7 +238,8 @@ export default function PromotionsPage() {
   // S4-21: both editors are whole-object drafts, so dirtiness is "differs
   // from the draft as it opened". The reset key goes null between openings,
   // which is what re-baselines the snapshot on the next one.
-  const ruleDirty = useFormDirty(draft, draft ? String(draft.id ?? "new") : null)
+  // The names of the chosen products arrive later: that is not typed work.
+  const ruleDirty = useFormDirty(draft && { ...draft, products: draft.products.map((product) => Number(product.id)) }, draft ? String(draft.id ?? "new") : null)
   const discountDirty = useFormDirty(discountDraft, discountDraft ? String(discountDraft.product.id) : null)
 
   // Product picker inside the rule editor.

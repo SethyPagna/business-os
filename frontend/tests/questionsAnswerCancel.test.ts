@@ -107,6 +107,7 @@ console.log('PASS Escape answers the newest question, ahead of the window under 
 // Modal as a question.
 const jsx = (type: unknown, props: Record<string, any>) => ({ type, props })
 const keyboardCalls: any[] = []
+let roomBeside = false
 const Modal = load('components/shared/Modal.tsx', {
   react,
   'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
@@ -119,6 +120,7 @@ const Modal = load('components/shared/Modal.tsx', {
   './UnsavedChangesPrompt.tsx': 'prompt',
   './useDialogKeyboard.ts': { useDialogKeyboard: (_: unknown, options: any) => keyboardCalls.push(options) },
   './besideWindow.ts': { useBesideWindow() {} },
+  '../../utils/useViewport.ts': { useRoomBeside: () => roomBeside },
 }).default
 delete (globalThis as any).document
 function render(props: Record<string, unknown>) {
@@ -153,6 +155,15 @@ const window_ = render({})
 assert.equal(buttons(window_.node), 1, 'a window keeps its X')
 window_.tap()
 assert.equal(window_.closed(), 0, 'a tap outside never closes a window')
+
+// Typed work in a window beside its list holds the list: a tap on the list goes the way of the X, which asks. Not on a phone, and not while the window runs something.
+const typed = { beside: true, unsavedChanges: { dirty: true } }
+for (const [wide, props, closes] of [[true, typed, 1], [false, typed, 0], [true, { beside: true }, 0], [true, { beside: 'held' }, 0], [true, { ...typed, closeDisabled: true }, 0]] as const) {
+  roomBeside = wide
+  const beside = render(props)
+  beside.tap()
+  assert.equal(beside.closed(), closes, `wide ${wide} ${JSON.stringify(props)}`)
+}
 console.log('PASS Modal as a question: no X, a tap outside and Escape answer, nothing while saving')
 
 // The whole source: the shared dialog is a question, and nothing that draws one listens for Escape on its own.

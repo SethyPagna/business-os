@@ -9,6 +9,7 @@ import { ModalCloseContext } from './modalCloseContext.ts'
 import UnsavedChangesPrompt from './UnsavedChangesPrompt.tsx'
 import { useDialogKeyboard } from './useDialogKeyboard.ts'
 import { useBesideWindow } from './besideWindow.ts'
+import { useRoomBeside } from '../../utils/useViewport.ts'
 
 // Same cast UnsavedChangesPrompt.tsx uses next to this file -- Modal is
 // rendered from every admin surface, all of which sit under the one
@@ -109,6 +110,8 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
   const besideHeld = beside === 'held' || closeDisabled || !(unsavedChanges === 'read-only' || ('dirty' in unsavedChanges && !unsavedChanges.dirty))
   const besideClass = !beside ? '' : besideHeld ? ' window-beside window-beside-held' : ' window-beside'
   const pageFree = useBesideWindow(Boolean(beside), besideHeld, onClose)
+  const roomBeside = useRoomBeside()
+  const pressOutsideCloses = question || (beside === true && besideHeld && roomBeside)
   // A window that opens beside a free page leaves the focus, and so Tab, with the list.
   const [takesFocus] = useState(!pageFree)
   // The X stands above the window's corner (owner, 27 Dec).
@@ -207,8 +210,8 @@ export default function Modal({ title, onClose, children, wide, size, draggable,
       role="dialog"
       aria-modal={pageFree ? undefined : 'true'}
       aria-labelledby={titleId}
-      onPointerDown={question ? (event) => { pressedOutsideRef.current = event.target === event.currentTarget } : undefined}
-      onClick={question ? (event) => {
+      onPointerDown={pressOutsideCloses ? (event) => { pressedOutsideRef.current = event.target === event.currentTarget } : undefined}
+      onClick={pressOutsideCloses ? (event) => {
         if (event.target !== event.currentTarget) return
         event.stopPropagation()
         if (pressedOutsideRef.current) requestClose()

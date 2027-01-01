@@ -470,7 +470,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
   const closeSession = () => { if (!pendingAttemptRef.current && !lineAttemptBusyRef.current && !sessionRemovalBusyRef.current) { setSelected(null); setLineRefusal(null) } }
   const closeLine = () => { setSelectedLine(null); setCostFloatOpen(false) }
   const editHeader = () => {
-    if (busy || pendingAttemptRef.current || lineAttemptBusyRef.current || sessionRemovalBusyRef.current) return
+    if (opening || busy || pendingAttemptRef.current || lineAttemptBusyRef.current || sessionRemovalBusyRef.current) return
     setEditing(true)
   }
   const addMoreStock = () => {
@@ -766,7 +766,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
         scrolled-to row and looked like nothing happened. It leads with what
         the owner asked for: the stock before -> after this receipt, and for
         an edited line the figures as received -> now. */}
-    {selected && selectedLine ? <Modal title={selectedLine.product_name} onClose={closeLine} size="md" beside unsavedChanges="read-only">
+    {selected && selectedLine ? <Modal title={selectedLine.product_name} onClose={closeLine} size="md" beside={editing || lineEdit || pendingAttempt ? 'held' : true} unsavedChanges="read-only">
       <div className="space-y-3 text-xs">
         <div className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[4.5rem_minmax(0,1fr)]">
           {selectedLine.image_path ? <ProductImg src={selectedLine.image_path} alt={selectedLine.product_name} className="h-14 w-14 rounded-lg object-cover sm:h-[4.5rem] sm:w-[4.5rem]" /> : <ProductImagePlaceholder compact className="h-14 w-14 rounded-lg sm:h-[4.5rem] sm:w-[4.5rem]" />}
