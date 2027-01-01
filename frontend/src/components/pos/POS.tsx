@@ -16,7 +16,7 @@
  */
 
 import Sentences from '../shared/Sentences.tsx'
-import { Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react'
 import { flushSync } from 'react-dom'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import SavingBlockedNote from '../shared/SavingBlockedNote.tsx'
@@ -3498,6 +3498,18 @@ export default function POS() {
     if (loading || checkoutInFlightRef.current) return
     setStatusPickerFor(null)
   }, [loading])
+
+  // The window opens only on a total that can be worked out. Judged once it is asked for, so a number typed a moment before is in.
+  useLayoutEffect(() => {
+    if (!statusPickerFor || active.checkoutRequestId || moneyVersion !== 1 || !v1Basket.error) return
+    setStatusPickerFor(null)
+    if (v1Basket.error instanceof SaleDiscountRefusedError && v1Basket.error.code === 'sale_discount_exceeds_subtotal') {
+      const box = document.getElementById('pos-discount-usd')
+      box?.focus()
+      box?.scrollIntoView({ block: 'nearest' })
+    }
+    notify(pricingRefusalText(v1Basket.error), 'error')
+  }, [statusPickerFor, v1Basket.error])
 
   const closeAddCustomerModal = useCallback(() => {
     if (savingCustomerRef.current) return
