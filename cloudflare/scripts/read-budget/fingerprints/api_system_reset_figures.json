@@ -5,7 +5,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "8cf2df80ce7e",
+   "bff8622fe18d",
    "SELECT (SELECT COUNT(*) FROM sales) AS sales, (SELECT COUNT(*) FROM returns) AS returns, (SELECT COUNT(*) FROM"
   ]
  ]
