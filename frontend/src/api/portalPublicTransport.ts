@@ -60,13 +60,17 @@ async function fetchJsonWithTimeout(
   }
 }
 
+async function readPortalAnswer(res: Response, errorLabel: string): Promise<unknown> {
+  if (!res.ok) throw Object.assign(new Error(`${errorLabel} failed: ${res.status}`), { code: (await readJsonObject(res)).code })
+  return res.json()
+}
+
 async function fetchPortalJson(path: string, errorLabel: string): Promise<unknown> {
   const base = getPortalBaseUrl()
   const res = await fetchJsonWithTimeout(`${base}${path}`, {
     headers: PORTAL_HEADERS,
   })
-  if (!res.ok) throw new Error(`${errorLabel} failed: ${res.status}`)
-  return res.json()
+  return readPortalAnswer(res, errorLabel)
 }
 
 export function getPortalConfig(): Promise<unknown> {
@@ -116,8 +120,7 @@ export async function searchPortalCatalogProducts(params: QueryParams = {}): Pro
   const res = await fetchJsonWithTimeout(`${base}${appendQuery('/api/portal/catalog/products/search', query)}`, {
     headers: PORTAL_HEADERS,
   })
-  if (!res.ok) throw new Error(`Portal catalog search failed: ${res.status}`)
-  return res.json()
+  return readPortalAnswer(res, 'Portal catalog search')
 }
 
 export async function lookupPortalMembership(membershipNumber: string | number): Promise<unknown | null> {

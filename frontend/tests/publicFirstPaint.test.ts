@@ -412,6 +412,28 @@ await runTest('the page wires the load: parallel config only without an embed, t
   assert.match(page, /secondaryTabSection=\{loadFailed \? loadFailedPanel : /, 'the failure replaces the content of every tab')
 })
 
+await runTest('a visitor whose network used its minute up reads that the website is busy, not that the connection is bad', async () => {
+  const { startStorefrontLoad } = need()
+  const transport = await import('../src/api/portalPublicTransport.ts')
+  const { isWebsiteBusy, websiteBusyText } = await import('../src/components/catalog/portalAccount.ts')
+  const realFetch = globalThis.fetch
+  const answer = (status: number, body: string) => { globalThis.fetch = async () => new Response(body, { status }) }
+  try {
+    for (const [status, body, busy] of [[429, '{"code":"request_rate_limited"}', true], [429, '{"code":"portal_search_rate_limited"}', true], [500, '{"error":"x"}', false], [502, '<html>', false]] as const) {
+      answer(status, body)
+      const search: unknown = await transport.searchPortalCatalogProducts({}).catch((error: unknown) => error)
+      const page: unknown = await new Promise((resolve) => { startStorefrontLoad({ fetchBootstrap: transport.getPortalBootstrap, fetchConfig: transport.getPortalConfig, onConfig() {}, onBootstrap() {}, onBootstrapFailed() {}, onFailed: resolve }) })
+      const withEmbed: unknown = await new Promise((resolve) => { startStorefrontLoad({ fetchBootstrap: transport.getPortalBootstrap, fetchConfig: null, onConfig() {}, onBootstrap() {}, onBootstrapFailed: resolve, onFailed() {} }) })
+      assert.deepEqual([search, page, withEmbed].map(isWebsiteBusy), [busy, busy, busy], `${status} ${body}`)
+    }
+  } finally { globalThis.fetch = realFetch }
+  assert.equal(websiteBusyText((_key, english) => english ?? ''), 'The website is busy. Try again in one minute.')
+  assert.match(websiteBusyText((_key, _english, khmer) => khmer ?? ''), /^[\u1780-\u17ff\s]+$/)
+  const page = publicPage()
+  assert.equal(page.split('setWebsiteBusy(isWebsiteBusy(error))').length - 1, 3, 'the first page, the page with a shop already on screen, and the product list')
+  assert.match(page, /const loadFailedText = websiteBusy \? websiteBusyText\(copy\) : copy\('portalLoadFailed'/)
+})
+
 await runTest('the pack key sits next to loadingPortal in both packs with the approved wording', () => {
   const en = read('../src/lang/en.json')
   const km = read('../src/lang/km.json')

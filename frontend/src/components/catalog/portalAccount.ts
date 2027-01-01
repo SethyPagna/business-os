@@ -65,6 +65,11 @@ export function readPortalErrorCode(error: unknown): string {
   return typeof code === 'string' ? code : ''
 }
 
+// The Worker counts the visitors of one network, and a whole phone company can be one network (cloudflare/src/lib/edgeLimit.ts, routes/portal.ts).
+export const isWebsiteBusy = (error: unknown): boolean => ['request_rate_limited', 'portal_search_rate_limited'].includes(readPortalErrorCode(error))
+/** The visitor did nothing wrong, so no "too many tries". */
+export const websiteBusyText = (copy: CopyFn): string => copy('portalBusy', 'The website is busy. Try again in one minute.', 'គេហទំព័រកំពុងរវល់។ សូមព្យាយាមម្ដងទៀតក្នុងមួយនាទី។')
+
 // A definite refusal from the Worker (4xx): no session was created. A network error, timeout or 5xx proves nothing.
 function isDefiniteRefusal(error: unknown): boolean {
   const status = (error as { status?: unknown } | null)?.status
@@ -91,6 +96,12 @@ function accountMessage(copy: CopyFn, which: 'unavailable' | 'incomplete' | 'gen
   if (which === 'unavailable') return copy('portalAccountUnavailable', 'Accounts are unavailable right now.', 'គណនីមិនអាចប្រើបានពេលនេះទេ។')
   if (which === 'incomplete') return copy('portalAccountIncomplete', 'The account response was incomplete. Please try again.', 'ចម្លើយគណនីមិនពេញលេញ។ សូមព្យាយាមម្ដងទៀត។')
   return copy('portalAccountGenericError', 'Something went wrong. Please try again.', 'មានបញ្ហា។ សូមព្យាយាមម្ដងទៀត។')
+}
+
+// The Worker's own text, unless this page has words for the refusal.
+function refusalText(copy: CopyFn, error: unknown): string {
+  if (isWebsiteBusy(error)) return websiteBusyText(copy)
+  return error instanceof Error ? error.message : accountMessage(copy, 'generic')
 }
 
 export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, copy: CopyFn) {
@@ -286,7 +297,7 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
       if (absentBefore && !accountRef.current && isDefiniteRefusal(err) && code !== CONSENT_RENEWAL_CODE) clearSignedIn(written)
       setError(code === 'database_move_in_progress'
         ? copyRef.current('portalDatabaseMoving', 'Database is moving. Try again in a few minutes.', 'កំពុងផ្លាស់ទីមូលដ្ឋានទិន្នន័យ។ សាកល្បងម្តងទៀតក្នុងពេលពីរបីនាទី។')
-        : err instanceof Error ? err.message : accountMessage(copyRef.current, 'generic'))
+        : refusalText(copyRef.current, err))
       setErrorCode(code)
       return false
     } finally {
@@ -312,7 +323,7 @@ export function usePortalAccount(bucket: BucketLike, wishlist: WishlistLike, cop
       await hydrate()
       return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : accountMessage(copyRef.current, 'generic'))
+      setError(refusalText(copyRef.current, err))
       setErrorCode(readPortalErrorCode(err))
       return false
     } finally {

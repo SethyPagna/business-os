@@ -4,7 +4,7 @@ import { TelegramIcon } from '../../shared/BrandIcons.tsx'
 import { LegalInlineLink } from '../legal/LegalPages.tsx'
 import { LEGAL_PAGE_TITLE_KEY, legalCopy } from '../legal/legalContent.ts'
 import { fillConsentLine } from '../legal/SignupConsentField.tsx'
-import { readPortalErrorCode } from '../portalAccount.ts'
+import { isWebsiteBusy, readPortalErrorCode, websiteBusyText } from '../portalAccount.ts'
 import { PORTAL_PRIMARY_BUTTON } from '../portalButtons.ts'
 import { PRODUCT_BAND_CLASS, PRODUCT_MUTED_TEXT_CLASS } from '../portalProductSurfaces.ts'
 import { PORTAL_SHEET_CORNER_PAD } from '../PortalSheet.tsx'
@@ -15,7 +15,9 @@ import { PORTAL_SHEET_CORNER_PAD } from '../PortalSheet.tsx'
 type CopyFn = (key: string, fallback?: string, fallbackKm?: string) => string
 type Step = 'idle' | 'starting' | 'waiting' | 'resting'
 
-function startError(copy: CopyFn, code: string): string {
+function startError(copy: CopyFn, failure: unknown): string {
+  if (isWebsiteBusy(failure)) return websiteBusyText(copy)
+  const code = readPortalErrorCode(failure)
   if (code === 'portal_telegram_paused') return copy('telegramPaused', 'Telegram sign-in is paused until 07:00.', 'ការចូលតាម Telegram ផ្អាករហូតដល់ម៉ោង 07:00។')
   if (code === 'rate_limited') return copy('telegramTooMany', 'Too many tries. Wait one minute.', 'ព្យាយាមច្រើនដងពេក។ សូមរង់ចាំមួយនាទី។')
   return copy('portalAccountGenericError', 'Something went wrong. Please try again.', 'មានបញ្ហា។ សូមព្យាយាមម្ដងទៀត។')
@@ -46,7 +48,7 @@ export default function PortalTelegramSignIn({ copy, language, onSignedIn, onUse
       cancelled.current = false
       setStep('waiting')
     } catch (failure) {
-      stop(startError(copy, readPortalErrorCode(failure)))
+      stop(startError(copy, failure))
     }
   }
 
@@ -70,7 +72,7 @@ export default function PortalTelegramSignIn({ copy, language, onSignedIn, onUse
           const signedIn = answer.status === 'signed_in'
           const known = signedIn && await latest.current.onSignedIn()
           stop(known ? '' : signedIn
-            ? startError(latest.current.copy, '')
+            ? startError(latest.current.copy, null)
             : latest.current.copy('telegramEnded', 'This sign-in has ended. Press the button again.', 'ការចូលគណនីនេះបានបញ្ចប់ហើយ។ សូមចុចប៊ូតុងម្ដងទៀត។'))
           return
         }
