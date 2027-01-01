@@ -64,7 +64,7 @@ const hosts = {
   branchCard: grab(branches, /className="(card relative overflow-hidden transition-all)"/, 'the branch card'),
   branchCardTag: tagOffset(branches, 'branches'),
 }
-const wrapperStrip = grab(products, /<div className="(w-full min-w-0 overflow-x-auto pb-1 sm:ml-auto sm:w-auto sm:flex-shrink-0 sm:pb-0)">/, 'the strip around the Products header actions')
+const wrapperStrip = grab(products, /<div className="(w-full min-w-0 overflow-x-auto pb-1 sm:ml-auto sm:w-auto sm:flex-shrink-0 sm:pb-0 beside:!shrink)">/, 'the strip around the Products header actions')
 
 const en = JSON.parse(read('src/lang/en.json')) as Record<string, string>
 const km = JSON.parse(read('src/lang/km.json')) as Record<string, string>

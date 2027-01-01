@@ -150,7 +150,7 @@ assert.doesNotMatch(mobileCard, /<CopyableId[^>]*className="[^"]*(?:text-blue-|u
 // The desktop row itself and its receipt number already open the detail. Keep
 // the actions cell for Print only instead of repeating that action with an eye.
 assert.doesNotMatch(salesList, /icons\/eye\.js|<Eye\b/, 'sale rows must not render a redundant eye action beside Print')
-assert.match(salesList, /onClick: \(\) => setDetailSale\(sale\)/, 'a plain desktop row click must still open sale detail')
+assert.match(salesList, /onClick: \(target\) => surfacePress\(target, \(\) => setDetailSale\(sale\)\)/, 'a plain desktop row click must still open sale detail')
 assert.match(salesList, /onClick=\{\(event\) => \{ event\.stopPropagation\(\); setDetailSale\(sale\) \}\}/, 'the receipt number must still open sale detail directly')
 assert.equal((salesList.match(/<Printer className="h-3\.5 w-3\.5" \/>/g) || []).length, 1, 'the desktop actions cell keeps one Print icon')
 

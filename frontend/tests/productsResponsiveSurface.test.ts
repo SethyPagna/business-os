@@ -63,7 +63,7 @@ assert.match(productList, /<table className="w-full table-fixed[^"]*" style=\{\{
 // far too narrow for the two branch chips, and 12.5rem was still too narrow
 // once Noto Sans Khmer widened them for lang-km, which is the font this column
 // has to be sized against (see the colgroup comment for the measurements).
-assert.match(productList, /Name is the one auto column[\s\S]*<col \/>[\s\S]*\{sizedColumns\.map\(\(column\) => <col key=\{column\.key\} style=\{\{ width: `\$\{column\.widthRem\}rem` \}\} \/>\)\}/, 'name must consume the leftover space while every data column stays bounded (6.0.873: Details became columns)')
+assert.match(productList, /Name is the one auto column[\s\S]*<col \/>[\s\S]*\{sizedColumns\.map\(\(column\) => <col key=\{column\.key\} className=\{besideClass\(column\.key\)\} style=\{\{ width: `\$\{column\.widthRem\}rem` \}\} \/>\)\}/, 'name must consume the leftover space while every data column stays bounded (6.0.873: Details became columns)')
 assert.match(productList, /card hidden min-w-0 max-w-full overflow-hidden xl:flex xl:flex-col/, 'the full table must only replace cards when enough post-sidebar width is available')
 assert.match(productList, /min-w-0 max-w-full space-y-2 xl:hidden/, 'cards must remain width-bounded through laptop and mobile layouts')
 assert.match(productList, /inline-flex shrink-0 items-center gap-1 whitespace-nowrap[\s\S]*t\('collapse'\)/, 'the section Collapse control must remain fully visible on narrow screens')
@@ -261,7 +261,7 @@ assert.match(stockChanges, /<th data-tone="emerald" className="text-center">/, '
 // "ស្តុកពីមុន → ស្តុកចុងក្រោយ" measures 131px against 104px of usable width in
 // this 7.5rem column -- without the class the header runs into the Branch
 // header instead of clipping. English still fits on one line either way.
-assert.match(stockChanges, /<th className="dense-th-wrap text-center">\{beforeLabel\} → \{afterLabel\}<\/th>/, 'stock change Before/After headers must center over centered values and be allowed to wrap for Khmer')
+assert.match(stockChanges, /<th className="beside:hidden dense-th-wrap text-center">\{beforeLabel\} → \{afterLabel\}<\/th>/, 'stock change Before/After headers must center over centered values and be allowed to wrap for Khmer')
 assert.match(newReturn, /const reviewReturn[\s\S]*step === 'items'[\s\S]*onClick=\{reviewReturn\}/, 'returns must expose Review before the final confirmation on mobile')
 assert.match(report, /const LINK_CHIP = 'inline-flex h-8 max-w-full /, 'detail report links must remain width-bounded')
 assert.match(report, /<span className="detail-scroll-text[^\"]*">\{label\}<\/span>/, 'detail report labels must stay fully readable through bounded horizontal scrolling')

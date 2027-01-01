@@ -95,8 +95,8 @@ runTest('an all-zero session shows authorized $0 and its item count, and says wh
   assert.match(sectionSource, /if \(Math\.abs\(Number\(row\.quantity\) \|\| 0\) === 0\) \{ known = true; continue \}/)
   // the list carries the line count the owner asked for
   assert.match(sectionSource, /lineCount: Number\(row\.line_count\) \|\| 0/)
-  assert.match(sectionSource, /<th className="text-right">\{tr\('items', 'Items'\)\}<\/th>/)
-  assert.match(sectionSource, /<td className="text-right tabular-nums text-gray-500">\{session\.lineCount\}<\/td>/)
+  assert.match(sectionSource, /<th className="beside:hidden text-right">\{tr\('items', 'Items'\)\}<\/th>/)
+  assert.match(sectionSource, /<td className="beside:hidden text-right tabular-nums text-gray-500">\{session\.lineCount\}<\/td>/)
   const span = sectionSource.match(/colSpan=\{([^}]+)\}/)?.[1]
   assert.ok(span, 'session day-header colspan located')
   const columnCount = new Function('canViewCosts', 'seesSupplier', `return (${span})`)

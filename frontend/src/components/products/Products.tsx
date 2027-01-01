@@ -1063,13 +1063,14 @@ function ProductDesktopRowComponent({ product: p, indented = false, open = false
             cell is left exactly as it was. `relative` is on the cell with or
             without a tag, so the tag never changes the cell's box; it only
             reads the shared store, so the memoised row does not re-render when
-            the pending list changes. */}
-        <td className={`beside:hidden px-2 py-2 ${pinClass}`} style={{ left: pinnedLeft('image', selectionModeActive) }}>
+            the pending list changes. Beside open details the picture steps back
+            and the column keeps no width; the tag stays. */}
+        <td className={`px-2 py-2 ${pinClass}`} style={{ left: pinnedLeft('image', selectionModeActive) }}>
           <PendingReviewTag section="products" entityType="product" ids={rowScopeIds} className="-left-px top-1" />
           {indented ? null : (
             <button
                 type="button"
-                className={`block rounded-lg ${thumbnailState.hasImage ? 'cursor-zoom-in' : 'cursor-default'}`}
+                className={`block rounded-lg beside:hidden ${thumbnailState.hasImage ? 'cursor-zoom-in' : 'cursor-default'}`}
                 aria-label={thumbnailState.hasImage ? `${tr('view_image', 'View image')}: ${productName}` : productName}
                 aria-disabled={!thumbnailState.hasImage}
                 onMouseDown={(event) => event.stopPropagation()}

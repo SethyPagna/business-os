@@ -244,12 +244,12 @@ export default function ProductsListSurface({
   const desktopColGroup = (
     <colgroup>
       <col style={{ width: selectColWidth }} />
-      <col className="beside:hidden" style={{ width: IMAGE_COL_WIDTH }} />
+      <col className="beside:!w-0" style={{ width: IMAGE_COL_WIDTH }} />
       {/* Name is the one auto column: it receives exactly the remaining
           width after the bounded data columns (productTableColumns). */}
       <col />
       {sizedColumns.map((column) => <col key={column.key} className={besideClass(column.key)} style={{ width: `${column.widthRem}rem` }} />)}
-      <HiddenColumns count={1 + sizedColumns.filter((column) => besideClass(column.key) === 'beside:hidden').length} />
+      <HiddenColumns count={sizedColumns.filter((column) => besideClass(column.key) === 'beside:hidden').length} />
     </colgroup>
   )
 
@@ -271,7 +271,7 @@ export default function ProductsListSurface({
             />
           ) : null}
         </th>
-        <th className={`beside:hidden ${PINNED_HEAD} truncate whitespace-nowrap px-2 py-3 text-left font-semibold text-gray-600 dark:text-gray-400`} style={{ left: pinnedLeft('image', selectionModeActive) }}>{t('receipt_image_short') || t('image') || 'Image'}</th>
+        <th className={`beside:!px-0 ${PINNED_HEAD} truncate whitespace-nowrap px-2 py-3 text-left font-semibold text-gray-600 dark:text-gray-400`} style={{ left: pinnedLeft('image', selectionModeActive) }}>{t('receipt_image_short') || t('image') || 'Image'}</th>
         <th className={`${PINNED_HEAD} min-w-[140px] ${ROW_TEXT_GUTTER} py-3 text-left font-semibold text-gray-600 dark:text-gray-400`} style={{ left: pinnedLeft('name', selectionModeActive) }}>
           {chooserHost === 'name' ? (
             <span className="flex items-center justify-between gap-1"><span className="truncate">{t('product')}</span>{columnChooser}</span>
@@ -445,7 +445,7 @@ export default function ProductsListSurface({
                                     />
                                   ) : null}
                                 </td>
-                                <td className={`beside:hidden px-2 py-2.5 ${PINNED_CELL} ${PINNED_BG}`} style={{ left: pinnedLeft('image', selectionModeActive) }}>
+                                <td className={`beside:!px-0 px-2 py-2.5 ${PINNED_CELL} ${PINNED_BG}`} style={{ left: pinnedLeft('image', selectionModeActive) }}>
                                   <span className="flex items-center justify-center">{renderGroupThumbnail ? renderGroupThumbnail(group) : null}</span>
                                 </td>
                                 <td colSpan={spans.group} className={`${ROW_TEXT_GUTTER} py-2.5`}>
