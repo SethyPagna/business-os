@@ -120,6 +120,8 @@ function openCloseForm(source: string, row: Record<string, unknown> = openRow, l
     // The popup's search pause; nothing here searches (shiftHistorySearch.test.ts does).
     if (name.includes('useDebouncedValue')) return { useDebouncedValue: (value: unknown) => value }
     if (name.includes('shared/Modal')) return { default: () => null }
+    if (name.includes('useViewport')) return { useRoomBeside: () => false }
+    if (name.includes('useInert')) return { useInert: () => {} }
     if (name.includes('PaginationControls')) return { default: () => null, DEFAULT_PAGE_SIZE: 20 }
     if (name.includes('DateEntryInput')) return { DateTimeEntryInput: DateMarker }
     if (name.includes('ShiftSummary')) return { default: SummaryMarker }

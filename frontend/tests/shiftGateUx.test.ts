@@ -285,6 +285,8 @@ try {
   const historyModule: any = { exports: {} }
   const compiledHistory = ts.transpileModule(modal, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText
   new Function('require', 'module', 'exports', compiledHistory)((name: string) => {
+    if (name.includes('useViewport')) return { useRoomBeside: () => false }
+    if (name.includes('useInert')) return { useInert: () => {} }
     if (name === 'react') return hooks
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'fragment' }
     if (name.includes('shared/Modal')) return { default: ModalMarker }
@@ -360,6 +362,8 @@ try {
     const testModule: any = { exports: {} }
     new Function('require', 'module', 'exports', 'capture', ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText)((name: string) => {
       if (name === 'react') return hooks
+      if (name.includes('useViewport')) return { useRoomBeside: () => false }
+      if (name.includes('useInert')) return { useInert: () => {} }
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
       if (name.includes('AppContext')) return { useApp: () => ({ t: (key: string) => key, user: actor, notify: (...args: any[]) => notices.push(args) }) }
       if (name.includes('permissions')) return { isAdminControlUser: (user: any) => user?.role_code === 'admin' }
