@@ -37,7 +37,8 @@ import { useFillStep } from './ProductFillStep.tsx'
 //                  with no cost, and an old $0 nobody has proven (a $0 on a newer product is a recorded $0 and is not listed).
 //                  "Confirm $0" proves a real $0 and rewrites nothing.
 //   No brand, No category, No unit, No barcode (only zeros is none)  one line per product with only the boxes it lacks.
-//   Category names  a category's new name, and brands written two ways.
+//   Category names  a category's new name.
+//   Brand names     brands written two ways, merged into one.
 // The flag is per product row (a name group's child row): the row carries its own cost and barcode and is what gets edited. A tap opens
 // the same product preview a Products row opens, which has Edit; every decision is audited and undoable from History.
 
@@ -53,7 +54,7 @@ const PROPOSAL_REFUSALS: Record<string, [string, string]> = {
   proposals_unknown_products: ['product_proposals_unknown', 'Some lines name products this shop does not have'],
 }
 
-type View = 'cost' | 'missing' | 'names'
+type View = 'cost' | 'missing' | 'names' | 'brands'
 
 export default function ProductDataGapsSection({ t, notify, onPreviewProduct, refreshToken = 0 }: {
   t: TranslateFn
@@ -71,7 +72,8 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
   const queuesForReview = getPermissionTier?.('products') === 'review'
   const canFill = Boolean(can?.('products', 'manage_lookups')) && !queuesForReview
   const admin = isAdminControlUser(user)
-  const [view, setView] = useState<View>(canSeeCost ? 'cost' : 'missing')
+  const firstView: View = canSeeCost ? 'cost' : 'missing'
+  const [chosenView, setView] = useState<View>(firstView)
   // No chip chosen means all four.
   const [chosen, setChosen] = useState<ReadonlySet<ProductFillField>>(new Set())
   // One pager per mount (created in the effect, so a StrictMode re-run gets a fresh, undisposed one). Only the unknown-cost list pages.
@@ -204,6 +206,8 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
   const counts = PRODUCT_FILL_FIELDS.map((field) => ({ field, count: missing ? missing.products.filter((row) => row.need.includes(field)).length : undefined }))
   const doubles = missing?.brand_doubles ?? []
   const nameCount = missing?.names?.length ?? 0
+  // The Brand names chip leaves with its last pair, so its view does too.
+  const view = chosenView === 'brands' && missing && !doubles.length ? firstView : chosenView
 
   const pager = (
     <PaginationControls
@@ -261,9 +265,14 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
               {t(MISSING_CHIPS[field][0]) || MISSING_CHIPS[field][1]}{count ? ` · ${count}` : ''}
             </RailChip>
           )))}
-          {nameCount || doubles.length || view === 'names' ? (
+          {nameCount || view === 'names' ? (
             <RailChip data-product-data-gap-kind="names" selected={view === 'names'} onClick={() => setView('names')}>
               {t('product_names_chip') || 'Category names'}{nameCount ? ` · ${nameCount}` : ''}
+            </RailChip>
+          ) : null}
+          {doubles.length ? (
+            <RailChip data-product-data-gap-kind="brands" selected={view === 'brands'} onClick={() => setView('brands')}>
+              {t('product_brand_names_chip') || 'Brand names'} · {doubles.length}
             </RailChip>
           ) : null}
         </ChipRail>
@@ -292,11 +301,10 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
             : view === 'missing' ? (
               <ProductFillDetailsList data={missing} chosen={chosen} step={step} t={t} canFill={canFill} canBarcode={canEditProduct} onPreviewProduct={onPreviewProduct}
                 dismissable={dismissable} onDismiss={(row, fields) => setDismissing({ row, fields })} />
+            ) : view === 'brands' ? (
+              <ProductBrandDoubles groups={doubles} t={t} notify={notify} canMerge={canFill} onMerged={reload} promotions={missing.promotions} />
             ) : (
-              <>
-                <ProductBrandDoubles groups={doubles} t={t} notify={notify} canMerge={canFill} onMerged={reload} promotions={missing.promotions} />
-                <ProductCategoryNames data={missing} step={step} t={t} canFill={canFill} onPreviewProduct={onPreviewProduct} />
-              </>
+              <ProductCategoryNames data={missing} step={step} t={t} canFill={canFill} onPreviewProduct={onPreviewProduct} />
             )}
 
       {pending ? (

@@ -8584,6 +8584,7 @@
   "product_fill_undone": "Undone",
   "product_fill_undo_failed": "Could not undo",
   "product_names_chip": "Category names",
+  "product_brand_names_chip": "Brand names",
   "product_names_none": "No category names to change.",
   "product_names_confirm_title": "Change the category of {count} products",
   "product_names_note": "Only products that still have the old name change. History can undo it.",

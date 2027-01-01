@@ -8584,6 +8584,7 @@
   "product_fill_undone": "បានត្រឡប់វិញ",
   "product_fill_undo_failed": "មិនអាចត្រឡប់វិញបានទេ",
   "product_names_chip": "ឈ្មោះប្រភេទ",
+  "product_brand_names_chip": "ឈ្មោះម៉ាក",
   "product_names_none": "គ្មានឈ្មោះប្រភេទត្រូវប្ដូរទេ។",
   "product_names_confirm_title": "ប្ដូរប្រភេទរបស់ផលិតផល {count}",
   "product_names_note": "ប្ដូរតែផលិតផលដែលនៅមានឈ្មោះចាស់។ អាចត្រឡប់វិញបានក្នុងប្រវត្តិ។",
