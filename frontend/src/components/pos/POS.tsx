@@ -4963,8 +4963,8 @@ export default function POS() {
             />
           ) : null}
           {receiptQueue.length > 0 ? (
-            <div role="dialog" aria-modal="true" aria-label={t('receipt')} className="fixed inset-0 bg-black/70 z-[210] flex items-center justify-center p-4">{/* above the red bar of an unanswered save (200, App.tsx) */}
-              <div className="relative w-full max-w-md max-h-modal-90 flex flex-col bg-white dark:bg-gray-800 rounded-2xl overflow-hidden shadow-2xl">
+            <div role="dialog" aria-modal="true" aria-label={t('receipt')} className="fixed inset-0 bg-black/70 z-[210] flex items-center justify-center modal-viewport-safe">{/* above the red bar of an unanswered save (200, App.tsx) */}
+              <div className="relative w-full max-w-md modal-panel-safe flex flex-col bg-white dark:bg-gray-800 rounded-2xl overflow-hidden shadow-2xl">
                 {receiptQueue.length > 1 && (
                   <div className="flex-shrink-0 bg-blue-600 text-white text-xs text-center py-1 px-3">{t('pos_receipts_waiting').replace('{count}', String(receiptQueue.length))}</div>
                 )}

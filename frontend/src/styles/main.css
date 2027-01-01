@@ -1763,6 +1763,10 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
     font-size: max(16px, 1em) !important;
   }
 }
+/* The customer pages allow zoom, and a touch screen can be wider than the rule above (a tablet, a phone on its side). */
+@media (pointer: coarse) {
+  body[data-public-portal='true'] :is(input, select, textarea) { font-size: max(16px, 1em) !important; }
+}
 
 /* ChipRail (components/shared/kit/ChipRail.tsx): the ONE horizontal row of choices -- section
    chips, date presets, tabs, segmented toggles and filter pickers. Owner, 2 Nov 2026: the option

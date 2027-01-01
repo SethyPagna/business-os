@@ -1,5 +1,7 @@
 import Sentences from '../shared/Sentences.tsx'
 import Bot from 'lucide-react/dist/esm/icons/bot.js'
+import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
+import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up.js'
 import InfoHint from '../shared/InfoHint'
 import { buildLogoImageStyle } from './logoImageStyle'
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js'
@@ -52,6 +54,21 @@ const ABOUT_TITLE_MAX_LENGTH = 160
 const ABOUT_TEXT_MAX_LENGTH = 4000
 const ABOUT_BLOCKS_MAX = 30
 const SAVED_FLASH_MS = 2000
+const ORDER_BUTTON_CLASS = 'inline-flex h-11 w-11 items-center justify-center rounded-lg border border-gray-300 text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800'
+
+// Dragging needs a mouse; a finger or a keyboard moves a card one place with these.
+function OrderButtons({ name, first, last, copy, onUp, onDown }: { name: string; first: boolean; last: boolean; copy: (key: string, fallback: string) => string; onUp: () => void; onDown: () => void }) {
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <button type="button" className={ORDER_BUTTON_CLASS} disabled={first} onClick={onUp} title={copy('moveUp', 'Up')} aria-label={copy('moveItemUpAria', 'Move {name} up').replace('{name}', name)}>
+        <ChevronUp className="h-4 w-4" />
+      </button>
+      <button type="button" className={ORDER_BUTTON_CLASS} disabled={last} onClick={onDown} title={copy('moveDown', 'Down')} aria-label={copy('moveItemDownAria', 'Move {name} down').replace('{name}', name)}>
+        <ChevronDown className="h-4 w-4" />
+      </button>
+    </div>
+  )
+}
 
 type CatalogUploadState = ReturnType<typeof createInitialUploadState>
 type DraftPrimitive = string | number | boolean | null | undefined
@@ -1385,10 +1402,20 @@ function CatalogEditorSurfaceContent() {
                     className={`rounded-2xl border border-slate-200 bg-slate-50 p-4 ${dragPromoItemId === item.id ? 'opacity-60' : ''}`}
                   >
                     <div className="mb-3 flex items-center justify-between gap-3">
-                      <div className="text-sm font-semibold text-slate-900">{item.title || copy('promotionCardTitle', 'Card title')}</div>
-                      <button type="button" className="text-xs font-semibold text-rose-600 hover:text-rose-700" onClick={() => removePromoItem(item.id)}>
-                        {copy('remove', 'Remove')}
-                      </button>
+                      <div className="min-w-0 text-sm font-semibold text-slate-900">{item.title || copy('promotionCardTitle', 'Card title')}</div>
+                      <div className="flex shrink-0 items-center gap-3">
+                        <OrderButtons
+                          name={item.title || copy('promotionCardTitle', 'Card title')}
+                          first={index === 0}
+                          last={index === promoItems.length - 1}
+                          copy={copy}
+                          onUp={() => movePromoItemBefore(item.id, promoItems[index - 1].id)}
+                          onDown={() => movePromoItemBefore(promoItems[index + 1].id, item.id)}
+                        />
+                        <button type="button" className="text-xs font-semibold text-rose-600 hover:text-rose-700" onClick={() => removePromoItem(item.id)}>
+                          {copy('remove', 'Remove')}
+                        </button>
+                      </div>
                     </div>
                     <div className="grid gap-4 xl:grid-cols-[1.1fr,0.9fr]">
                       <div className="space-y-3">
@@ -1633,7 +1660,15 @@ function CatalogEditorSurfaceContent() {
                           {getAboutBlockLabel(block.type)} #{index + 1}
                         </span>
                       </div>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <OrderButtons
+                          name={`${getAboutBlockLabel(block.type)} #${index + 1}`}
+                          first={index === 0}
+                          last={index === aboutBlocks.length - 1}
+                          copy={copy}
+                          onUp={() => moveAboutBlockBefore(block.id, aboutBlocks[index - 1].id)}
+                          onDown={() => moveAboutBlockBefore(aboutBlocks[index + 1].id, block.id)}
+                        />
                         <button type="button" className="btn-secondary px-3 py-1 text-xs" onClick={() => removeAboutBlock(block.id)}>{copy('remove', 'Remove')}</button>
                       </div>
                     </div>
