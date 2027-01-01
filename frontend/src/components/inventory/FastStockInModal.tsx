@@ -153,6 +153,8 @@ interface FastStockInModalProps {
   exchangeRate?: number
   /** Product detail / Branches row: the product already in the entry row. */
   initialProduct?: ProductCandidate | null
+  /** One product asked for by itself: only its window stands, and the session's page comes after it. Closing it closes all. */
+  oneProduct?: boolean
   /** Products select mode: the selected products queued as Items. */
   initialLines?: StockSessionInitialLine[]
   /** Products page: uploads the new product's images and returns the payload to hold. */
@@ -211,7 +213,7 @@ const wholeUnits = (value: string): number => { const units = Math.floor(Number(
 
 export default function FastStockInModal({
   branchOptions, receivingBranchOptions = branchOptions, defaultBranchId, tr, notify, onClose, onDone, onMinimize, initialHeader, initialMode, lockMode,
-  exchangeRate: exchangeRateOverride, initialProduct, initialLines, onPrepareProduct, brandOptions, canCreateProducts, legacyDraft,
+  exchangeRate: exchangeRateOverride, initialProduct, oneProduct = false, initialLines, onPrepareProduct, brandOptions, canCreateProducts, legacyDraft,
 }: FastStockInModalProps) {
   useVisualViewportInset()
   const app = useApp() as { user: any; exchangeRate: number; usdSymbol: string; khrSymbol: string }
@@ -322,6 +324,9 @@ export default function FastStockInModal({
   const init = initRef.current
   const submissionsRef = useRef(init.submissions)
   const destinationRef = useRef({ branchId: init.draft.branchId, options: receivingBranchOptions })
+
+  // A session that already holds items is shown as it is.
+  const [alone, setAlone] = useState(() => oneProduct && Boolean(initialProduct) && !init.draft.lines.length)
 
   // ---- shared (applies to every line) ----
   const [mode, setModeState] = useState<StockMode>(init.draft.mode)
@@ -919,6 +924,7 @@ export default function FastStockInModal({
     setReceived(nextLines)
     setEditingKey('')
     setLinesInvalidKey('')
+    if (alone) { setAlone(false); goOnRef.current = true }
     // A Qty 0 item is all free: its free row opens for the quantity.
     if (mode === 'add' && canReceive && qty === 0 && free === 0 && !heldPayload) setFreeEditKey(next.key)
     resetLine()
@@ -1421,6 +1427,15 @@ export default function FastStockInModal({
     void performCommit()
   }
 
+  // The product window that stood alone goes on to the step after the items, once its line is in the list.
+  const goOnRef = useRef(false)
+  useEffect(() => {
+    if (!goOnRef.current) return
+    goOnRef.current = false
+    goNext()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [received])
+
   // ---- close / minimize ----
   const modeLabel = tr(STOCK_MODE_KEYS[mode].key, STOCK_MODE_KEYS[mode].fallback)
   const sessionLabel = `${modeLabel} ${tr('stock_session', 'Session')}`
@@ -1450,8 +1465,11 @@ export default function FastStockInModal({
   const closeGuard = useCloseGuard({ dirty: closeDirty }, discardAndClose, onMinimize ? preserveAndMinimize : undefined)
   const requestCloseIfIdle = () => { if (!saving) closeGuard.requestClose() }
   const closeBackdropIfIdle = () => { if (!selectedGroup && !reasonsOpen) requestCloseIfIdle() }
+  // Only while the product's window is really drawn: otherwise the session is what says why, and holds its buttons.
+  const showsAlone = alone && currentStep === 'items' && Boolean(picked) && !entryLocked && !signInChanged
+  const typedAlone = entryHasTypedValues || Boolean(conditionTag) || supplier.supplierName !== init.pristine.supplier.supplierName || receivedDate !== init.pristine.receivedDate
   useDialogKeyboard(parentPanelRef, {
-    enabled: true,
+    enabled: !showsAlone,
     promptOpen: closeGuard.promptOpen,
     onEscape: () => { if (!selectedGroup && !reasonsOpen) requestCloseIfIdle() },
     onPromptEscape: () => { if (!saving) closeGuard.dismissPrompt() },
@@ -1595,7 +1613,7 @@ export default function FastStockInModal({
     {/* The option sheet and the reasons manager are SIBLINGS of this backdrop:
         React bubbles synthetic events through portals, so a press inside them
         would otherwise ask the float to close (tests/overlayNestedFloatBubbling.test.ts). */}
-    <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-end justify-center overflow-y-auto bg-black/50 sm:items-center" onClick={closeBackdropIfIdle}>
+    <div className={`modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] ${showsAlone ? 'hidden' : 'flex'} items-end justify-center overflow-y-auto bg-black/50 sm:items-center`} onClick={closeBackdropIfIdle}>
       <div
         ref={parentPanelRef}
         role="dialog"
@@ -1681,7 +1699,8 @@ export default function FastStockInModal({
                 setFigures={setPreview?.valid && chosenLot ? { date: [Number(chosenLot.quantity), setPreview.afterLotQuantity], branch: [branchQuantity, setPreview.afterBranchQuantity] } : null}
                 pickedBranch={branchOptions.length > 1 ? String(branchOptions.find((option) => String(option.value) === branchId)?.label || '') : ''}
                 pickedIsNew={Boolean(createPayload) || (picked ? createdProductIds.includes(String(picked.id)) : false)}
-                onClearPick={() => { setEditingKey(''); resetLine(); init.pristine = { ...init.pristine, ...emptyEntry(mode) } }}
+                closesAll={showsAlone ? { typed: typedAlone, close: discardAndClose } : null}
+                onClearPick={() => { setAlone(false); setEditingKey(''); resetLine(); init.pristine = { ...init.pristine, ...emptyEntry(mode) } }}
                 quantity={quantity}
                 onQuantity={setQuantity}
                 unitCost={unitCost}

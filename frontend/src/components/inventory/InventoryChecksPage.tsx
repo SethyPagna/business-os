@@ -1882,7 +1882,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
           tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setFixStock(null)} onDone={() => stockSaved(Number(fixStock.product.id))} /></Suspense> : null}
         {adjusting ? <Suspense fallback={null}><FastStockInModal
           branchOptions={branches.map(branch => ({ value: String(branch.id), label: branch.name }))} defaultBranchId={adjusting.branchId} initialMode="set" initialHeader={adjusting.branchId ? { branchId: String(adjusting.branchId) } : undefined}
-          initialProduct={adjusting.product} exchangeRate={exchangeRate}
+          initialProduct={adjusting.product} oneProduct exchangeRate={exchangeRate}
           tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setAdjusting(null)} onDone={() => stockSaved(Number(adjusting.product.id))} /></Suspense> : null}
         {sheetTask ? <InventoryCheckTaskDetailsSheet key={sheetTask.id} task={sheetTask} t={t} compact={compact} busy={tasks.busy || controlsLocked} inTask={taskView && sheetTask.id === taskId}
           canWork={access.canWorkTasks} canIssue={tasks.board?.capabilities.issue === true} seeStock={access.fields.stock} onClose={() => { countOpenDone(); setDetailsId('') }}

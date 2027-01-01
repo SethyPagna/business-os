@@ -67,6 +67,8 @@ type LineEntryProps = {
   /** A scan arrived while the picked item holds typed values: it was kept and the code was not used. */
   onScanKept?: () => void
   picked: StockSessionProduct | null
+  /** The window stands alone, without a session page under it: its X closes all, and its button goes on to the next step. */
+  closesAll?: { typed: boolean; close: () => void } | null
   pickedStock: number
   /** A Set being typed on one received date: what that date and the branch hold now and would hold, by the calculation of the last step. */
   setFigures?: { date: [number, number]; branch: [number, number] } | null
@@ -138,7 +140,7 @@ type LineEntryProps = {
 export default function StockSessionLineEntry(props: LineEntryProps) {
   const {
     tr, packLookup, mode, quantityOnly = false, noDate = false, unitsLater = false, busy, searchInputRef, query, onQuery, groups, total = 0, onMore = null, moreBusy = false, onOpenGroup, createText, onCreate, onScan, onScanMoved, hasTypedValues, onScanKept,
-    picked, pickedStock, setFigures = null, pickedBranch = '', covered = false, onMinimize, modes = null, receivedDate = '', onReceivedDate, pickedIsNew, onClearPick, quantity, onQuantity,
+    picked, closesAll = null, pickedStock, setFigures = null, pickedBranch = '', covered = false, onMinimize, modes = null, receivedDate = '', onReceivedDate, pickedIsNew, onClearPick, quantity, onQuantity,
     unitCost, onUnitCost, canViewCosts, canEditCosts, canReceive, sellingPrice, onSellingPrice, wholesalePrice, onWholesalePrice, canEditPrice, freeUnits, onFreeUnits,
     expiryDate, onExpiryDate, lotOptions, lotValue, lotNeeded, onLot, conditionTag, onConditionTag, tagDisabled, held = null,
     kindNote, reason, onReason, savedReasons, onManageReasons, supplier, onAdd, editing, refusal, invalidField,
@@ -236,7 +238,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
       title={refusal || undefined}
       className={`btn-primary min-h-11 w-full px-3 text-sm sm:w-40 ${refusal ? 'opacity-50' : ''}`}
     >
-      {editing ? tr('save', 'Save') : tr('add', 'Add')}
+      {closesAll ? tr('next', 'Next') : editing ? tr('save', 'Save') : tr('add', 'Add')}
     </button>
   )
 
@@ -302,13 +304,13 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
             {String(picked.name || `#${picked.id}`)}
             {pickedIsNew ? <span className="ml-1.5 inline-block rounded bg-emerald-100 px-1 align-middle text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">{tr('stock_session_new_product', 'New')}</span> : null}
           </>}
-          onClose={onClearPick}
+          onClose={closesAll ? closesAll.close : onClearPick}
           closeDisabled={busy || covered}
           onMinimize={onMinimize}
           layer="nested"
           size="sm"
           keyboard
-          unsavedChanges={{ dirty: hasTypedValues }}
+          unsavedChanges={{ dirty: closesAll ? closesAll.typed : hasTypedValues }}
         >
           <div ref={entryRef} role="region" tabIndex={0} aria-label={String(picked.name || `#${picked.id}`)} className="space-y-2 outline-none" data-stock-session-line={mode}>
             {modes ? <div className="flex">{modes}</div> : null}
