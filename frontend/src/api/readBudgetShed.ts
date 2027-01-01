@@ -82,7 +82,7 @@ function setPause(next: ReadBudgetPause | null): void {
   pause = next
   if (pauseTimer) { clearTimeout(pauseTimer); pauseTimer = null }
   if (next) {
-    pauseTimer = setTimeout(() => { pauseTimer = null; setPause(null) }, Math.max(1_000, next.expiresAt - Date.now()))
+    pauseTimer = setTimeout(() => { pauseTimer = null; holds.clear(); setPause(null) }, Math.max(1_000, next.expiresAt - Date.now()))
     ;(pauseTimer as { unref?: () => void } | null)?.unref?.()
   }
   if (changed) announce()

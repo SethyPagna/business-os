@@ -2,7 +2,7 @@ import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { ComponentProps } from 'react'
 import { toggleMultiValue, isMultiActive } from '../../utils/multiSelect'
-import { loadErrorClass, pausedUntilOf, readBudgetSentence } from '../../api/readBudgetShed.ts'
+import { READ_BUDGET_EVENT, loadErrorClass, pausedUntilOf, readBudgetSentence } from '../../api/readBudgetShed.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
@@ -1073,6 +1073,18 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
       setStripSnapshot({ scope: stripScope, status: 'error', data: null, fees: null, pausedUntil: pausedUntilOf(error) })
     }
   }, [canViewFees, stripAvailable, stripHasRange, stripScope, stripRange.endDate, stripRange.endTime, stripRange.startDate, stripRange.startTime])
+  // The pause is over: the totals it held back are read, without a tap.
+  const totalsPaused = Boolean(stripPausedUntil || currentSalesStatsRead?.pausedUntil)
+  useEffect(() => {
+    if (!totalsPaused) return undefined
+    const readAgain = (event: Event) => {
+      if ((event as CustomEvent<{ active?: boolean }>).detail?.active) return
+      void loadSalesStats()
+      void loadStatsStrip()
+    }
+    window.addEventListener(READ_BUDGET_EVENT, readAgain)
+    return () => window.removeEventListener(READ_BUDGET_EVENT, readAgain)
+  }, [totalsPaused, loadSalesStats, loadStatsStrip])
   useEffect(() => {
     stripScopeRef.current = stripScope
     void loadStatsStrip()

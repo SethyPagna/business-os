@@ -1,7 +1,7 @@
 // Near the daily limit the totals of the Sales page pause while its list goes on: the page says until when, and nothing looks broken.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { createHarness, MemoryNode } from './mountedComponentHarness.ts'
+import { createHarness, MemoryNode, type MountedSurface } from './mountedComponentHarness.ts'
 
 MemoryNode.prototype.getClientRects = function (): unknown[] { return (this as MemoryNode).isConnected ? [{}] : [] }
 const packs = Object.fromEntries(['en', 'km'].map((name) => [name, JSON.parse(fs.readFileSync(new URL(`../src/lang/${name}.json`, import.meta.url), 'utf8')) as Record<string, string>]))
@@ -12,13 +12,21 @@ const SALE = {
 }
 const TOTALS = ['/api/sales/stats', '/api/sales/stats-strip', '/api/fees/report']
 const harness = await createHarness({})
+// The harness's window drops events; the end of a pause is one.
+const events = new EventTarget()
+Object.assign(window, {
+  addEventListener: (type: string, listener: EventListener) => { if (type === 'server:read-budget') events.addEventListener(type, listener) },
+  removeEventListener: (type: string, listener: EventListener) => events.removeEventListener(type, listener),
+  dispatchEvent: (event: Event) => events.dispatchEvent(event),
+})
+let pauseSeconds = 600
 let refusal: [number, Record<string, unknown>] = [429, {}]
 ;(globalThis as unknown as Record<string, unknown>).fetch = async (input: unknown) => {
   const { pathname } = new URL(String((input as { url?: string })?.url ?? input), 'http://localhost')
   const [status, body] = TOTALS.includes(pathname) ? refusal : [200, {}]
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...(status === 429 ? { 'retry-after': '600' } : {}) } })
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...(status === 429 ? { 'retry-after': String(pauseSeconds) } : {}) } })
 }
-async function shown(language: string): Promise<string> {
+async function shown(language: string, then?: (surface: MountedSurface) => Promise<void>): Promise<string> {
   const words = packs[language]
   const surface = await harness.mount({
     component: 'components/sales/Sales.tsx', props: {}, app: {
@@ -31,6 +39,7 @@ async function shown(language: string): Promise<string> {
   })
   await surface.settle()
   const text = surface.text()
+  await then?.(surface)
   await surface.unmount()
   return text
 }
@@ -40,6 +49,15 @@ try {
   refusal = [400, { success: false, error: 'synthetic' }]
   const failed = await shown('en')
   for (const word of [packs.en.sales_load_failed, packs.en.sales_strip_failed, packs.en.sales_strip_retry]) assert.ok(failed.includes(word), `a real failure still says "${word}"`)
+  // The pause ends while the page stays open: the totals come by themselves.
+  pauseSeconds = 6
+  refusal = [429, { success: false, code: 'read_budget_reserved', error: 'paused', resetsAt: new Date(Date.now() + 6_000).toISOString() }]
+  const said = packs.en.read_budget_paused.split('{time}')[0]
+  assert.ok((await shown('en', async (surface) => {
+    refusal = [200, { totals: { tx_count: 1 }, total_count: 1, revenue_count: 1, revenue_usd: 2, truncated_in_list: false }]
+    await surface.waitFor(() => !surface.text().includes(said), 'the totals after the pause')
+  })).includes(said), 'paused first')
+  pauseSeconds = 600
   for (const language of ['en', 'km']) {
     const words = packs[language], broken = [words.sales_load_failed, words.sales_strip_failed, words.sales_strip_retry]
     refusal = [429, { success: false, code: 'read_budget_reserved', error: 'paused', resetsAt: '2099-01-01T00:00:00.000Z' }]
