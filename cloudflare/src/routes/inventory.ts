@@ -1576,14 +1576,14 @@ export async function runAdjustAction(c: InventoryContext, body: Record<string, 
   if ((scopedSet || namesCount) && !underClaim) {
     const { fixStockHeldByApproval, approvalClaimSession, FIX_STOCK_COUNT_PENDING } = await import('../lib/inventoryCheckFixStock')
     const { readSwitch } = await import('../lib/readSwitches')
-    // The branch is read as the save reads it, or the hold asks about another branch than the one written.
+    // The branch is read as the save reads it.
     const productId = Number.parseInt(String(body.productId ?? ''), 10), requestedBranch = body.branchId != null ? Number(body.branchId) : null
     if (scopedSet && requestedBranch !== null && !(Number.isSafeInteger(requestedBranch) && requestedBranch > 0)) return c.json(RECEIVING_BRANCH_INACTIVE, 409)
     // A scoped Set is held product-wide while the counts queue is live (ic_fix_stock); a named count on any other /adjust keeps its ic_lot_counts widening.
     const productWide = Number.isSafeInteger(productId) && productId > 0 && await readSwitch(c.env, scopedSet ? 'ic_fix_stock' : 'ic_lot_counts')
     const branchId = requestedBranch !== null && Number.isSafeInteger(requestedBranch) && requestedBranch > 0 ? requestedBranch : productWide && scopedSet ? await defaultBranchId(c.env) : null
     const widened = productWide && branchId ? { productId, branchId, alsoBranchId: branchRedirectTarget(c), exceptSession: approvalClaimSession(body) } : undefined
-    // A line this person's request already saved is not held: it goes on to its saved answer, which writes nothing.
+    // A saved line gets its saved answer; nothing is written.
     if (await fixStockHeldByApproval(getDb(c.env), body.client_request_id, widened)
       && !await stockMutationWasWritten(getDb(c.env), c.get('user')?.id, body)) return c.json(FIX_STOCK_COUNT_PENDING, 409)
   }
