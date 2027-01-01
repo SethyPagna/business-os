@@ -32,6 +32,7 @@ const mockModules: Record<string, string> = {
       user: { id: 7, username: 'fixture-admin' },
     }
     export function useApp() { return app }
+    export function useT(keys = []) { return Object.fromEntries(keys.map((key) => [key, key])) }
   `,
   '../../api/productReadTransport.ts': `
     export async function getStockLedger() {
