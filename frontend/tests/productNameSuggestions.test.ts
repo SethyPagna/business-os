@@ -91,7 +91,8 @@ check('the debounce is one shared constant, not a literal per caller', () => {
   const form = fs.readFileSync(new URL('../src/components/products/forms/ProductForm.tsx', import.meta.url), 'utf8')
   assert.match(form, /\}, PRODUCT_MATCH_DEBOUNCE_MS\)/, 'the form uses the shared debounce')
   assert.match(form, /shouldSearchProductMatches\(name, barcode\)/, 'the form uses the shared min-length gate')
-  assert.match(form, /productMatchQueries\(name, barcode\)/, 'the form uses the shared query builder')
+  const lookup = fs.readFileSync(new URL('../src/components/products/helpers/existingProductLookup.ts', import.meta.url), 'utf8')
+  assert.match(lookup, /productMatchQueries\(name, barcode\)/, 'the lookup uses the shared query builder')
 })
 
 check('FILL-ONLY: picking a name suggestion changes the name field and nothing else', () => {
@@ -114,10 +115,11 @@ check('the suggestions are built from the lookup that already ran -- no second r
     'the picklist reuses createMatches, the same rows that feed the identity hint',
   )
   assert.equal(
-    (form.match(/searchProductsForMatch\(/g) || []).length,
+    (form.match(/lookUpExistingProducts\(name, barcode, \{ searchProducts: searchProductsForMatch, getProductsByIds \}\)/g) || []).length,
     1,
     'exactly one existing-product search in this form',
   )
+  assert.doesNotMatch(form, /searchProductsForMatch\(/, 'and none beside it')
 })
 
 check('suggestions are create-mode only, and never over a name locked by grouping', () => {

@@ -492,7 +492,7 @@ export const getProductBootstrap = async (params = {}) => {
   const { getProductBootstrap: getProductBootstrapRequest } = await loadProductReadTransport()
   return getProductBootstrapRequest(params)
 }
-export const getProductsByIds = async (ids = [], params = {}) => {
+export const getProductsByIds = async (ids: unknown[] = [], params = {}) => {
   const { getProductsByIds: getProductsByIdsRequest } = await loadProductReadTransport()
   return getProductsByIdsRequest(ids, params)
 }
