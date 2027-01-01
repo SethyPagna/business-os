@@ -514,6 +514,13 @@ async function main() {
   // a fragment of a customer's number finds what it finds for the holder in every spelling, with the reply masked.
   await check('no grant: the reviewer\'s 42 spellings of a fragment of a hidden number find nothing, and of a customer number find what the holder finds', async (t) => {
     const range = 'startDate=2026-01-01&endDate=2027-12-31'
+    // Migration 0251 logs a line with the moment it ran. When its milliseconds ended in 22, "22Z" (222 with a look-alike) stood in that moment, once in
+    // a hundred runs, with no number near it. So that moment is a fixed one here, and no other line may hold one.
+    const moment = '2026-01-01T00:00:00.000Z'
+    await world.run("UPDATE audit_logs SET details = json_set(details, '$.checkpoint.reset_at', ?), new_value = json_set(new_value, '$.reset_at', ?) WHERE record_id = 'loyalty_points_reset'", moment, moment)
+    const withMoment = (which) => world.first(`SELECT COUNT(*) AS n, group_concat(id || ' ' || action || ' ' || entity) AS lines FROM audit_logs WHERE record_id IS ${which} 'loyalty_points_reset' AND COALESCE(details, '') || ' ' || COALESCE(old_value, '') || ' ' || COALESCE(new_value, '') GLOB '*[0-9]Z*'`)
+    t.eq('the line of migration 0251 is in the log', (await withMoment('')).n, 1)
+    t.eq('no other line of the log holds the moment something ran', await withMoment('NOT'), { n: 0, lines: null })
     const HIDDEN = [
       { name: 'sales list (a note)', frag: '471', as: 'sales_only', holder: 'admin', url: (q) => `/api/sales?search=${enc(q)}`, hit: (r) => receiptsIn(r.text).includes('P28-0007') },
       { name: 'sales totals (a note)', frag: '471', as: 'sales_only', holder: 'admin', url: (q) => `/api/sales/stats?search=${enc(q)}`, hit: (r) => Number(r.json && r.json.total_count) > 0 },
