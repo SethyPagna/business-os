@@ -94,7 +94,9 @@ function rightsReport(answers, text) {
     if (!whole) continue
     if (answer.status === 403) { count.refused += 1; continue }
     count.compared += 1
-    const add = (d) => {
+    const searched = /[?&](search|q|query)=/.test(q.url)
+    const add = (one) => {
+      const d = searched && one.kind === 'row missing' ? { ...one, path: `${one.path} (search)` } : one
       const key = `${q.as}|${q.address}|${d.path}|${d.kind}`, line = lines.get(key) ?? { as: q.as, address: q.address, path: d.path, kind: d.kind, times: 0, example: { question: text(q), before: show(d.before), after: show(d.after) } }
       line.times += 1; lines.set(key, line)
     }
@@ -132,7 +134,7 @@ const print = (kind, results) => {
   console.log(`${kind} shop: statements ${sum((r) => r.statements.old)} before and ${sum((r) => r.statements.new)} after; moments left out: ${[...new Set(results.flatMap((r) => r.moments))].sort().join(', ') || 'none'}; only in the new version, not asked: ${[...new Set(results.flatMap((r) => r.added))].sort().join(', ') || 'nothing'}`)
   const met = new Map(), people = new Map()
   for (const { rights } of results) for (const line of rights.lines) { const key = `${line.as}|${line.address}|${line.path}|${line.kind}`, one = people.get(key); if (one) one.times += line.times; else people.set(key, line) }
-  const unwanted = [...people.values()].filter((line) => { const why = WANTED[line.address]?.[line.path]; if (why) met.set(`${line.address} ${line.path}`, why); return !why })
+  const unwanted = [...people.values()].filter((line) => { const why = WANTED[line.address]?.[line.path] ?? WANTED[line.address]?.[line.path.replace(/ \(search\)$/, '')]; if (why) met.set(`${line.address} ${line.path}`, why); return !why })
   for (const line of unwanted) console.log(`RIGHT ${line.address}  ${line.path || '(whole answer)'}  ${line.kind} for the ${line.as}, ${line.times} times | ${line.example.question} | administrator ${line.example.before} | ${line.as} ${line.example.after}`)
   console.log(`${kind} shop: ${sum((r) => r.rights.compared)} answers of manager and cashier held against the administrator's, ${sum((r) => r.rights.refused)} refused; ${met.size} fields left out on purpose, each named in wanted.cjs; ${unwanted.length} not named`)
   return faults + unwanted.length
