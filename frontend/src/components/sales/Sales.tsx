@@ -39,6 +39,7 @@ import { customerRequestIsCurrent, saleCustomerMode } from '../../utils/saleCust
 import StatsStrip, { type StatCardDef } from '../shared/StatsStrip.tsx'
 import IncludeLossesSwitch from '../shared/IncludeLossesSwitch.tsx'
 import { lossCard, lossFiguresOf, lossLabels, useIncludeLosses } from '../../utils/lossView.ts'
+import { withoutCostText } from '../../utils/lossUnits.ts'
 import ShiftHistoryModal from '../shifts/ShiftHistoryModal.tsx'
 import { useTodayRange } from '../shared/useTodayRange.ts'
 import { EMPTY_DATE_TIME_RANGE } from '../shared/DateTimeRangePicker.tsx'
@@ -2124,7 +2125,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         key: 'losses',
         label: lossesCard.label,
         value: lossesCard.value,
-        sub: lossesCard.sub,
+        sub: losses?.unvalued ? `${lossesCard.sub} | ${withoutCostText(losses.unvalued, translateOr)}` : lossesCard.sub,
         tone: removalLossUsd > 0 ? ('warn' as const) : undefined,
         hint: lossesCard.hint,
         details: lossesCard.details,

@@ -69,4 +69,11 @@ runTest('9: Edit Product names "Adjust stock" only to a person who has it', () =
   assert.match(form, /\{canSetOpeningStock\(user\) \? \(\s*<p[^>]*>\s*\{tr\('adjust_stock_separate_hint'/)
 })
 
+runTest('7: the Losses card face says how many pieces have no cost', () => {
+  for (const name of ['dashboard/Dashboard.tsx', 'sales/Sales.tsx']) {
+    const source = readFileSync(new URL(`../src/components/${name}`, import.meta.url), 'utf8')
+    assert.match(source, /sub: [^\n]*withoutCostText\((aRemovalUnvalued|losses\.unvalued), translateOr\)/, name)
+  }
+})
+
 if (failed) process.exit(1)
