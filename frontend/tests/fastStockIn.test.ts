@@ -283,7 +283,7 @@ runTest('completing reviews in the session itself, and placeholders are filled',
   assert.match(modalSource, /<StockSessionReviewStep /)
   assert.match(reviewSource, /It is the review the confirm-dialog rule asks for, so no popup follows it\./)
   // tr() does not interpolate, so every {placeholder} must be substituted.
-  assert.match(modalSource, /\.replace\('\{count\}', String\(saved\)\)/, 'the completion toast fills its count')
+  assert.match(draftSource, /\.replace\('\{count\}', String\(saved\.length\)\)/, 'the completion toast fills its count')
   assert.match(modalSource, /\.replace\('\{n\}', String\(failed\)\)/, 'the partial toast fills its count')
   // A failure keeps the session and the draft, and the reason stays readable.
   assert.match(itemsSource, /\(line\.status === 'error' \|\| line\.asked\?\.length\) && line\.detail \? <span className="ui-error-field block break-words[^"]*">\{line\.detail\}<\/span>/, 'a long server reason wraps rather than being squeezed out')

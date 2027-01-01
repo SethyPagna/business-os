@@ -59,7 +59,7 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
                     {canViewCosts ? <><span aria-hidden="true">·</span><span aria-live="polite"><Change label={tr('stock_cost_estimate', 'Cost estimate')} before={cost4(review.costBefore)} after={review.costPreview?.status === 'ready' ? cost4(review.costAfter) : review.costPreview?.status === 'calculating' ? tr('stock_cost_estimate_calculating', 'Calculating…') : tr('stock_cost_estimate_unavailable', 'Estimate unavailable')} /></span></> : null}
                     {review.priceAfter != null ? <><span aria-hidden="true">·</span><Change label={tr('price', 'Price')} before={money2(review.priceBefore)} after={money2(review.priceAfter)} /></> : null}
                     {review.wholesaleAfter != null ? <><span aria-hidden="true">·</span><Change label={tr('wholesale_short', 'Wholesale')} before={money2(review.wholesaleBefore)} after={money2(review.wholesaleAfter)} /></> : null}
-                    {review.tag ? <><span aria-hidden="true">·</span><span>{review.tag}</span></> : null}
+                    {review.tag ? <><span aria-hidden="true">·</span><span>{review.tag} +{review.heldAdded} · {tr('stock_tagged_not_sellable', 'Not sellable')}</span></> : null}
                   </>
                 ) : null}
                 {review.reason ? <span className="min-w-0 break-words text-[11px] text-gray-400">{review.reason}</span> : null}

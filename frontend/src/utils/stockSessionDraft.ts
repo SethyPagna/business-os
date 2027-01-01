@@ -790,6 +790,17 @@ export function freeRowText(line: Pick<StockSessionLine, 'freeQuantity' | 'unitC
   return `${line.freeQuantity} × ${usdSymbol}${cost} (−${usdSymbol}${cost}) = ${usdSymbol}0.00`
 }
 
+/** The message after Complete: what the saved lines did. */
+export function stockSessionDoneText(saved: Pick<StockSessionLine, 'mode'>[], tr: (key: string, fallback: string) => string): string {
+  if (saved.every((line) => line.mode === 'add')) return tr('stock_session_completed', 'Received {count} stock-in line(s) successfully.').replace('{count}', String(saved.length))
+  const words = { add: tr('received_on', 'Received'), remove: tr('stock_line_removed', 'Removed'), set: tr('stock_line_set', 'Set') }
+  return (['add', 'remove', 'set'] as const)
+    .map((mode) => ({ mode, count: saved.filter((line) => line.mode === mode).length }))
+    .filter((part) => part.count > 0)
+    .map((part) => `${words[part.mode]}: ${part.count}`)
+    .join(' · ')
+}
+
 // ---- review (before -> after) ----
 
 export type StockLineReview = {
@@ -813,6 +824,8 @@ export type StockLineReview = {
   savedReason: string
   reason: string
   freeQuantity: number
+  /** A tagged Add: units that arrive set aside as not sellable. */
+  heldAdded?: number
   /** A Set that puts its units on a new received date (lotLabel): their unit cost. */
   newUnitCost: number | null
   /** A Set of one received date (utils/stockReceiptFields.ts ScopedSetPreview). */
@@ -845,7 +858,9 @@ export function reviewStockLine(line: StockSessionLine, branchId: string, costPr
     const price = lineSellingPriceChange(line), wholesale = lineWholesalePriceChange(line)
     return {
       ...base,
-      stockAfter: stockBefore + added,
+      // Tagged units are received and held at once (routes/inventory.ts), so the sellable figure does not move.
+      stockAfter: line.conditionTag ? stockBefore : stockBefore + added,
+      heldAdded: line.conditionTag ? added : 0,
       lotBefore: null,
       lotAfter: null,
       costBefore: costPreview.status === 'ready' ? costPreview.beforeUsd : currentCost,
