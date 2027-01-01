@@ -74,6 +74,7 @@ function bootstrapRoute(rewrite) {
   const authLib = {
     getSessionUser: async () => sessionUser,
     hasSessionCookie: () => true,
+    settingsThroughSession: async () => db.prepare().all(),
     requireAuth: async (c, next) => next(),
     createSession: () => {}, setSessionCookie: () => {}, clearSessionCookie: () => {}, revokeSession: () => {}, revokeUserSessions: () => {},
   }

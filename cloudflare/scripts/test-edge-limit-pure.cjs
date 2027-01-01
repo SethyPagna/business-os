@@ -6,6 +6,8 @@
 //   4. Every public password or account route of the Worker is on the list, the cookie name is lib/auth.ts's, the bindings are in both Worker settings files.
 //   5. Kinds do not touch each other: customers who use up the website or their own sign-in never stop the staff sign-in page or a till's sign-in, and the other way round.
 //   6. Two shops of one Cloudflare account that share a limiter number never share a count.
+//   7. With a session, no address of the app is counted but those of the sign-in page and of the website; the list of addresses is src/index.ts's own.
+//   8. Only the staff's own cookie, on the staff's own host, is a session; a crash report and a HEAD are counted like the rest.
 //
 // Run: node scripts/test-edge-limit-pure.cjs
 'use strict'
@@ -62,7 +64,7 @@ async function main() {
   }
 
   // 1. floods
-  for (const [method, url, name, code, cookie] of [['POST', '/api/auth/login', 'SIGN_IN_LIMITER', 'login_rate_limited_network'], ['GET', '/api/portal/catalog/products/search?q=a', 'WEBSITE_LIMITER', 'request_rate_limited'], ['GET', '/api/products/search', 'WEBSITE_LIMITER', 'request_rate_limited'],
+  for (const [method, url, name, code, cookie] of [['POST', '/api/auth/login', 'SIGN_IN_LIMITER', 'request_rate_limited'], ['GET', '/api/portal/catalog/products/search?q=a', 'WEBSITE_LIMITER', 'request_rate_limited'], ['GET', '/api/products/search', 'WEBSITE_LIMITER', 'request_rate_limited'],
     ['GET', '/api/auth/bootstrap', 'WEBSITE_LIMITER', 'request_rate_limited', 'bos_session=made-up'], ['GET', '/api/organizations/bootstrap', 'WEBSITE_LIMITER', 'request_rate_limited', 'bos_session=made-up']]) {
     const { calls, send } = world()
     const limit = limits[name].limit
@@ -137,6 +139,28 @@ async function main() {
     assert.equal((await send(method, `https://other-shop.example.test${url}`)).status, 200, 'another shop counts on its own')
   }
   console.log('ok  the website, customer sign-in, staff sign-in and the sign-in page are counted apart, and so are two shops')
+
+  // 7. a till with a session
+  const areas = [...source('src/index.ts').matchAll(/^late\('(\/api[^']*)', .*?\)(?:, (.*))?\)$/gm)].flatMap((m) => (m[1] === '/api' ? [...m[2].matchAll(/'([^']+)'/g)].map((word) => `/api/${word[1]}`) : [m[1]]))
+  assert.ok(areas.length >= 55, `areas of the app: ${areas.length}`)
+  const counted = areas.filter((area) => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].some((method) => [area, `${area}/1`, `${area.toUpperCase()}/`].some((at) => lib.publicTryOf(method, at, true) !== null)))
+  assert.deepEqual([...new Set(counted)].sort(), ['/api/auth', '/api/auth/devices', '/api/organizations', '/api/portal'], 'a till that sells is not counted')
+  for (const area of areas) assert.notEqual(lib.publicTryOf('GET', `${area}/1`, false), null, `${area}: a stranger is counted`)
+  console.log(`ok  with a session none of the other ${new Set(areas).size - new Set(counted).size} areas of the app is counted; without one each is`)
+
+  // 8. what is no session
+  const SHOP = 'https://shop.example.test'
+  for (const [what, method, url, cookie] of [
+    ['another cookie', 'GET', '/api/products/search', 'theme=dark; bos_portal=x'], ['a cookie whose name only ends the same', 'GET', '/api/products/search', 'xbos_session=1'], ['an empty session cookie', 'GET', '/api/products/search', 'bos_session='],
+    ['HEAD', 'HEAD', '/api/products/search'], ['HEAD on the sign-in page', 'HEAD', '/api/auth/bootstrap', 'bos_session=made-up'],
+    ['a crash report', 'POST', '/api/system/client-error', 'bos_session=made-up'], ["a crash report on the website's host", 'POST', `${SHOP}/api/system/client-error`, 'bos_session=made-up'],
+    ["a staff cookie on the website's host", 'GET', `${SHOP}/api/products/search`, 'bos_session=made-up'],
+  ]) {
+    const { env, send } = world()
+    env.WEBSITE_LIMITER = { limit: async () => ({ success: false }) }
+    assert.equal((await send(method, url, { cookie })).status, 429, `${what} is counted`)
+  }
+  console.log("ok  only the staff's own cookie on the staff's own host is a session")
   console.log('PASS test-edge-limit-pure')
 }
 

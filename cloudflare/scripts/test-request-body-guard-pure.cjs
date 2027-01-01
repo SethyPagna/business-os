@@ -225,6 +225,8 @@ async function main() {
     './lib/apiCacheHygiene': load('lib/apiCacheHygiene.ts'),
     './lib/readSwitches': load('lib/readSwitches.ts', { './db': { getDb() { throw new Error('no database in this test') } }, './analytics': { recordAnalytics() {} } }),
     './lib/reviewAlertHook': { installReviewAlerts() {} },
+    // The count of public tries (6.0.5118) is /api middleware that must call next(); with no limiter it does nothing else.
+    './lib/edgeLimit': { publicEdgeLimit: async (_c, next) => next() },
     // With no PLAN_CONSOLE_URL it is `next()`.
     './lib/planPrime': { primePlan: async (_c, next) => next(), loadPlanGrant: async () => {} },
     // The daily allowance governor's /api middleware is `next()` with the switch off; it must not throw here.

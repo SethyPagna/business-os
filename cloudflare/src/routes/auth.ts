@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono'
 import { getDb } from '../lib/db'
 import { hashPassword, spendFailedSignInFloor, upgradePasswordHash, verifyPassword, verifySignInPassword } from '../lib/passwordHash'
 import { failedSignInFloor, noteLegacyBcryptSeen, noteLegacyBcryptUpgraded } from '../lib/failedSignInCost'
-import { createSession, currentSessionReissueSource, lengthensSession, reissueSession, resolveSessionDuration, setSessionCookie, clearSessionCookie, getSessionUser, hasSessionCookie, revokeSession, revokeUserSessions, requireAuth } from '../lib/auth'
+import { createSession, currentSessionReissueSource, lengthensSession, reissueSession, resolveSessionDuration, setSessionCookie, clearSessionCookie, getSessionUser, hasSessionCookie, settingsThroughSession, revokeSession, revokeUserSessions, requireAuth } from '../lib/auth'
 import type { SessionUser } from '../lib/auth'
 import { issuePasswordResetLink, consumePasswordResetLink, normalizeEmail, isEmailConfigured } from '../lib/verification'
 import { audit } from '../lib/audit'
@@ -625,9 +625,7 @@ app.get('/bootstrap', async (c) => {
   // Perf F5: read settings alongside the session lookup, not after it.
   // No user: discarded unread (the catch keeps a failed read off the 401).
   // No cookie: no read, so anonymous callers cost zero statements.
-  const db = getDb(c.env)
-  const readSettings = () => db.prepare('SELECT key, value FROM settings').all<{ key: string; value: string | null }>()
-  const settingsRead = hasSessionCookie(c) ? readSettings() : null
+  const settingsRead = hasSessionCookie(c) ? settingsThroughSession(c) : null
   settingsRead?.catch(() => {})
   const user = await getSessionUser(c)
   if (!user) {
@@ -640,14 +638,16 @@ app.get('/bootstrap', async (c) => {
   // that key resets ALL local state, including every unsent draft and cart.
   const epochRead = readDataEpoch(c.env)
 
-  const settingsRows = await (settingsRead ?? readSettings())
+  // Read again when the session's row changed between the two reads: a page never starts with no settings at all.
+  const readAhead = await settingsRead
+  const settingsRows = readAhead?.length ? readAhead : await getDb(c.env).prepare('SELECT key, value FROM settings').all<{ key: string; value: string | null }>()
   // Same visibility rule as GET /api/settings, through the same function: this
   // payload reaches every logged-in account, so Drive OAuth tokens and system
   // rows are stripped, and the Settings-only rows (Telegram routing, Drive sync,
   // audit retention) go to accounts with Settings access alone.
   const settings = settingsVisibleTo(
     user,
-    Object.fromEntries((settingsRows || []).map((row) => [row.key, row.value])),
+    Object.fromEntries(settingsRows.map((row) => [row.key, row.value])),
   )
 
   const dataEpoch = await epochTag(await epochRead)

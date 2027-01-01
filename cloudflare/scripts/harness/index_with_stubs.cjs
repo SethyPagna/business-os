@@ -23,6 +23,7 @@ function loadWorker({ routes = {}, libs = {} } = {}) {
     './lib/callCounting': { callCountingMiddleware: pass },
     './lib/originGuard': { originGuard: pass },
     './lib/plainQueryNames': { plainQueryNames: pass },
+    './lib/edgeLimit': { publicEdgeLimit: pass },
     './lib/planPrime': { primePlan: pass },
     './lib/readBudgetAdmission': { readBudgetAdmission: pass },
     './lib/phoneMaskMiddleware': { phoneMaskResponses: pass },
