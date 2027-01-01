@@ -229,18 +229,61 @@ export function listPendingActionTargets(env: Env, options: ListPendingActionsOp
   return selectPendingActions<PendingActionTarget>(env, options, TARGET_COLUMNS)
 }
 
+// An open request with a note and the time it was written was sent back: it is with the person who asked until they send it
+// again. Sent again, the note stays (their answer line after ANSWER_MARK) and the time is cleared.
+const SENT_BACK_SQL = 'reject_reason IS NOT NULL AND reviewed_at IS NOT NULL'
+export const ANSWER_MARK = '\n↳ '
+// A sent back request whose asker can no longer answer is the reviewers' again.
 // A discount waits for the person it was sent to, or for everybody who may answer, and only while it is in time (lib/discountApproval.ts waitingDiscounts).
 const WAITING_SQL = `status = 'open' AND requested_by IS NOT @waitingFor
+  AND (NOT (${SENT_BACK_SQL}) OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = pending_actions.requested_by AND u.is_active = 1))
   AND CASE WHEN section = 'pos' AND action_type = 'discount'
     THEN created_at > datetime('now', '-${DISCOUNT_REQUEST_MINUTES} minutes') AND COALESCE(json_extract(payload_json, '$.send_to'), @waitingFor) = @waitingFor
     ELSE 1 END`
 
 const NOT_DISCOUNT_SQL = "NOT (section = 'pos' AND action_type = 'discount')"
 
-export async function countWaitingPendingActions(env: Env, waitingFor: number, leave: Pick<ListPendingActionsOptions, 'excludeCostMarks' | 'excludeDiscounts'>): Promise<number> {
-  const row = await getDb(env).prepare(`SELECT COUNT(*) AS n FROM pending_actions WHERE ${WAITING_SQL}${leave.excludeCostMarks ? ` AND ${NOT_COST_MARK_SQL}` : ''}${leave.excludeDiscounts ? ` AND ${NOT_DISCOUNT_SQL}` : ''}`)
-    .get<{ n: number }>({ waitingFor })
-  return row?.n ?? 0
+/** What waits for this person's answer, and how many of their own requests were sent back to them: one walk of the few open rows. */
+export async function countWaitingPendingActions(env: Env, waitingFor: number, leave: Pick<ListPendingActionsOptions, 'excludeCostMarks' | 'excludeDiscounts'>): Promise<{ waiting: number; sentBack: number }> {
+  const row = await getDb(env).prepare(`SELECT
+      COALESCE(SUM(CASE WHEN ${WAITING_SQL}${leave.excludeDiscounts ? ` AND ${NOT_DISCOUNT_SQL}` : ''} THEN 1 ELSE 0 END), 0) AS waiting,
+      COALESCE(SUM(CASE WHEN ${SENT_BACK_SQL} AND requested_by = @waitingFor THEN 1 ELSE 0 END), 0) AS sentBack
+    FROM pending_actions WHERE status = 'open'${leave.excludeCostMarks ? ` AND ${NOT_COST_MARK_SQL}` : ''}`)
+    .get<{ waiting: number; sentBack: number }>({ waitingFor })
+  return { waiting: Number(row?.waiting ?? 0), sentBack: Number(row?.sentBack ?? 0) }
+}
+
+/** Back to the person who asked, with what to change. Only a request that still waits, and never a discount (the till asks anew). */
+export async function sendBackPendingAction(env: Env, id: number, input: { reviewedBy: number; reviewedByName: string | null; reason: string }): Promise<boolean> {
+  const result = await getDb(env).prepare(`
+    UPDATE pending_actions
+    SET reviewed_by = @reviewed_by, reviewed_by_name = @reviewed_by_name,
+        reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP, reject_reason = @reason
+    WHERE id = @id AND status = 'open' AND NOT (${SENT_BACK_SQL}) AND section <> 'pos'
+  `).run({ id, reviewed_by: input.reviewedBy, reviewed_by_name: input.reviewedByName, reason: input.reason })
+  return result.changes > 0
+}
+
+/** The person who asked drops a request that was sent back to them. It ends as rejected by themselves. */
+export async function withdrawPendingAction(env: Env, id: number, requestedBy: number): Promise<boolean> {
+  const result = await getDb(env).prepare(`
+    UPDATE pending_actions
+    SET status = 'rejected', reviewed_by = requested_by, reviewed_by_name = requested_by_name,
+        reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP, reject_reason = NULL
+    WHERE id = @id AND requested_by = @requested_by AND status = 'open' AND ${SENT_BACK_SQL}
+  `).run({ id, requested_by: requestedBy })
+  return result.changes > 0
+}
+
+/** The change of a request withdrawn or rejected while it was being applied did happen, so the row says approved. */
+export async function markAppliedAfterAll(env: Env, id: number, input: ReviewPendingActionInput): Promise<boolean> {
+  const result = await getDb(env).prepare(`
+    UPDATE pending_actions
+    SET status = 'approved', reviewed_by = @reviewed_by, reviewed_by_name = @reviewed_by_name,
+        reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP, reject_reason = NULL
+    WHERE id = @id AND status = 'rejected'
+  `).run({ id, reviewed_by: input.reviewedBy ?? null, reviewed_by_name: input.reviewedByName ?? null })
+  return result.changes > 0
 }
 
 async function selectPendingActions<Row>(env: Env, options: ListPendingActionsOptions, columns: string): Promise<Row[]> {
@@ -286,6 +329,8 @@ export async function getPendingAction(env: Env, id: number): Promise<PendingAct
 // (lib/stockReason.ts STOCK_REASON_MAX_LENGTH); scripts/test-fees-k-parity-pure.cjs
 // pins the two equal. Refused with 400 reason_too_long, never truncated.
 export const REVIEW_REASON_MAX_LENGTH = 512
+/** The asker's one line back with "Send again". */
+export const REVIEW_ANSWER_MAX_LENGTH = 200
 
 export interface ReviewPendingActionInput {
   reviewedBy?: number | null
@@ -352,8 +397,8 @@ export async function countOpenPendingActions(env: Env): Promise<number> {
 }
 
 /**
- * Put a rejected request back in front of the reviewers, optionally with a
- * revised payload.
+ * Put a rejected or sent back request back in front of the reviewers, optionally
+ * with a revised payload.
  *
  * A rejection is deliberately NOT a delete: the row stays, carrying the
  * reviewer's reason, so the submitter can read why, fix the problem and ask
@@ -363,33 +408,36 @@ export async function countOpenPendingActions(env: Env): Promise<number> {
  * the audit log retains every transition.
  *
  * Guarded on BOTH `id` and `requested_by` in the UPDATE itself, not by a
- * read-then-write check, so one person can never reopen another's rejected
- * request even by guessing an id -- and only from 'rejected', so this can
- * never resurrect something already approved and applied. A discount request
+ * read-then-write check, so one person can never reopen another's
+ * request even by guessing an id -- and only from 'rejected' or sent back, so
+ * this can never resurrect something already approved and applied. A discount request
  * is not reopened: its figures are the server's, so the till asks anew.
  */
 export async function resubmitPendingAction(
   env: Env,
   id: number,
-  input: { requestedBy: number; payloadJson?: string | null; summary?: string | null },
+  input: { requestedBy: number; payloadJson?: string | null; summary?: string | null; answer?: string | null },
 ): Promise<boolean> {
   const db = getDb(env)
+  // A sent back request keeps its figures, the reviewer's note and who wrote it; only a rejected one may be revised.
   const result = await db.prepare(`
     UPDATE pending_actions
     SET status = 'open',
-        reviewed_by = NULL,
-        reviewed_by_name = NULL,
+        reviewed_by = CASE WHEN status = 'open' THEN reviewed_by END,
+        reviewed_by_name = CASE WHEN status = 'open' THEN reviewed_by_name END,
         reviewed_at = NULL,
-        reject_reason = NULL,
-        payload_json = COALESCE(@payload_json, payload_json),
-        summary = COALESCE(@summary, summary),
+        reject_reason = CASE WHEN status = 'open' THEN reject_reason || CASE WHEN @answer = '' THEN '' ELSE @mark || @answer END END,
+        payload_json = CASE WHEN status = 'open' THEN payload_json ELSE COALESCE(@payload_json, payload_json) END,
+        summary = CASE WHEN status = 'open' THEN summary ELSE COALESCE(@summary, summary) END,
         updated_at = CURRENT_TIMESTAMP
-    WHERE id = @id AND requested_by = @requested_by AND status = 'rejected' AND section <> 'pos'
+    WHERE id = @id AND requested_by = @requested_by AND (status = 'rejected' OR (status = 'open' AND ${SENT_BACK_SQL})) AND section <> 'pos'
   `).run({
     id,
     requested_by: input.requestedBy,
     payload_json: input.payloadJson ?? null,
     summary: input.summary ?? null,
+    answer: input.answer ?? '',
+    mark: ANSWER_MARK,
   })
   return result.changes > 0
 }

@@ -7321,6 +7321,18 @@ function denyDataGaps(c: Context<{ Bindings: Env; Variables: { user: SessionUser
   return null
 }
 
+// Conflicts: the received dates of every product that name no supplier (lib/noSupplierDates.ts). Supplier names and their
+// gaps are for those who may see suppliers; giving one is POST /:id/suppliers/backfill, which asks for its own rights.
+app.get('/no-supplier-dates', async (c) => {
+  const denied = denyDataGaps(c)
+  if (denied) return denied
+  if (!canViewSupplier(c.get('user'))) return c.json(SUPPLIER_VIEW_REFUSAL, 403)
+  const { listNoSupplierDates, listProductNoSupplierDates } = await import('../lib/noSupplierDates')
+  const productId = Number(c.req.query('productId')) || 0
+  if (productId) return c.json({ success: true, items: await listProductNoSupplierDates(getDb(c.env), productId), next: null })
+  return c.json({ success: true, ...await listNoSupplierDates(getDb(c.env), { after: c.req.query('after') }) })
+})
+
 app.get('/data-gaps/counts', async (c) => {
   const denied = denyDataGaps(c)
   if (denied) return denied
@@ -7471,7 +7483,16 @@ app.post('/data-gaps/marks', async (c) => {
       // Refuse what could never apply before queueing it, then queue once: a repeat of the same request returns the open one.
       if (await preflightProductConflictMark(db, input) === 'noop') return c.json({ success: true, product_id: input.product_id, mark: input.mark, set: input.set, changed: false })
       const existing = await findOpenConflictMarkRequest(db, actorId(user), input)
-      if (existing != null) return c.json({ success: true, pending: true, pendingActionId: existing, reused: true }, 202)
+      if (existing != null) {
+        // Asked again after it was sent back: the same request goes back to the reviewers. Loaded here only: many tests
+        // load this route with hand-written require tables.
+        const { getPendingAction, resubmitPendingAction } = await import('../lib/pendingActions')
+        if (await resubmitPendingAction(c.env, existing, { requestedBy: Number(actorId(user)) })) {
+          await audit(c.env, user.id, actorSnapshot(user), 'resubmit', 'pending_action', existing, await getPendingAction(c.env, existing))
+          c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id: existing, status: 'open' }))
+        }
+        return c.json({ success: true, pending: true, pendingActionId: existing, reused: true }, 202)
+      }
       const expected = input.set ? await readConfirmedValue(db, input) : null
       const pendingId = await maybeQueueForReview(c.env, user, 'products', {
         actionType: 'conflict_mark',

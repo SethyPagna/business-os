@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import Gift from 'lucide-react/dist/esm/icons/gift.js'
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { stockReasonWords } from '../../utils/stockKindNote.ts'
+import { stockConditionLabel } from '../../utils/stockCondition.ts'
 import { freeRowText, linePaidTotal, type StockSessionLine } from '../../utils/stockSessionDraft.ts'
 
 type Translate = (key: string, fallbackEn?: string, fallbackKm?: string) => string
@@ -86,6 +87,7 @@ export default function StockSessionItems({
                     {line.reason ? <span className="min-w-0 break-words text-[11px] text-gray-400">{line.reason}</span> : null}
                     <span className="ml-auto text-right text-xs tabular-nums text-gray-500 dark:text-gray-400">
                       <span className={`font-semibold ${tone}`}>{amount}</span>
+                      {(line.held?.steps || []).map((step) => ` · ${stockConditionLabel(step.tag)} ${step.before} → ${step.after}${step.action === 'dispose' ? ` (${tr('stock_held_thrown', 'Thrown away')})` : step.action === 'restore' ? ` (${tr('back_to_stock', 'Back to stock')})` : ''}`).join('')}
                       {line.batchLabel ? ` · ${line.batchLabel}` : ''}
                       {line.savedReason ? ` · ${stockReasonWords(line.savedReason, tr)}` : ''}
                       {cost ? ` · ${cost}` : ''}

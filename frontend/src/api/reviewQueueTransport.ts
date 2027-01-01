@@ -73,21 +73,22 @@ export type ApprovePendingActionResult = {
   rest_unapplied?: string[]
 }
 
-export function approvePendingAction(id: number, confirmMergeInto?: number, confirmFingerprint?: string): Promise<ApprovePendingActionResult> {
+/** `version` is the row's updated_at as the page showed it: the server refuses to approve one that changed since. */
+export function approvePendingAction(id: number, confirmMergeInto?: number, confirmFingerprint?: string, version?: string): Promise<ApprovePendingActionResult> {
+  const body = { ...(version ? { version } : {}), ...(confirmMergeInto === undefined ? {} : { confirm_merge_into: confirmMergeInto, ...(confirmFingerprint ? { confirm_fingerprint: confirmFingerprint } : {}) }) }
   return route(
     'review:approve',
-    () => apiFetch('POST', `/api/review/${encodeURIComponent(String(id))}/approve`,
-      confirmMergeInto === undefined ? undefined : { confirm_merge_into: confirmMergeInto, ...(confirmFingerprint ? { confirm_fingerprint: confirmFingerprint } : {}) }),
+    () => apiFetch('POST', `/api/review/${encodeURIComponent(String(id))}/approve`, Object.keys(body).length ? body : undefined),
     null,
     true,
   ) as Promise<ApprovePendingActionResult>
 }
 
-export async function approveProductCreatePendingAction(id: number, scope: ActorReadScope): Promise<unknown> {
+export async function approveProductCreatePendingAction(id: number, scope: ActorReadScope, version?: string): Promise<unknown> {
   assertActorSessionDispatchAllowed(scope)
   const response = await route('review:approve', async () => {
     assertActorSessionDispatchAllowed(scope)
-    const result = await apiFetch('POST', `/api/review/${encodeURIComponent(String(id))}/approve`)
+    const result = await apiFetch('POST', `/api/review/${encodeURIComponent(String(id))}/approve`, version ? { version } : undefined)
     assertActorReadScope(scope, false)
     return result
   }, null, { isWrite: true, writeScope: scope })

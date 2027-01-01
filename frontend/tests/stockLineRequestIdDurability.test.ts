@@ -336,7 +336,7 @@ runTest('every stock surface routes its failure text through the shared helper',
 runTest('the batched commit envelope carries the guard code back to the client', () => {
   const commit = readFileSync(new URL('../../cloudflare/src/routes/stockInCommit.ts', import.meta.url), 'utf8')
   const failures = commit.match(/return \{ ok: false, key: line\.key, error: String\(json\.error[^}]*\}/g) || []
-  assert.equal(failures.length, 2, 'both wires build a failure result')
+  assert.equal(failures.length, 3, 'every wire (receive, adjust, tagged) builds a failure result')
   for (const failure of failures) {
     assert.match(failure, /code: json\.code \?\? null/, 'a failure without its code is untranslatable on the client')
   }

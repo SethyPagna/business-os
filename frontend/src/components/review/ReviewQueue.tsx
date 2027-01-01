@@ -6,7 +6,7 @@ import ConfirmDialog from '../shared/ConfirmDialog'
 import ReviewMergeDialog from './ReviewMergeDialog.tsx'
 import { MessageChips } from './MessageControls.tsx'
 import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
-import { getMessageRequests, type MessageScope } from './messageRequests.ts'
+import { getMessageRequests, sendBackRequest, sendRequestAgain, withdrawRequest, type MessageScope } from './messageRequests.ts'
 import { getHubDestinations, hubAnchor } from '../shared/hubNavigation.ts'
 import { REVIEW_TIER_KEYS } from '../../utils/permissions.ts'
 import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
@@ -21,6 +21,8 @@ import AuditFieldDiffLine from '../utils-settings/AuditFieldDiffLine.tsx'
 import { fmtDateTime24, parseServerTimestampMs } from '../../utils/formatters.ts'
 import CheckCircle2 from 'lucide-react/dist/esm/icons/check-circle-2.js'
 import ClipboardCheck from 'lucide-react/dist/esm/icons/clipboard-check.js'
+import CornerUpLeft from 'lucide-react/dist/esm/icons/corner-up-left.js'
+import Send from 'lucide-react/dist/esm/icons/send.js'
 import XCircle from 'lucide-react/dist/esm/icons/x-circle.js'
 import { useApp as useAppHook, useSync as useSyncHook } from '../../AppContext.tsx'
 import { useIsPageActive } from '../shared/pageActivity'
@@ -85,9 +87,9 @@ const REVIEW_MUTATION_TIMEOUT_MS = 12000
 
 type StatusFilter = PendingActionStatus | 'all'
 
-// The reject dialog's state: the request being rejected, the reason typed so far, and the Worker's refusal of
-// that reason (reason_too_long / invalid_reason) once it has been sent, shown beside the field.
-type RejectDraft = { row: PendingActionRow; reason: string; refusal: string }
+// The reason dialog's state: the request, what is done with it (rejected, sent back, or withdrawn by the person who asked), the
+// reason typed so far, and the Worker's refusal of that reason (reason_too_long / invalid_reason) once sent, shown beside the field.
+type RejectDraft = { row: PendingActionRow; reason: string; refusal: string; kind: 'reject' | 'back' | 'withdraw' }
 // The merge dialog's state (REVQ-A): a queued rename that now matches an existing product is approved by merging it, once the
 // approver has seen the kept product and confirmed it. The preview comes from the Worker's refusal of the unconfirmed approval.
 type MergeDraft = { row: PendingActionRow; preview: ReviewMergePreview }
@@ -129,8 +131,8 @@ function statusBadgeClass(status: PendingActionStatus): string {
 
 const MESSAGES_A_PAGE = 30
 
-/** `messages` is Notes > Messages: the same cards and answers, over For me / Mine / All, 30 a page. */
-export default function ReviewQueue({ messages = false }: { messages?: boolean }) {
+/** `messages` is Notes > Messages: the same cards and answers, over For me / Mine / All, 30 a page. `returned`: how many of my requests were sent back to me. */
+export default function ReviewQueue({ messages = false, returned = 0 }: { messages?: boolean; returned?: number }) {
   const { t, notify, getPermissionTier, can, hasPermission, navigateTo, user, fmtUSD } = useApp()
   // Part 557 slice 5: 'review' is a view-tier section. A View-only grant reads
   // the pending queue but Approve/Reject are hidden here and refused by the
@@ -161,6 +163,8 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [rejectDraft, setRejectDraft] = useState<RejectDraft | null>(null)
+  // The one line a person types back beside "Send again", by request.
+  const [answers, setAnswers] = useState<Record<number, string>>({})
   const [mergeDraft, setMergeDraft] = useState<MergeDraft | null>(null)
 
   const loadRequestRef = useRef(0)
@@ -276,7 +280,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
       try {
         let response: unknown
         let failure: unknown
-        try { response = await approveProductCreatePendingAction(pendingId, actorScope) } catch (error) { failure = error }
+        try { response = await approveProductCreatePendingAction(pendingId, actorScope, row.updated_at) } catch (error) { failure = error }
         if (!current()) return
         cacheInvalidate('products')
         if (isConfirmedProductCreateApproval(pendingId, response)) await publish('approved')
@@ -304,7 +308,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
     setBusyId(row.id)
     try {
       const response: ApprovePendingActionResult = await withLoaderTimeout(
-        () => approvePendingAction(row.id, confirmMergeInto, confirmFingerprint),
+        () => approvePendingAction(row.id, confirmMergeInto, confirmFingerprint, row.updated_at),
         'review:approve',
         REVIEW_MUTATION_TIMEOUT_MS,
       )
@@ -348,29 +352,54 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
   // Reject asks for its optional reason in the shared compact dialog (the browser's prompt() could neither be
   // translated, nor show a counter, nor be capped). The dialog renders its real content -- the request, its status
   // before and after, and the reason field with its counter -- from first paint.
-  const handleReject = (row: PendingActionRow) => {
+  const handleReject = (row: PendingActionRow, kind: 'reject' | 'back' = 'reject') => {
     if (!canReview) { notify(tr('perm_view_only_generic', 'View access: you do not have permission to make this change.'), 'error'); return }
-    setRejectDraft({ row, reason: '', refusal: '' })
+    setRejectDraft({ row, reason: '', refusal: '', kind })
+  }
+
+  // The person who asked answers a request that was sent back: send it again, or drop it.
+  const answerOwn = async (row: PendingActionRow, send: () => Promise<unknown>, done: string) => {
+    if (!beginKeyedAction(actionRef, row.id)) return
+    setBusyId(row.id)
+    try {
+      await withLoaderTimeout(send, 'review:own', REVIEW_MUTATION_TIMEOUT_MS)
+      notify(done, 'success')
+    } catch (error) {
+      // 404: somebody else decided it, or it was already sent again from another page.
+      notify((error as { status?: unknown }).status === 404 ? reviewStaleDecisionText('already_decided', (key) => tr(key, '')) : localizeBranchReviewError(row, error, (key) => tr(key, '')), 'error')
+    } finally {
+      await reload(true)
+      finishKeyedAction(actionRef, row.id)
+      setBusyId(null)
+    }
   }
 
   const submitReject = async () => {
     const draft = rejectDraft
     if (!draft) return
     const { row } = draft
+    if (draft.kind === 'withdraw') {
+      setRejectDraft(null)
+      await answerOwn(row, () => withdrawRequest(row.id), tr('review_withdrawn', 'Withdrawn'))
+      return
+    }
+    const back = draft.kind === 'back'
     if (!canReview) { setRejectDraft(null); notify(tr('perm_view_only_generic', 'View access: you do not have permission to make this change.'), 'error'); return }
-    // Trimmed, and never longer than the field allows; blank is "no reason" (optional), sent as null.
+    // Trimmed, and never longer than the field allows; blank is "no reason" for a rejection (optional, sent as null).
+    // Sending back needs one: it says what to change.
     const reason = draft.reason.trim()
+    if (back && !reason) return
     if (!beginKeyedAction(actionRef, row.id)) return
     setBusyId(row.id)
     try {
       await withLoaderTimeout(
-        () => rejectPendingAction(row.id, reason || null),
+        (): Promise<unknown> => back ? sendBackRequest(row.id, reason) : rejectPendingAction(row.id, reason || null),
         'review:reject',
         REVIEW_MUTATION_TIMEOUT_MS,
       )
       setRejectDraft(null)
-      notify(tr('pending_action_rejected', 'Rejected'), 'success')
-      await reload()
+      notify(back ? tr('review_sent_back', 'Sent back') : tr('pending_action_rejected', 'Rejected'), 'success')
+      await reload(back)
     } catch (error) {
       // A reason the Worker refused leaves the request open -- keep the dialog and the typed text, and say why.
       const reasonRefusal = reviewRejectReasonRefusalText(error, (key) => tr(key, ''))
@@ -386,7 +415,8 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
         return
       }
       const detail = error as { code?: unknown; permission?: unknown } | null
-      notify(reviewApprovalRefusalText(detail?.code, row.section, (key) => tr(key, ''), detail?.permission) ?? (error instanceof Error ? error.message : String(error || '')), 'error')
+      notify(detail?.code === 'review_asker_gone' ? tr('review_asker_gone', 'The person who asked can no longer answer. Approve or reject it.')
+        : reviewApprovalRefusalText(detail?.code, row.section, (key) => tr(key, ''), detail?.permission) ?? (error instanceof Error ? error.message : String(error || '')), 'error')
     } finally {
       finishKeyedAction(actionRef, row.id)
       setBusyId(null)
@@ -408,7 +438,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
   return (
     <div className="page-scroll flex min-w-0 flex-col p-3 sm:p-6">
       <div className="sticky top-2 z-30 mb-4 min-w-0 space-y-2 bg-gray-50 pb-2 dark:bg-gray-900">
-        {messages ? <MessageChips tr={tr} scopes={scopes} selected={scope} onPick={(picked) => { if (picked === scope) return; setScope(picked); setPageNumber(1); setRows([]); setHasLoadedOnce(false) }} /> : <>
+        {messages ? <MessageChips tr={tr} scopes={scopes} selected={scope} returned={returned} onPick={(picked) => { if (picked === scope) return; setScope(picked); setPageNumber(1); setRows([]); setHasLoadedOnce(false) }} /> : <>
         <ChipRail label={tr('sections', 'Sections')}>
           <span data-rail-label="" className="shrink-0 text-xs font-semibold text-slate-500">{tr('sections', 'Sections')}:</span>
           {sectionOptions.map((section) => (
@@ -466,17 +496,24 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
             // One that ran out of time has ended before the next request writes it down.
             const status = discount?.outcome === 'expired' ? 'ended' : row.status
             const outcome = discount ? discountOutcomeText(discount.outcome, discount.receipt_number, discountWords) : ''
+            const own = row.requested_by != null && user?.id != null && Number(row.requested_by) === Number(user.id)
+            // Open with a note: the reviewer asked for something. With its time it is with the person who asked; sent again, the
+            // time is cleared and their answer follows the note. Rejected by the asker themself: they withdrew it.
+            const [note, answerLine] = !discount && row.status === 'open' && row.reject_reason ? row.reject_reason.split('\n↳ ') : []
+            const sentBack = Boolean(note) && Boolean(row.reviewed_at)
+            const withdrawn = !discount && row.status === 'rejected' && row.reviewed_by != null && Number(row.reviewed_by) === Number(row.requested_by)
             return (
               <div key={row.id} className="rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
                 <div className="flex flex-wrap items-start justify-between gap-2 p-3">
-                  <div className="min-w-0 flex-1">
+                  {/* A width the text keeps: on a narrow screen the buttons go under it instead of squeezing it. */}
+                  <div className="min-w-0 flex-1 basis-56">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                         {tr(row.section, row.section)}
                       </span>
                       <span className="text-xs text-slate-400">{tr(row.action_type, row.action_type)} / {entityFieldLabel(row.entity_type, tr)}</span>
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusBadgeClass(status)}`}>
-                        {tr(status, status)}
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${sentBack ? 'bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300' : statusBadgeClass(withdrawn ? 'ended' : status)}`}>
+                        {sentBack ? tr('review_sent_back', 'Sent back') : withdrawn ? tr('review_withdrawn', 'Withdrawn') : tr(status, status)}
                       </span>
                     </div>
                     {discount ? <div className="mt-1"><ApprovalCard key={row.status} request={discount} canAnswer={answersHere} onAnswered={() => { void reload(true) }} /></div> : <p className="mt-1 detail-scroll-text text-sm font-medium text-slate-700 dark:text-slate-200">
@@ -486,10 +523,29 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
                     {discount ? null : <p className="mt-0.5 text-xs text-slate-400">
                       {tr('requested_by', 'Requested by')}: {row.requested_by_name || '--'} · {formatDateTime(row.created_at)}
                     </p>}
-                    {(discount ? row.reviewed_by_name : row.status !== 'open') ? (
+                    {note ? (
+                      <div className="mt-0.5 text-xs [overflow-wrap:anywhere]">
+                        <p className="font-medium text-orange-700 dark:text-orange-300">
+                          {note} — {row.reviewed_by_name || '--'}{sentBack ? ` · ${formatDateTime(row.reviewed_at)}` : ''}
+                        </p>
+                        {answerLine ? <p className="font-medium text-slate-700 dark:text-slate-200">{tr('review_answer', 'Answer')}: {answerLine}</p> : null}
+                        {sentBack && own ? <p className="text-slate-500 dark:text-slate-400">{tr('review_amount_hint', 'To change the amount: Withdraw, then ask again.')}</p> : null}
+                        {sentBack && own ? (
+                          <input
+                            name="review_answer"
+                            value={answers[row.id] || ''}
+                            onChange={(event) => setAnswers((current) => ({ ...current, [row.id]: event.target.value }))}
+                            maxLength={200}
+                            aria-label={tr('review_your_answer', 'Your answer')}
+                            placeholder={tr('review_your_answer', 'Your answer')}
+                            className="input mt-1 h-9 w-full max-w-md text-sm"
+                          />
+                        ) : null}
+                      </div>
+                    ) : (discount ? row.reviewed_by_name : row.status !== 'open' && !withdrawn) ? (
                       <p className="mt-0.5 text-xs text-slate-400">
                         {tr('reviewed_by', 'Reviewed by')}: {row.reviewed_by_name || '--'} · {formatDateTime(row.reviewed_at)}
-                        {row.reject_reason ? ` — ${row.reject_reason}` : ''}
+                        {row.status === 'rejected' && row.reject_reason ? ` — ${row.reject_reason}` : ''}
                       </p>
                     ) : null}
                     {discount?.answer ? <p className="mt-0.5 text-xs font-medium text-slate-700 [overflow-wrap:anywhere] dark:text-slate-200">
@@ -506,8 +562,29 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
                       {expanded ? tr('hide_details', 'Hide details') : tr('view_details', 'View details')}
                     </button> : null}
                   </div>
-                  {row.status === 'open' && canReview && !answersHere && discount?.outcome !== 'expired' ? (
-                    <div className="flex shrink-0 items-center gap-1">
+                  {sentBack && own ? (
+                    <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        onClick={() => { void answerOwn(row, () => sendRequestAgain(row.id, (answers[row.id] || '').trim()), tr('review_sent_again', 'Sent again')) }}
+                        disabled={isBusy}
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50 dark:bg-blue-950/40 dark:text-blue-300"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        {tr('review_send_again', 'Send again')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRejectDraft({ row, reason: '', refusal: '', kind: 'withdraw' })}
+                        disabled={isBusy}
+                        className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:text-red-300"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        {tr('review_withdraw', 'Withdraw')}
+                      </button>
+                    </div>
+                  ) : row.status === 'open' && canReview && !answersHere && discount?.outcome !== 'expired' ? (
+                    <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
                       {approveRefusal ? (
                         <span className="max-w-[16rem] text-xs text-slate-400">{refusalText(approveRefusal, row.section)}</span>
                       ) : (
@@ -517,19 +594,32 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
                         disabled={isBusy}
                         aria-label={tr('approve', 'Approve')}
                         title={tr('approve', 'Approve')}
-                        className="inline-flex items-center gap-1 rounded-full bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 hover:bg-green-100 disabled:opacity-50 dark:bg-green-950/40 dark:text-green-300"
+                        className="inline-flex items-center gap-1 rounded-lg bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 hover:bg-green-100 disabled:opacity-50 dark:bg-green-950/40 dark:text-green-300"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {tr('approve', 'Approve')}
                       </button>
                       )}
+                      {!discount && !sentBack && !own ? (
+                        <button
+                          type="button"
+                          onClick={() => handleReject(row, 'back')}
+                          disabled={isBusy}
+                          aria-label={tr('review_send_back', 'Send back')}
+                          title={tr('review_send_back', 'Send back')}
+                          className="inline-flex items-center gap-1 rounded-lg bg-orange-50 px-2.5 py-1 text-xs font-medium text-orange-700 hover:bg-orange-100 disabled:opacity-50 dark:bg-orange-950/40 dark:text-orange-300"
+                        >
+                          <CornerUpLeft className="h-3.5 w-3.5" />
+                          {tr('review_send_back', 'Send back')}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => handleReject(row)}
                         disabled={isBusy}
                         aria-label={tr('reject', 'Reject')}
                         title={tr('reject', 'Reject')}
-                        className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:text-red-300"
+                        className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:text-red-300"
                       >
                         <XCircle className="h-3.5 w-3.5" />
                         {tr('reject', 'Reject')}
@@ -564,18 +654,20 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
       {rejectDraft ? (
         <ConfirmDialog
           t={t}
-          title={tr('reject', 'Reject')}
+          title={rejectDraft.kind === 'back' ? tr('review_send_back', 'Send back') : rejectDraft.kind === 'withdraw' ? tr('review_withdraw', 'Withdraw') : tr('reject', 'Reject')}
           message={rowTitle(rejectDraft.row)}
-          items={[{ label: tr('status', 'Status'), value: `${tr('open', 'Open')} \u2192 ${tr('rejected', 'Rejected')}` }]}
-          confirmLabel={tr('reject', 'Reject')}
-          danger
+          items={[{ label: tr('status', 'Status'), value: rejectDraft.kind === 'back' ? `${tr('open', 'Open')} \u2192 ${tr('review_sent_back', 'Sent back')}`
+            : rejectDraft.kind === 'withdraw' ? `${tr('review_sent_back', 'Sent back')} \u2192 ${tr('review_withdrawn', 'Withdrawn')}` : `${tr('open', 'Open')} \u2192 ${tr('rejected', 'Rejected')}` }]}
+          confirmLabel={rejectDraft.kind === 'back' ? tr('review_send_back', 'Send back') : rejectDraft.kind === 'withdraw' ? tr('review_withdraw', 'Withdraw') : tr('reject', 'Reject')}
+          danger={rejectDraft.kind !== 'back'}
+          confirmDisabled={rejectDraft.kind === 'back' && !rejectDraft.reason.trim()}
           working={busyId === rejectDraft.row.id}
           onConfirm={() => { void submitReject() }}
           onClose={() => setRejectDraft(null)}
         >
-          <div>
+          {rejectDraft.kind === 'withdraw' ? null : <div>
             <label htmlFor="review-reject-reason" className="mb-1 block text-xs font-medium leading-relaxed text-gray-600 dark:text-gray-300">
-              {tr('reject_reason_prompt', 'Reason for rejecting:')}
+              {rejectDraft.kind === 'back' ? tr('review_send_back_prompt', 'What should change?') : tr('reject_reason_prompt', 'Reason for rejecting:')}
             </label>
             <textarea
               id="review-reject-reason"
@@ -603,7 +695,7 @@ export default function ReviewQueue({ messages = false }: { messages?: boolean }
                 {`${rejectDraft.reason.length}/${REVIEW_REASON_MAX_LENGTH}`}
               </span>
             </div>
-          </div>
+          </div>}
         </ConfirmDialog>
       ) : null}
     </div>

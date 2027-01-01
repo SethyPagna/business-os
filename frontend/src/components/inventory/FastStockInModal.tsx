@@ -37,6 +37,9 @@ import { useSavedStockReasonCatalog } from '../../utils/useSavedStockReasons.ts'
 import { stockLineReason } from '../../utils/stockLineReason.ts'
 import { stockKindNoteAsks, stockKindNoteRefusal, stockRuleAsk, withServerAsk } from '../../utils/stockKindNote.ts'
 import { findSessionProductDuplicate } from '../../utils/createProductsSession.ts'
+import { disposeTaggedLot, restoreTaggedLot } from '../../api/damagedLotsTransport.ts'
+import { stockConditionLabel } from '../../utils/stockCondition.ts'
+import { heldEditsOfLine, useHeldStock } from './useHeldStock.ts'
 import { createFormSeed } from '../../utils/stockSessionCreateSeed.ts'
 import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
 import { useDialogKeyboard } from '../shared/useDialogKeyboard.ts'
@@ -47,6 +50,7 @@ import { stableSnapshot } from '../../utils/formDirty.ts'
 import {
   applyPaidToLines,
   askedLine,
+  buildHeldStepRequests,
   buildStockLineRequest,
   catalogCostOf,
   commitSessionBlock,
@@ -375,6 +379,8 @@ export default function FastStockInModal({
   const [selectedGroup, setSelectedGroup] = useState<ProductGroup | null>(null)
   const [batchOptions, setBatchOptions] = useState<ProductBatch[]>([])
   const [lotsLoadedFor, setLotsLoadedFor] = useState('')
+  // Bumped to read the received dates of the same product again.
+  const [lotsRound, setLotsRound] = useState(0)
   const [lotsFailed, setLotsFailed] = useState(false)
   const [createForm, setCreateForm] = useState<{ name: string; barcode: string } | null>(null)
   const [createCategories, setCreateCategories] = useState<LookupOption[]>([])
@@ -606,7 +612,7 @@ export default function FastStockInModal({
       })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lotsKey])
+  }, [lotsKey, lotsRound])
 
   const lotChoices = useMemo(() => sessionLotChoices(mode, batchOptions, supplier), [mode, batchOptions, supplier])
   // The shared Supplier narrows Remove/Set lots; a lot it filters out is not kept.
@@ -645,13 +651,19 @@ export default function FastStockInModal({
   // ---- entry row ----
   const branchQuantity = picked ? adjustBranchQuantity(picked.branch_stock, branchId, picked.stock_quantity) : 0
   const chosenLot = typeof batchChoice === 'number' ? batchOptions.find((lot) => Number(lot.id) === batchChoice) || null : null
-  const setPreview = mode === 'set' && chosenLot ? scopedSetPreviewForLot(quantity, chosenLot, branchQuantity, batchOptions) : null
+  // A Set also sees and sets the damaged pieces; a change of that figure is a step before the Set (utils/heldStock.ts), and the preview reads the stock after it.
+  const held = useHeldStock({ active: mode === 'set', productId: productIdNumber, branchId, lotId: chosenLot ? Number(chosenLot.id) : null, lotQuantity: Number(chosenLot?.quantity) || 0 })
+  const heldPlan = held.plan && !held.plan.problem && held.plan.steps.length ? held.plan : null
+  const afterHeld = (lot: { id?: unknown; quantity?: unknown }) => (Number(lot.quantity) || 0) + (heldPlan?.lotShifts.get(Number(lot.id)) || 0)
+  const setPreview = mode === 'set' && chosenLot ? scopedSetPreviewForLot(quantity, { ...chosenLot, quantity: afterHeld(chosenLot) }, branchQuantity + (heldPlan?.branchShift || 0),
+    heldPlan ? batchOptions.map((lot) => ({ ...lot, quantity: afterHeld(lot) })) : batchOptions) : null
   // Loss rule (24 Sep): only a Set that LOWERS the received date may be tagged.
   const setLowers = Boolean(setPreview?.valid && setPreview.delta < 0)
-  const entryTag = mode === 'set' && !setLowers ? '' : conditionTag
+  // With the damaged figure changed, that figure says what is kept apart: the Set itself carries no condition.
+  const entryTag = mode === 'set' && (!setLowers || heldPlan) ? '' : conditionTag
   // Reason and Note for this line. A Set without a figure, or before its received dates are here, shows the Note, which every changed figure needs.
   const entryAsks = !picked ? null : withServerAsk(mode === 'set' && (quantity.trim() === '' || !lotsReady) ? 'note'
-    : stockKindNoteAsks({ mode, ...(setPreview?.asks ?? { from: branchQuantity, to: Number(quantity) }), conditionTag: entryTag }), editedLine?.asked)
+    : stockKindNoteAsks({ mode, ...(setPreview?.asks ?? { from: branchQuantity, to: Number(quantity) }), conditionTag: entryTag }), heldPlan ? ['note', ...(editedLine?.asked || [])] : editedLine?.asked)
   const kindRefusal = stockKindNoteRefusal({ reason: savedReason, note: reason }, entryAsks)
   const lineAbove = received.find((line) => line.key !== editingKey)
   const duplicateRows = useMemo(() => received.map((line) => ({ ...line, name: line.productName, barcode: line.product.barcode })), [received])
@@ -672,6 +684,17 @@ export default function FastStockInModal({
       : { key: 'no_batches_for_branch', fallback: 'No received dates for this branch', field: 'lot' }
   }
   if (!refusal && editedLine?.asked?.includes('date') && batchChoice === 'none') refusal = { key: 'stock_date_required', fallback: 'Choose the received date.', field: 'lot' }
+  if (!refusal && picked && mode === 'set') {
+    const problem = held.plan?.problem
+    if (held.waiting) refusal = { key: 'loading', fallback: 'Loading...', field: 'held' }
+    else if (held.failed && held.typed) refusal = { key: 'stock_held_failed', fallback: 'Could not load the damaged pieces.', field: 'held' }
+    else if (problem) {
+      const [key, fallback] = problem.code === 'number' ? ['stock_held_number', '{tag}: enter a whole number.']
+        : problem.code === 'choose' ? ['stock_held_choose', '{tag}: choose Thrown away or Back to stock.']
+          : ['stock_held_too_many', '{tag}: this date has only {n} to add.']
+      refusal = { key, fallback, field: 'held', params: { tag: stockConditionLabel(problem.tag), n: problem.max ?? 0 } }
+    }
+  }
   const refusalMessage = refusal
     ? (refusal.gate
       ? tr(STOCK_RECEIPT_GATE_KEYS[refusal.gate], STOCK_RECEIPT_GATE_FALLBACKS[refusal.gate])
@@ -686,7 +709,7 @@ export default function FastStockInModal({
 
   // What clearing the row would throw away: typed values, as opposed to what picking the product (or loading the line
   // being edited) filled in. A scan asks this before it clears a picked item.
-  const entryHasTypedValues = Boolean(picked) && lineEntryHasTypedValues(
+  const entryHasTypedValues = held.typed || Boolean(picked) && lineEntryHasTypedValues(
     { quantity, unitCost, sellingPrice, wholesalePrice, freeUnits, expiryDate, ...(mode === 'add' && !quantityOnly ? {} : { savedReason, note: reason }), holdsNewProduct: !editedLine && Boolean(createPayload) },
     editedLine
       ? { quantity: String(editedLine.quantity), unitCost: canViewCosts ? editedLine.unitCost : '', sellingPrice: editedLine.sellingPrice, wholesalePrice: editedLine.wholesalePrice, freeUnits: freeText(editedLine), expiryDate: editedLine.expiryDate, ...(mode === 'add' && !quantityOnly ? {} : { savedReason: editedLine.savedReason, note: editedLine.reason }) }
@@ -708,13 +731,14 @@ export default function FastStockInModal({
     setCreateRequestId('')
     setAddAttempted(false)
     if (mode !== 'add' || quantityOnly) clearKindNote()
+    held.reset()
     pendingBatchRestoreRef.current = null
     setBatchChoice(mode === 'add' ? 'new' : 'none')
     setSearchFocusRequest((count) => count + 1)
   }
 
   const applyEntry = (entry: Partial<StockSessionDraft>) => {
-    if (entry.picked !== undefined) setPicked(entry.picked)
+    if (entry.picked !== undefined) { setPicked(entry.picked); held.reset() }
     if (entry.query !== undefined) setQuery(entry.query)
     if (entry.quantity !== undefined) setQuantity(entry.quantity)
     if (entry.unitCost !== undefined) setUnitCost(entry.unitCost)
@@ -745,6 +769,8 @@ export default function FastStockInModal({
     setKindRefusals(line.key === linesInvalidKey ? 1 : 0)
     setAddAttempted(line.key === linesInvalidKey)
     setConditionTag(line.conditionTag || '')
+    // A damaged step is planned on what the server holds now: a save already tried may have moved it.
+    if (line.held) { held.reset(heldEditsOfLine(line.held.steps)); held.refresh(); setLotsLoadedFor(''); setLotsRound((round) => round + 1) }
     // Parked: the lots effect is about to re-key on this product.
     pendingBatchRestoreRef.current = line.batchChoice
     setBatchChoice(line.batchChoice)
@@ -804,6 +830,7 @@ export default function FastStockInModal({
     setStep('items')
     setQuantity(next === 'set' ? '' : '1')
     setConditionTag('')
+    held.reset()
     setAddAttempted(false)
     setEditingKey('')
     if (next !== 'add' && createPayload) resetLine()
@@ -869,7 +896,8 @@ export default function FastStockInModal({
       ...(mode === 'add' && String(chosenLot?.supplier_name || '').trim() ? { lotSupplierName: String(chosenLot?.supplier_name).trim() } : {}),
       ...(mode === 'add' && chosenLot?.source_known === false ? { lotSourceKnown: false } : {}),
       ...(mode === 'set' && chosenLot ? { setScope: 'lot' as const } : {}),
-      ...(mode !== 'add' && chosenLot ? { expectedLotQuantity: Number(chosenLot.quantity) || 0, datesQuantity: setPreview?.datesQuantity } : {}),
+      ...(mode !== 'add' && chosenLot ? { expectedLotQuantity: afterHeld(chosenLot), datesQuantity: setPreview?.datesQuantity } : {}),
+      ...(heldPlan && chosenLot ? { held: { steps: heldPlan.steps, lotBefore: Number(chosenLot.quantity) || 0, branchShift: heldPlan.branchShift } } : {}),
       savedReason: entryAsks === 'reason-note' ? savedReason : '',
       reason: reason.trim(),
       conditionTag: entryTag,
@@ -1114,9 +1142,13 @@ export default function FastStockInModal({
       setReceived(lines)
       const request = buildLineRequest(line)
       try {
-        const result = request.wire === 'adjust'
-          ? await adjustStock(request.body) as { lotCode?: string | null } | null
-          : await receiveBatchStock(request.body)
+        for (const step of buildHeldStepRequests(line, { branchId, sessionId: sessionIdRef.current })) {
+          if (step.wire === 'adjust') await adjustStock(step.body)
+          else if (step.wire === 'tagged') await (step.body.action === 'dispose' ? disposeTaggedLot : restoreTaggedLot)(step.body as never)
+        }
+        const result = request.wire === 'receive'
+          ? await receiveBatchStock(request.body)
+          : await adjustStock(request.body) as { lotCode?: string | null } | null
         lines = applyLineOutcome(lines, line.key, { status: 'saved', detail: describeLineResult(line, result) })
         if (!isActorWriteIdentityCurrent(receivingIdentity)) { persistSessionDraft(lines); return { failed, lines } }
       } catch (error) {
@@ -1230,10 +1262,21 @@ export default function FastStockInModal({
       const unsettled = new Set(toCommit.map((line) => line.key))
       lines = lines.map((line) => (unsettled.has(line.key) ? { ...line, status: 'saving' as const } : line))
       setReceived(lines)
+      // A Set with a changed damaged figure sends that step first; the item is saved only when both are.
+      const sent = toCommit.flatMap((line) => [
+        ...buildHeldStepRequests(line, { branchId, sessionId: sessionIdRef.current }).map((request) => ({ line, request, step: true })),
+        { line, request: buildLineRequest(line), step: false },
+      ])
+      const stepFailures = new Map<string, FastStockInCommitLineResult | undefined>()
       const foldRound = (settled: FastStockInCommitSettled) => {
         assertReceivingOwner()
-        for (const { index, result } of settled) {
-          const line = toCommit[index]
+        for (const { index, result: answer } of settled) {
+          const { line, step } = sent[index]
+          if (step) {
+            if (!answer?.ok) stepFailures.set(line.key, answer)
+            continue
+          }
+          const result = stepFailures.has(line.key) ? stepFailures.get(line.key) : answer
           unsettled.delete(line.key)
           if (result?.ok) {
             lines = applyLineOutcome(lines, line.key, { status: 'saved', detail: describeLineResult(line, result as { lotCode?: string | null }) })
@@ -1251,12 +1294,12 @@ export default function FastStockInModal({
       const keepAnsweredForOwner = (answered: Array<{ key: string; result: FastStockInCommitLineResult | undefined }>) => {
         for (const { key, result } of answered) {
           const line = toCommit.find((entry) => entry.key === key)
-          if (line && result?.ok) lines = applyLineOutcome(lines, key, { status: 'saved', detail: describeLineResult(line, result as { lotCode?: string | null }) })
+          if (line && result?.ok && !stepFailures.has(key)) lines = applyLineOutcome(lines, key, { status: 'saved', detail: describeLineResult(line, result as { lotCode?: string | null }) })
         }
         persistSessionDraft(lines)
       }
       try {
-        batched = await commitFastStockIn(toCommit.map(buildLineRequest), foldRound, { session, writeIdentity: receivingIdentity, onAnsweredAfterOwnerChange: keepAnsweredForOwner })
+        batched = await commitFastStockIn(sent.map((entry) => entry.request), foldRound, { session, writeIdentity: receivingIdentity, onAnsweredAfterOwnerChange: keepAnsweredForOwner })
         if (!isActorWriteIdentityCurrent(receivingIdentity)) { stopForSignInChange(lines); return }
       } catch (error) {
         if (!isActorWriteIdentityCurrent(receivingIdentity)) { stopForSignInChange(lines); return }
@@ -1450,7 +1493,8 @@ export default function FastStockInModal({
   for (const line of pendingLines) productCounts.set(Number(line.product.id), (productCounts.get(Number(line.product.id)) || 0) + 1)
   const previewRequests: ReceivingCostPreviewLine[] = canPreview ? pendingLines.flatMap(line => {
     if (line.mode !== 'add' || line.quantityOnly || submissionsRef.current.requests[line.key] || !(Number(line.product.id) > 0) || line.createdProduct || line.createPayload || lineNeedsCreate(line) || line.needsRemoval || productCounts.get(Number(line.product.id)) !== 1) return []
-    try { return [buildLineRequest(line)] } catch { return [] }
+    // Add lines only, so never the 'tagged' wire of a Set's damaged step.
+    try { const request = buildLineRequest(line); return request.wire === 'tagged' ? [] : [request] } catch { return [] }
   }) : []
   const previewBatches = receivingCostPreviewBatches(previewRequests)
   const previewKeys = new Set(previewBatches.flat().map(line => line.key))
@@ -1649,6 +1693,7 @@ export default function FastStockInModal({
                 lotValue={String(batchChoice)}
                 lotNeeded={mode === 'add' || (mode === 'set' && quantity.trim() !== '' && (setPreview ? setPreview.delta : Number(quantity) - branchQuantity) > 0)}
                 onLot={onLot}
+                held={held.rows.length ? { rows: held.rows, onText: held.setText, onAway: held.setAway } : null}
                 conditionTag={conditionTag}
                 onConditionTag={setConditionTag}
                 tagDisabled={mode === 'set' && !setLowers}

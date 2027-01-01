@@ -6,7 +6,7 @@ import { getPlanLimits } from '../lib/planTier'
 import { oneBump } from '../lib/cache'
 import { broadcast } from '../durable-objects/broadcastHub'
 import type { Env } from '../index'
-import { runAdjustAction, type InventoryContext } from './inventory'
+import { runAdjustAction, runTaggedLotActionBody, type InventoryContext } from './inventory'
 import { runReceiveBatchAction, type ReceiveBody } from './batches'
 import { paidItemsTotal, supplierTotalMatches } from '../lib/stockSessionMath'
 
@@ -62,6 +62,8 @@ app.use('*', acquisitionCostResponses)
 export type StockInCommitLine =
   | { key?: string; wire: 'adjust'; body: Record<string, unknown> }
   | { key?: string; wire: 'receive'; body: ReceiveBody }
+  // Held (damaged) pieces thrown away or put back on sale, sent before the Set that counts the good ones: POST /tagged-lots/dispose|restore.
+  | { key?: string; wire: 'tagged'; body: Record<string, unknown> }
 
 // A line this request did not attempt. Stable, so a client can tell "never
 // touched, send it again" from a real refusal; the English sentence is what a
@@ -105,6 +107,15 @@ async function runLine(c: InventoryContext, line: StockInCommitLine): Promise<St
       // envelope, or FastStockInModal cannot tell a replay refusal (remove
       // this line) from an ordinary validation failure (fix and retry).
       return { ok: false, key: line.key, error: String(json.error || 'Failed to receive stock'), code: json.code ?? null, ...lineRedirect(json) }
+    }
+    if (line.wire === 'tagged') {
+      const action = line.body.action
+      if (action !== 'dispose' && action !== 'restore') return { ok: false, key: line.key, error: 'Unknown held stock action' }
+      const { action: _, ...body } = line.body
+      const res = await runTaggedLotActionBody(c, action, body)
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
+      if (res.status >= 200 && res.status < 300) return { ok: true, key: line.key, ...json }
+      return { ok: false, key: line.key, error: String(json.error || 'Failed to change held stock'), code: json.code ?? null, ...lineRedirect(json) }
     }
     const res = await runAdjustAction(c, line.body)
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
@@ -238,6 +249,18 @@ export async function runStockInCommit(c: InventoryContext, lines: StockInCommit
     return result
   }
 
+  // A Set is sent after its item's damaged steps (keys `<item>#held<n>`). With a step refused, the Set is not made.
+  const refusedSteps = new Map<string, StockInCommitLineResult>()
+  const itemOf = (line: StockInCommitLine): string => String(line?.key ?? '').split('#held')[0]
+  const inOrder = async (line: StockInCommitLine, settle: boolean): Promise<StockInCommitLineResult> => {
+    const step = String(line?.key ?? '').includes('#held')
+    const refused = step ? undefined : refusedSteps.get(itemOf(line))
+    if (refused) return { ...refused, key: line.key }
+    const result = await attempt(line, settle)
+    if (step && !result.ok) refusedSteps.set(itemOf(line), result)
+    return result
+  }
+
   for (let index = 0; index < lines.length;) {
     if (deferred || index >= cap) {
       results.push({ ok: false, key: lines[index]?.key, error: STOCK_IN_DEFERRED_ERROR, code: STOCK_IN_DEFERRED_CODE })
@@ -248,8 +271,8 @@ export async function runStockInCommit(c: InventoryContext, lines: StockInCommit
     const group = lines.slice(index, end)
     const settle = end < attempted
     const answers = together && group.length > 1
-      ? await oneBump(c.env, () => together(group.map((line) => () => attempt(line, settle))))
-      : [await attempt(group[0], settle)]
+      ? await oneBump(c.env, () => together(group.map((line) => () => inOrder(line, settle))))
+      : [await inOrder(group[0], settle)]
     // A group's own messages go out before its raise: one more after it, so a screen that read at once reads again.
     if (together && group.length > 1 && answers.some((result) => result.ok)) c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
     for (const [position, result] of answers.entries()) {

@@ -55,9 +55,10 @@ console.log('PASS every approval-merge refusal the Worker raises reads in EN and
 
 // --- the transport and the page carry the confirmation ---------------------------------------------------------------
 const transport = read('../src/api/reviewQueueTransport.ts')
-assert.match(transport, /approvePendingAction\(id: number, confirmMergeInto\?: number, confirmFingerprint\?: string\)/, 'the transport takes the confirmed product id and fingerprint')
+assert.match(transport, /approvePendingAction\(id: number, confirmMergeInto\?: number, confirmFingerprint\?: string, version\?: string\)/, 'the transport takes the confirmed product id and fingerprint, and the version shown')
 assert.match(transport, /confirm_merge_into: confirmMergeInto, \.\.\.\(confirmFingerprint \? \{ confirm_fingerprint: confirmFingerprint \}/, 'and sends them as the fields the Worker reads')
-assert.match(transport, /confirmMergeInto === undefined \? undefined :/, 'an approval that confirms nothing sends no body')
+assert.match(transport, /confirmMergeInto === undefined \? \{\} :/, 'an approval that confirms nothing names no merge')
+assert.match(transport, /Object\.keys\(body\)\.length \? body : undefined/, 'and with no version either, sends no body')
 const worker = read('../../cloudflare/src/routes/reviewQueue.ts')
 assert.match(worker, /\.confirm_merge_into/, 'the Worker reads the same field name')
 assert.match(worker, /confirm_fingerprint/, 'and the same fingerprint field')

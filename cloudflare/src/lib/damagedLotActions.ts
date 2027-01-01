@@ -266,13 +266,6 @@ function costForTakes(input: TaggedLotChangeInput): MovementCostPair {
   })
 }
 
-/** The lot that owns the whole move, else null -- the same "one lot or
- *  nothing" rule 0084 set for a movement's batch stamp. */
-function singleBatchId(takes: TaggedLotTake[]): number | null {
-  const ids = [...new Set(takes.map((take) => take.batchId).filter((id): id is number => id != null))]
-  return takes.every((take) => take.batchId != null) && ids.length === 1 ? ids[0] : null
-}
-
 /**
  * DISPOSE -- the tagged row's "Remove entirely". The units are destroyed: the
  * held lots shrink and a write_off movement books the loss at the cost the
@@ -333,25 +326,32 @@ export function planRestoreTagged(input: TaggedLotChangeInput): StockWriteStatem
       sql: 'UPDATE products SET stock_quantity = COALESCE(stock_quantity, 0) + @quantity, updated_at = CURRENT_TIMESTAMP WHERE id = @productId',
       params: { productId: input.productId, quantity },
     },
-    movementStatement({
+    // One movement per received date, so the history says which date got how many back.
+    ...takesByBatch(input.takes).map((takes) => movementStatement({
       productId: input.productId,
       productName: input.productName,
       branchId: input.branchId,
       branchName: input.branchName,
       movementType: TAGGED_RESTORE_MOVEMENT_TYPE,
-      quantity,
-      cost: costForTakes(input),
+      quantity: takenQuantity(takes),
+      cost: costForTakes({ ...input, takes }),
       reason: taggedReasonText(input.tag, input.reason),
       // 'in' IS on stockRevert's revertible allowlist, so this marker is what
       // stops the ledger from "reverting" a restore -- which would pull the
       // units back out of sellable stock without putting them back on the
       // held lot, losing them entirely. stockCondition.ts explains the rule.
-      referenceId: damagedLotReference(input.takes[0].lotId),
-      batchId: singleBatchId(input.takes),
+      referenceId: damagedLotReference(takes[0].lotId),
+      batchId: takes[0].batchId,
       actor: input.actor,
-    }),
+    })),
   )
   return statements
+}
+
+function takesByBatch(takes: TaggedLotTake[]): TaggedLotTake[][] {
+  const byBatch = new Map<number | null, TaggedLotTake[]>()
+  for (const take of takes) byBatch.set(take.batchId, [...(byBatch.get(take.batchId) || []), take])
+  return [...byBatch.values()]
 }
 
 export type TaggedLotGroup = {

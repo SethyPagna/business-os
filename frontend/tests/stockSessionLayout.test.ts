@@ -93,10 +93,12 @@ runTest('360 px: no mode or select text is clipped (browser pass, 30 Sep: "Remâ€
   // tag selects kept 49 and 25 px for their text. Phones split the row.
   assert.match(header, /min-w-0 truncate rounded-\[0\.6rem\] px-1 /, 'the mode segments keep 1 px-unit padding so "Remove" fits')
   assert.match(entry, /grid-cols-\[minmax\(0,1\.25fr\)_minmax\(0,1fr\)\] gap-2">\s*\{lotSelect\}/, 'Add: the received date gets the wider half beside Expiry')
-  const rows = [...entry.matchAll(/<div className="(grid grid-cols-[^ ]+ gap-2 sm:grid-cols-\[[^"]+\])">/g)].map((match) => match[1])
-  assert.equal(rows.length, 1, 'the Remove/Set row is two columns on a phone')
-  // "Remove entirely" needed 102 px of text room in an even half (86 px).
-  assert.match(rows[0], /^grid grid-cols-\[minmax\(0,0\.7fr\)_minmax\(0,1\.3fr\)\] /, 'Remove/Set: the Tag select gets the wider phone cell')
+  const rows = [...entry.matchAll(/'(grid grid-cols-[^ ']+ gap-2 sm:grid-cols-\[[^']+\])'/g)].map((match) => match[1])
+  assert.equal(rows.length, 2, 'the Remove/Set row is two columns on a phone, with or without a damaged figure')
+  // "Remove entirely" needed 102 px of text room in an even half (86 px). With damaged pieces the cell holds that number
+  // instead (even halves), and the condition select, when offered, takes a row of its own.
+  assert.match(rows[0], /^grid grid-cols-2 /)
+  assert.match(rows[1], /^grid grid-cols-\[minmax\(0,0\.7fr\)_minmax\(0,1\.3fr\)\] /, 'Remove/Set: the Tag select gets the wider phone cell')
   for (const row of rows) assert.match(row, /sm:grid-cols-\[minmax\(0,1\.5fr\)_minmax\(0,(1\.2|0\.8)fr\)_minmax\(0,1\.2fr\)\]/, 'one row from sm up, as the spec draws it')
   assert.match(entry, /<div className="col-span-2 sm:col-span-1">\s*\{lotSelect\}/, 'the received date takes the whole first phone row')
   assert.equal((entry.match(/\{lotSelect\}/g) || []).length, 2)

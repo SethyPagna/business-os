@@ -132,7 +132,7 @@ export const AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS: Readonly<Record<string, 
   delivery_contact: AUDIT_RETENTION_CONTACT_ACTIONS,
   supplier_cascade: ['rename'],
   branch: ['update', 'delete', 'action_undo', 'action_redo'],
-  pending_action: ['approve', 'reject', 'resubmit'],
+  pending_action: ['approve', 'reject', 'resubmit', 'send_back', 'withdraw'],
   portal_submission: ['review'],
   // Which file a deleted import had applied: without it the same file would be new again (lib/importSameFile.ts).
   import_job: ['import_file_kept'],

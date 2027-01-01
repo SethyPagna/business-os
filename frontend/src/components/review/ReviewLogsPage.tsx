@@ -20,6 +20,7 @@ import { useApp as useAppHook } from '../../AppContext.tsx'
 const ReviewQueueSection = lazy(() => import('./ReviewQueue'))
 const AuditLogSection = lazy(() => import('../utils-settings/AuditLog'))
 const LegacyDeletedSalesSection = lazy(() => import('./LegacyDeletedSalesSection'))
+const WaitingCounts = lazy(() => import('./WaitingCounts'))
 
 type ReviewLogsAppContext = {
   navigateTo: (pageId: string, anchor?: string) => void
@@ -79,6 +80,8 @@ export default function ReviewLogsPage() {
         active={section}
         onChange={(id) => setSection(id as ReviewLogsSection)}
       >
+      {/* Counts waiting stand above both the requests and the log; they draw nothing when none waits. */}
+      {section === 'deleted' ? null : <Suspense fallback={null}><WaitingCounts /></Suspense>}
       <Suspense fallback={<p className="p-4 text-sm text-gray-500">{t('loading') || 'Loading'}...</p>}>
         {section === 'deleted' && canAuditAll ? (
           <LegacyDeletedSalesSection />

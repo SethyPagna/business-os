@@ -251,6 +251,8 @@ const ROWS = [
   ['branch', 'update', KEPT],
   ['branch', 'delete', KEPT],
   ['pending_action', 'resubmit', KEPT, '{"section":"products"}'],
+  ['pending_action', 'send_back', KEPT, '{"section":"products"}'],
+  ['pending_action', 'withdraw', KEPT, '{"section":"products"}'],
   ['pending_action', 'approve', KEPT, '{"section":"products"}'],
   ['pending_action', 'approve', KEPT, '{"section":"inventory"}'],
   ['pending_action', 'approve', KEPT, '{"section":"returns"}'],

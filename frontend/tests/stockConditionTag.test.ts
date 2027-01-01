@@ -163,7 +163,7 @@ runTest('a set offers a tag only once its preview LOWERS the lot', () => {
   const fast = readSource('frontend/src/components/inventory/FastStockInModal.tsx')
   assert.match(fast, /const setLowers = Boolean\(setPreview\?\.valid && setPreview\.delta < 0\)/)
   assert.match(fast, /tagDisabled=\{mode === 'set' && !setLowers\}/, 'the tag is not offered until the Set lowers the lot')
-  assert.match(fast, /const entryTag = mode === 'set' && !setLowers \? '' : conditionTag/, 'a stale tag is dropped when the Set stops lowering stock')
+  assert.match(fast, /const entryTag = mode === 'set' && \(!setLowers \|\| heldPlan\) \? '' : conditionTag/, 'a stale tag is dropped when the Set stops lowering stock, or when the damaged figure itself was changed')
   assert.match(fast, /^\s+conditionTag: entryTag,\r?$/m, 'and the item is queued without it')
   const worker = readSource('cloudflare/src/lib/stockLotAdjustment.ts')
   assert.match(worker, /const had = exactFigure\(Math\.max\(0, -lotDelta - units\)\)\r?\n\s+if \(request\.conditionTag && !had\)/, 'the Worker enforces the same direction rule, for units the branch really had')
