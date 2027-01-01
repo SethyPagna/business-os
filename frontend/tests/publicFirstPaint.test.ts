@@ -419,7 +419,7 @@ await runTest('a visitor whose network used its minute up reads that the website
   const realFetch = globalThis.fetch
   const answer = (status: number, body: string) => { globalThis.fetch = async () => new Response(body, { status }) }
   try {
-    for (const [status, body, busy] of [[429, '{"code":"request_rate_limited"}', true], [429, '{"code":"portal_search_rate_limited"}', true], [500, '{"error":"x"}', false], [502, '<html>', false]] as const) {
+    for (const [status, body, busy] of [[429, '{"code":"request_rate_limited"}', true], [429, '{"code":"portal_search_rate_limited"}', true], [503, '{"code":"portal_search_busy"}', true], [500, '{"error":"x"}', false], [502, '<html>', false]] as const) {
       answer(status, body)
       const search: unknown = await transport.searchPortalCatalogProducts({}).catch((error: unknown) => error)
       const page: unknown = await new Promise((resolve) => { startStorefrontLoad({ fetchBootstrap: transport.getPortalBootstrap, fetchConfig: transport.getPortalConfig, onConfig() {}, onBootstrap() {}, onBootstrapFailed() {}, onFailed: resolve }) })

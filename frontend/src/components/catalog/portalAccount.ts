@@ -66,9 +66,9 @@ export function readPortalErrorCode(error: unknown): string {
 }
 
 // The Worker counts the visitors of one network, and a whole phone company can be one network (cloudflare/src/lib/edgeLimit.ts, routes/portal.ts).
-export const isWebsiteBusy = (error: unknown): boolean => ['request_rate_limited', 'portal_search_rate_limited'].includes(readPortalErrorCode(error))
+export const isWebsiteBusy = (error: unknown): boolean => ['request_rate_limited', 'portal_search_rate_limited', 'portal_search_busy'].includes(readPortalErrorCode(error))
 /** The visitor did nothing wrong, so no "too many tries". */
-export const websiteBusyText = (copy: CopyFn): string => copy('portalBusy', 'The website is busy. Try again in one minute.', 'គេហទំព័រកំពុងរវល់។ សូមព្យាយាមម្ដងទៀតក្នុងមួយនាទី។')
+export const websiteBusyText = (copy: CopyFn): string => copy('portalBusy', 'The website is busy. Try again in one minute.', 'គេហទំព័រកំពុងរវល់។ សូមព្យាយាមម្ដងទៀតបន្ទាប់ពីមួយនាទី។')
 
 // A definite refusal from the Worker (4xx): no session was created. A network error, timeout or 5xx proves nothing.
 function isDefiniteRefusal(error: unknown): boolean {

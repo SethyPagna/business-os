@@ -484,6 +484,8 @@ export default function Login() {
         setOrganizationMatches([shop])
         setOrganizationExpanded(false)
       }
+      // The shop of the last sign-in is enough to sign in again, so a slow, refused or failed lookup stops nobody. An answer of the server wins.
+      if (rememberedUsable) choose(rememberedUsable)
       try {
         const boot = await withLoaderTimeout(
           () => authApi.getOrganizationBootstrap?.(),
@@ -502,13 +504,9 @@ export default function Login() {
           }
         }
       } catch (_) {
-        if (isTrackedRequestCurrent(organizationBootstrapRequestRef, requestId)) {
-          // The shop of the last sign-in is enough to sign in again, so a refused or failed lookup stops nobody.
-          if (rememberedUsable) choose(rememberedUsable)
-          else {
-            setOrganizationBootstrapFailed(true)
-            setOrganizationExpanded(true)
-          }
+        if (!rememberedUsable && isTrackedRequestCurrent(organizationBootstrapRequestRef, requestId)) {
+          setOrganizationBootstrapFailed(true)
+          setOrganizationExpanded(true)
         }
       } finally {
         if (isTrackedRequestCurrent(organizationBootstrapRequestRef, requestId)) setOrganizationBootstrapped(true)

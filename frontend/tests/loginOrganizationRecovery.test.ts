@@ -10,6 +10,7 @@ const current = { name: 'Current Company', slug: 'current', public_id: 'current-
 const harness = await createHarness({})
 let unavailable = true
 let bootstrapCalls = 0
+let slow: Promise<void> | null = null
 const searches: string[] = []
 const logins: unknown[][] = []
 Object.assign(window, {
@@ -17,6 +18,7 @@ Object.assign(window, {
     getVerificationCapabilities: async () => ({}),
     getOrganizationBootstrap: async () => {
       bootstrapCalls += 1
+      if (slow) await slow
       if (unavailable) throw Object.assign(new Error('D1 unavailable'), { status: 500 })
       return { organization: current, organizationCreationEnabled: false }
     },
@@ -28,7 +30,9 @@ Object.assign(window, {
 })
 
 try {
-  // A browser that has signed in before: the lookup is refused, and the person signs in all the same.
+  // A browser that has signed in before: the lookup hangs, then is refused, and the person signs in all the same.
+  let refuse = () => {}
+  slow = new Promise((resolve) => { refuse = resolve })
   localStorage.setItem(STORAGE_KEYS.ORGANIZATION, JSON.stringify(remembered))
   const known = await harness.mount({
     component: 'components/auth/Login.tsx',
@@ -40,7 +44,10 @@ try {
     doubles: { 'api/portalPublicTransport.ts': { getPortalConfig: async () => ({}) } },
   })
   assert.equal(bootstrapCalls, 1)
-  assert.ok(known.text().includes(remembered.name), 'the shop of the last sign-in is filled in')
+  assert.ok(known.text().includes(remembered.name), 'the shop of the last sign-in is filled in before the lookup answers')
+  refuse(); slow = null
+  await known.settle()
+  assert.ok(known.text().includes(remembered.name), 'and stays when the lookup is refused')
   assert.ok(!known.text().includes(english.connection_failed), 'nothing is missing, so nothing warns')
   assert.ok(known.button(english.transfer_change_product), 'another shop can be chosen')
   assert.notEqual(khmer.transfer_change_product, khmer.change, 'the word "change" alone is the money given back')
