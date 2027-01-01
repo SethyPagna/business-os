@@ -32,6 +32,8 @@ function currentShare(): number {
 
 /** Called while the details are drawn: the row they belong to, as long as the list names one. */
 export function rememberOpenRow(): void {
+  // The window is drawn again with every letter typed in it.
+  if (openRow?.isConnected && openRow.getAttribute('aria-current') === 'true') return
   openRow = Array.from(document.querySelectorAll<HTMLElement>('main [aria-current="true"]')).find((row) => row.getClientRects().length > 0) ?? openRow
 }
 

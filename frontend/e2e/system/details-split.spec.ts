@@ -34,8 +34,7 @@ test.beforeEach(async ({ page, request, isMobile }) => {
       expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300)
     }
   }
-  // A busy machine: the page itself says that the answer took too long, and a person presses Retry.
-  await page.addLocatorHandler(page.getByText(/took longer than \d+s/).first(), () => page.getByRole('button', { name: 'Retry', exact: true }).first().click())
+  await patient(page)
   await signInAs(page, 'admin', seed)
   const ofCustomer = `FROM sales WHERE customer_name='${seed.customer.name}'`
   for (let made = await count(`SELECT COUNT(*) AS n ${ofCustomer}`); made < 2; made += 1) {
@@ -49,6 +48,9 @@ test.beforeEach(async ({ page, request, isMobile }) => {
   }
   receipts = (await selectRows(request, `SELECT receipt_number ${ofCustomer} ORDER BY id`)).map((sale) => String(sale.receipt_number))
 })
+
+/** A busy machine: the page itself says that the answer took too long, and a person presses Retry. */
+const patient = (page: Page) => page.addLocatorHandler(page.getByText(/took longer than \d+s/).first(), () => page.getByRole('button', { name: 'Retry', exact: true }).first().click())
 
 const panel = (page: Page) => page.locator('body > .window-beside > :not(.beside-divider)').filter({ visible: true })
 const border = (page: Page) => page.locator('.beside-divider').filter({ visible: true })
@@ -225,6 +227,7 @@ test('the pressed row stays where it is when the columns step back and when they
 
 test('a finger and a pen move the border too, and typed work is still asked about', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true }), page = await context.newPage()
+  await patient(page)
   await signInAs(page, 'admin', seed)
   await go(page, '/#hub:sales:sales')
   const main = page.locator('main')

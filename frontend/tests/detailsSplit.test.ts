@@ -9,12 +9,14 @@ const styles = new Map<string, string>()
 const store = new Map<string, string>()
 const listeners = new Set<() => void>()
 let layouts = 0
-let rowTop = 300
+const rowTop = 300
+let marked = true
+let looked = 0
 // The rows are lower while the list is narrow: 40 px less stand above the open one.
 const scroller = { scrollHeight: 2000, clientHeight: 600, scrollTop: 500, parentElement: null }
 const dataset: Record<string, string> = {}
 const row = {
-  isConnected: true, parentElement: scroller, getClientRects: () => [1],
+  isConnected: true, parentElement: scroller, getClientRects: () => [1], getAttribute: () => marked ? 'true' : null,
   getBoundingClientRect: () => ({ top: rowTop - (dataset.beside ? 40 : 0) - (scroller.scrollTop - 500) }),
 }
 const page = {
@@ -28,7 +30,7 @@ Object.assign(globalThis, {
   localStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value), removeItem: (key: string) => store.delete(key) },
   document: {
     querySelector: () => ({ getBoundingClientRect: () => ({ left: MENU }) }),
-    querySelectorAll: () => [row],
+    querySelectorAll: () => { looked += 1; return [row] },
     body: { dataset, style: { setProperty: (key: string, value: string) => { layouts += 1; styles.set(key, value) }, removeProperty: (key: string) => styles.delete(key), getPropertyValue: (key: string) => styles.get(key) ?? '' } },
   },
 })
@@ -56,6 +58,8 @@ test('a stored place that is no share is ignored', () => {
 
 test('opening marks the page, keeps the pressed row where it is, and closing gives the page back', async () => {
   rememberOpenRow()
+  rememberOpenRow()
+  assert.equal(looked, 1, 'the list is searched once, not with every letter typed in the details')
   let placed = 0
   const release = holdSplit(() => { placed += 1 })
   assert.equal(placed, 1)
@@ -72,8 +76,11 @@ test('opening marks the page, keeps the pressed row where it is, and closing giv
   assert.deepEqual([dataset.beside, styles.get('--beside-width')], ['short tight', '636px'])
   page.innerWidth = 1440
 
+  marked = false // the list has dropped the mark before the window goes
+  rememberOpenRow()
   release()
   await later()
+  marked = true
   assert.deepEqual([dataset.beside, styles.has('--beside-width'), listeners.size], [undefined, false, 0])
   assert.equal(row.getBoundingClientRect().top, 300)
 })
