@@ -224,7 +224,8 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": false
+        "can_approve": false,
+        "can_recount": true
       }
     },
     "accepted_one": {
@@ -474,7 +475,8 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": false
+        "can_approve": false,
+        "can_recount": true
       },
       "answer": {
         "applied": 1,
@@ -729,7 +731,8 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": false
+        "can_approve": false,
+        "can_recount": true
       }
     },
     "claimed_by_other": {
@@ -983,7 +986,8 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": false
+        "can_approve": false,
+        "can_recount": true
       }
     },
     "part_written": {
@@ -1230,7 +1234,8 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": false
+        "can_approve": false,
+        "can_recount": true
       }
     },
     "before_takeover": {
@@ -1459,7 +1464,8 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": false
+        "can_approve": false,
+        "can_recount": true
       }
     },
     "taken_over": {
@@ -1687,7 +1693,8 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": false
+        "can_approve": false,
+        "can_recount": true
       },
       "answer": {
         "applied": 0,
@@ -2774,7 +2781,8 @@
         "state": "waiting",
         "waiting_at": "2026-11-18T00:00:00.000Z",
         "approved_at": null,
-        "can_approve": false
+        "can_approve": false,
+        "can_recount": true
       }
     }
   },
