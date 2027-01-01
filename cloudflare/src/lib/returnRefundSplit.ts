@@ -188,9 +188,8 @@ export function carriesRetiredReturnLabel(row: { sale_status?: unknown }): boole
 /**
  * The one sales write of every returns writer: return_state <- `tag`, never
  * sale_status. The review flag (owner, 20 Oct 2026) follows the move:
- *   into 'full'   -> 'pending', unless a review is already recorded (an Undo
- *                    of a cancel then gives back exactly what it took)
- *   out of 'full' -> a 'pending' flag clears; a 'confirmed' one is history and stays
+ *   into 'full'   -> 'pending'
+ *   out of 'full' -> the flag and who confirmed it clear: what comes back later is looked at again (the sale's records keep who confirmed what)
  *   no move       -> unchanged, so a sale fully returned before 0263 stays unflagged.
  * `retired` is the row's state when it still carries a retired return word:
  * that word outranks the column, so it is rewritten to the payment state it
@@ -204,9 +203,12 @@ export function saleReturnTagStatement(input: {
   return {
     sql: `UPDATE sales SET return_state=t.tag,
         return_review_state=CASE
-          WHEN t.tag='full' AND COALESCE(${STORED_RETURN_STATE_SQL},'')<>'full' THEN COALESCE(return_review_state,'pending')
-          WHEN COALESCE(t.tag,'')<>'full' AND ${STORED_RETURN_STATE_SQL}='full' AND return_review_state='pending' THEN NULL
-          ELSE return_review_state END${relabel},updated_at=@stamp
+          WHEN t.tag='full' AND COALESCE(${STORED_RETURN_STATE_SQL},'')<>'full' THEN 'pending'
+          WHEN COALESCE(t.tag,'')<>'full' THEN NULL
+          ELSE return_review_state END,
+        return_reviewed_at=CASE WHEN t.tag='full' THEN return_reviewed_at END,
+        return_reviewed_by_id=CASE WHEN t.tag='full' THEN return_reviewed_by_id END,
+        return_reviewed_by_name=CASE WHEN t.tag='full' THEN return_reviewed_by_name END${relabel},updated_at=@stamp
       FROM (SELECT ${tagSql} AS tag) t WHERE sales.id=@saleId`,
     params: {
       saleId: input.saleId, stamp: input.stamp,

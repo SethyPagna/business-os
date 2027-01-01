@@ -652,7 +652,10 @@ async function amend(world, w, body, redirect = null) {
         assert.equal(moved.changes, 1, `${name}: the historical status is the one that differs`)
         expectedLedger = legacyCostLedger(scrub(ledgerSnapshot(historical.db)))
       }
-      assert.equal(legacyCostLedger(scrub(ledgerSnapshot(a.db, historical.db))), expectedLedger, `${name}: current route preserves the historical business ledger`)
+      // Declared difference (lib/saleCreationSnapshot.ts): no shift is open in this world, and a sale says so in the record of how it was saved.
+      const currentLedger = legacyCostLedger(scrub(ledgerSnapshot(a.db, historical.db))), noShift = '\\"no_open_shift\\":true,'
+      assert.ok(currentLedger.includes(noShift), `${name}: the sale says that no shift was open`)
+      assert.equal(currentLedger.replaceAll(noShift, ''), expectedLedger, `${name}: current route preserves the historical business ledger`)
       assert.equal(a.db.prepare("SELECT COUNT(*) n FROM inventory_movements WHERE addressed_branch_name IS NOT NULL").get().n, 0, `${name}: no provenance column is written`)
     }
   }

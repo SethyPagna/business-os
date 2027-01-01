@@ -7,7 +7,7 @@ import { fmtDateTime24 } from '../../utils/formatters'
 import EntityLink, { type EntityNavigate } from '../shared/EntityLink.tsx'
 import { saleLinkTarget } from '../sales/salesFocus.ts'
 import { useApp } from '../../AppContext.tsx'
-import StatusBadge, { StillOwed } from '../sales/StatusBadge.tsx'
+import StatusBadge, { SaleMarks, StillOwed } from '../sales/StatusBadge.tsx'
 import type { SaleOwedRow } from '../../utils/saleOwed.ts'
 import { getCustomerSalesReport } from '../../api/salesTransport.ts'
 import ReceiptCopyButton from './ReceiptCopyButton.tsx'
@@ -76,7 +76,7 @@ export default function CustomerPurchasesReportModal({ customerId, customerName,
   const { fmtUSD, notify } = useApp() as { fmtUSD: (value: unknown) => string; notify: (message: string, tone?: string) => void }
   const money = (value: unknown): string => fmtUSD(Number(value) || 0)
   // An answer from before the money columns were sent carries the status word alone.
-  const badge = (sale: CustomerSaleRow) => <StatusBadge {...(sale.exchange_rate === undefined ? { status: sale.status } : { sale })} t={(key) => t(key) || key} />
+  const badge = (sale: CustomerSaleRow) => sale.exchange_rate === undefined ? <StatusBadge status={sale.status} t={(key) => t(key) || key} /> : <><StatusBadge sale={sale} t={(key) => t(key) || key} /><SaleMarks sale={sale} t={t} fmtUSD={money} /></>
   const owed = (sale: CustomerSaleRow) => sale.exchange_rate === undefined ? null : <StillOwed sale={sale} t={t} fmtUSD={money} />
   const receipt = (sale: CustomerSaleRow) => {
     if (!sale.receipt_number) return '--'

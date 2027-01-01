@@ -3,7 +3,6 @@ import { getHubDestinations, useHubSection } from '../shared/hubNavigation.ts'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, SVGProps } from 'react'
 import Gift from 'lucide-react/dist/esm/icons/gift.js'
-import X from 'lucide-react/dist/esm/icons/x.js'
 import Plus from 'lucide-react/dist/esm/icons/plus.js'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2.js'
@@ -16,8 +15,7 @@ import CalendarClock from 'lucide-react/dist/esm/icons/calendar-clock.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import { useFormDirty } from '../../utils/formDirty.ts'
-import { useCloseGuard } from '../../utils/useCloseGuard.ts'
-import UnsavedChangesPrompt from '../shared/UnsavedChangesPrompt.tsx'
+import Modal from '../shared/Modal.tsx'
 import AppSelect from '../shared/AppSelect.tsx'
 import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
@@ -44,7 +42,6 @@ import { productSearchSendParams, useProductSearchIndex } from '../../api/produc
 import { productSearchDelay } from '../../utils/productSearchDelay.ts'
 import { promotionAutoLabel, normalizePromotionRule } from '../../utils/promotionRules.ts'
 import { calculateProductDiscount, isProductDiscountActive, priceText } from '../../utils/pricing.ts'
-import KeyboardRoom from '../shared/KeyboardRoom.tsx'
 import { noteQueuedForReview } from '../../utils/pendingReviewTargets.ts'
 
 // Same minimal-context cast pattern as FeesPage/LoyaltyPointsPage --
@@ -241,13 +238,9 @@ export default function PromotionsPage() {
   // S4-21: both editors are whole-object drafts, so dirtiness is "differs
   // from the draft as it opened". The reset key goes null between openings,
   // which is what re-baselines the snapshot on the next one.
-  const ruleDirty = useFormDirty(draft, draft ? String(draft.id ?? "new") : null)
+  // The names of the chosen products arrive later: that is not typed work.
+  const ruleDirty = useFormDirty(draft && { ...draft, products: draft.products.map((product) => Number(product.id)) }, draft ? String(draft.id ?? "new") : null)
   const discountDirty = useFormDirty(discountDraft, discountDraft ? String(discountDraft.product.id) : null)
-  const ruleGuard = useCloseGuard({ dirty: ruleDirty.dirty }, () => setDraft(null))
-  const discountGuard = useCloseGuard({ dirty: discountDirty.dirty }, () => setDiscountDraft(null))
-  // Backdrop and Cancel both land here.
-  const requestCloseRule = () => { if (!savingRule) ruleGuard.requestClose() }
-  const requestCloseDiscount = () => { if (!savingDiscount) discountGuard.requestClose() }
 
   // Product picker inside the rule editor.
   const [pickerQuery, setPickerQuery] = useState('')
@@ -432,6 +425,7 @@ export default function PromotionsPage() {
     }))) return
     try {
       await deletePromotionRule(row.id, typeof row.updated_at === 'string' ? row.updated_at : null)
+      setDraft((open) => open?.id === row.id ? null : open)
       notify(t('promo_rule_deleted') || 'Promotion deleted.')
       await loadRules()
     } catch (error) {
@@ -554,12 +548,11 @@ export default function PromotionsPage() {
   ]
 
   return (
-    // page-scroll (full-width) is the scroll container; the inner wrapper keeps
-    // the old max-w-5xl centering. Without page-scroll here the whole page sat
+    // page-scroll is the scroll container. Without it the whole page sat
     // inside PageSlot's overflow-hidden box and anything below the fold was
     // unreachable (reported: Promotions/Loyalty could not scroll).
     <div className="page-scroll p-4">
-      <div className="mx-auto max-w-5xl space-y-4">
+      <div className="space-y-4">
         {/* No page title (user, Sep 3 2026). Promotions used to be the one
             hub that kept an always-visible "Promotions" heading above its
             switcher; the other four show none, and the sidebar already says
@@ -832,15 +825,8 @@ export default function PromotionsPage() {
         </HubSectionNav>
 
         {draft && canManagePromotions ? (
-          <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-start justify-center overflow-y-auto bg-black/40" onClick={requestCloseRule}>
-            <KeyboardRoom />
-            <div className="modal-panel-safe window-close-above my-auto flex w-full max-w-lg flex-col rounded-2xl bg-white shadow-xl dark:bg-gray-900" onClick={(event) => event.stopPropagation()}>
-              <button type="button" className="window-close" disabled={savingRule} onClick={requestCloseRule} aria-label={t('close') || 'Close'} title={t('close') || 'Close'}><X className="h-5 w-5" aria-hidden="true" /></button>
-              <div className="modal-scroll space-y-3 p-4">
-              <h2 className="text-base font-semibold">
-                {draft.id ? (t('promo_edit_rule') || 'Edit promotion') : (t('promo_new_rule') || 'New rule')}
-              </h2>
-
+          <Modal title={draft.id ? (t('promo_edit_rule') || 'Edit promotion') : (t('promo_new_rule') || 'New rule')} onClose={() => setDraft(null)} size="sm" beside closeDisabled={savingRule} unsavedChanges={{ dirty: ruleDirty.dirty }}>
+            <div className="space-y-3">
               <div className="grid grid-cols-[1fr_auto] items-end gap-2">
                 <div>
                   <label className={labelCls}>{t('promo_title_label') || 'Title (shown to customers)'}</label>
@@ -1075,22 +1061,13 @@ export default function PromotionsPage() {
                   {savingRule ? (t('saving') || 'Saving...') : (t('save') || 'Save')}
                 </button>
               </div>
-              </div>
             </div>
-            <UnsavedChangesPrompt guard={ruleGuard} />
-          </div>
+          </Modal>
         ) : null}
 
         {discountDraft && canManageDiscounts ? (
-          <div className="modal-viewport-safe window-close-room pointer-events-auto fixed inset-0 z-[1050] flex items-start justify-center overflow-y-auto bg-black/40" onClick={requestCloseDiscount}>
-            <KeyboardRoom />
-            <div className="modal-panel-safe window-close-above my-auto flex w-full max-w-lg flex-col rounded-2xl bg-white shadow-xl dark:bg-gray-900" onClick={(event) => event.stopPropagation()}>
-              <button type="button" className="window-close" disabled={savingDiscount} onClick={requestCloseDiscount} aria-label={t('close') || 'Close'} title={t('close') || 'Close'}><X className="h-5 w-5" aria-hidden="true" /></button>
-              <div className="modal-scroll space-y-3 p-4">
-              <h2 className="detail-scroll-text text-base font-semibold">
-                {(t('promo_discount_for') || 'Discount for')} {String(discountDraft.product.name || `#${discountDraft.product.id}`)}
-              </h2>
-
+          <Modal title={`${t('promo_discount_for') || 'Discount for'} ${String(discountDraft.product.name || `#${discountDraft.product.id}`)}`} onClose={() => setDiscountDraft(null)} size="sm" beside closeDisabled={savingDiscount} unsavedChanges={{ dirty: discountDirty.dirty }}>
+            <div className="space-y-3">
               <label className="flex cursor-pointer items-center gap-1.5 text-sm">
                 <input type="checkbox" checked={discountDraft.discount_enabled}
                   onChange={(event) => setDiscountDraft({ ...discountDraft, discount_enabled: event.target.checked })} />
@@ -1162,10 +1139,8 @@ export default function PromotionsPage() {
                   {savingDiscount ? (t('saving') || 'Saving...') : (t('save') || 'Save')}
                 </button>
               </div>
-              </div>
             </div>
-            <UnsavedChangesPrompt guard={discountGuard} />
-          </div>
+          </Modal>
         ) : null}
       </div>
       {confirmDialog}

@@ -323,8 +323,9 @@ function sanitizeFallback(value: string): string {
 
 // Pressing a tile opens DETAILS: the full picture or the player, the file's facts, what is using it (each use a link where
 // one exists) and, for Full Access, a rewire that repoints every product/avatar reference to another library image.
-function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewired, tr, nameField, onCopy, navigate }: {
+function AssetPreviewModal({ asset, renaming, onClose, canManage, notify, filesApi, onRewired, tr, nameField, onCopy, navigate }: {
   asset: FileAsset
+  renaming: boolean
   onClose: () => void
   canManage: boolean
   notify: NotifyFunction
@@ -420,7 +421,7 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
   }
 
   return (
-    <Modal title={sanitizeFallback(logicalAssetDisplayName(asset)) || tr('files_details', 'Details', 'ព័ត៌មានលម្អិត')} onClose={onClose} size="xl" unsavedChanges="read-only">
+    <Modal title={sanitizeFallback(logicalAssetDisplayName(asset)) || tr('files_details', 'Details', 'ព័ត៌មានលម្អិត')} onClose={onClose} size="xl" beside={renaming || rewireOpen ? 'held' : true} unsavedChanges="read-only">
       <div className="space-y-3">
         <div className="flex max-h-[calc(55*var(--app-vh))] w-full items-center justify-center overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-800">
           {asset.media_type === 'video' ? (
@@ -1651,7 +1652,7 @@ export default function FilesPage() {
           {/* One tool row, pinned while the tiles scroll. The bulk buttons take the place of the count and the pager, so picking
               a file never moves the tile under the finger. */}
           <div className="sticky top-0 z-30 -mx-1 bg-gray-50 pb-1 pt-1 dark:bg-gray-900 sm:mx-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5 px-0.5 md:flex-nowrap">
+            <div data-beside-wrap="" className="flex min-w-0 flex-wrap items-center gap-1.5 px-0.5 md:flex-nowrap">
               <button type="button" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" onClick={toggleSelectAllAssets} disabled={!files.length} aria-pressed={allFilesSelected} aria-label={tr('select_all', 'Select all')} title={tr('select_all', 'Select all')}>
                 {allFilesSelected ? <CheckSquare className="h-4 w-4 text-blue-600" /> : <Square className="h-4 w-4 text-slate-500" />}
               </button>
@@ -1681,7 +1682,7 @@ export default function FilesPage() {
                   },
                 ]}
               />
-              <div className="flex min-h-10 w-full min-w-0 items-center justify-center gap-1.5 md:w-auto md:justify-end">
+              <div data-beside-line="" className="flex min-h-10 w-full min-w-0 items-center justify-center gap-1.5 md:w-auto md:justify-end">
                 {selectedAssets.length ? (
                   <div data-files-bulk="" className="flex min-w-0 flex-wrap items-center justify-center gap-1.5 text-xs">
                     <span className="whitespace-nowrap font-semibold">{selectedAssets.length} {tr('selected', 'selected')}</span>
@@ -1801,7 +1802,9 @@ export default function FilesPage() {
 
       {previewAsset ? (
         <AssetPreviewModal
+          key={previewKey}
           asset={previewAsset}
+          renaming={renamingAssetId === previewAsset.id}
           onClose={() => setPreviewKey('')}
           canManage={canManageLibrary}
           notify={notify}

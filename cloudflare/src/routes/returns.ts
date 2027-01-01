@@ -83,7 +83,7 @@ import {
 import type { CustomerReturnQuoteV1 } from '../lib/customerReturnEntitlement'
 import { SaleMoneyContractError } from '../lib/saleMoneyPrecision'
 import { createExchangeReturnV1 } from '../lib/returnExchangeCreate'
-import { branchCashShiftColumnsSql, cashShiftRefusal, pickCashShiftProbe, replacementCashTaken } from '../lib/shiftCurrentProbe'
+import { branchCashShiftColumnsSql, cashShiftRefusal, noShiftOpen, pickCashShiftProbe, replacementCashTaken } from '../lib/shiftCurrentProbe'
 import { recordStockCrossings } from '../lib/stockCrossingAlert'
 import { refundPaymentsKey, RETURN_EXCHANGE_MAX_LINES, ReturnExchangeError, type ExchangeLineIntent } from '../lib/returnExchangeIntent'
 import { priceAndQuoteExchange } from '../lib/returnExchangeQuote'
@@ -2178,7 +2178,7 @@ async function createCustomerReturn(c: Context<{ Bindings: Env; Variables: { use
       items: replacementLines.map((line) => ({ product_id: line.productId, product_name: line.productName, quantity: line.quantity, applied_price_usd: line.priceUsd, total_usd: line.totalUsd })),
       totalUsd: replacementTotals.totalUsd, paymentMethod: replacementPaymentMethod, paymentDetails,
       amountPaidUsd: replacementTotals.amountPaidUsd, amountPaidKhr: replacementTotals.amountPaidKhr,
-      changeUsd: 0, changeKhr: 0, isDelivery: false, deliveryFeeUsd: 0,
+      changeUsd: 0, changeKhr: 0, isDelivery: false, deliveryFeeUsd: 0, noOpenShift: noShiftOpen(cashShiftOf(branchId)),
       customerSnapshot: replacementCustomerId || String(replacementCustomerName || '').trim() ? { id: replacementCustomerId, name: replacementCustomerName } : null,
       membershipSnapshot: replacementMembershipNumber ? { number: replacementMembershipNumber, discountUsd: 0, discountKhr: 0, pointsRedeemed: 0 } : null,
     })

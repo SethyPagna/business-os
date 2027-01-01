@@ -67,6 +67,8 @@ async function exercise(mutant = false) {
     // The popup's search pause. Nothing here searches, so the value passes
     // straight through (tests/shiftHistorySearch.test.ts drives the pause).
     if (id.includes('useDebouncedValue')) return { useDebouncedValue: (value: unknown) => value }
+    if (id.includes('useViewport')) return { useRoomBeside: () => false }
+    if (id.includes('useInert')) return { useInert() {} }
     return { __esModule: true, default: id }
   }).default
   let tree: any, pagerNode: any

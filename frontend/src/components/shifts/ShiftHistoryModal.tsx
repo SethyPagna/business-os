@@ -7,6 +7,8 @@ import { useApp } from '../../AppContext.tsx'
 import { fmtDateOnly, fmtDateTime24 } from '../../utils/formatters.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 import Modal from '../shared/Modal.tsx'
+import { useInert } from '../shared/useInert.ts'
+import { useRoomBeside } from '../../utils/useViewport.ts'
 import PaginationControls, { DEFAULT_PAGE_SIZE, TopPager } from '../shared/PaginationControls.tsx'
 import SearchInput from '../shared/SearchInput.tsx'
 import { DateTimeEntryInput } from '../shared/DateEntryInput.tsx'
@@ -265,6 +267,9 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
   const [reopen, setReopen] = useState<ReopenDraft>(blankReopen)
   const [cancelReason, setCancelReason] = useState('')
   const [saving, setSaving] = useState(false)
+  // On a large screen the list stays and the shift stands beside it. Typed work holds the list, as it holds Back.
+  const beside = useRoomBeside() && selected !== null
+  const listRef = useRef<HTMLDivElement | null>(null)
   const [pending, setPending] = useState(false)
   // The person whose shifts are listed (level 2). A launcher given `userId` is already one person's list and never shows the people level.
   const [person, setPerson] = useState<ShiftPerson | null>(null)
@@ -399,7 +404,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
 
   // The people level is read each time it comes on screen (opening, a branch change, Back from a person or a shift), and a shift action
   // read while it is on screen reads it again at once. While it is hidden nothing reads it: coming back is the one read.
-  const peopleOnScreen = open && userId == null && peopleLevel && !selected
+  const peopleOnScreen = open && userId == null && peopleLevel && (!selected || beside)
   peopleOnScreenRef.current = peopleOnScreen
   useEffect(() => {
     if (!peopleOnScreen) return
@@ -675,6 +680,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
     : selected && selected.closing_counted_usd == null && selected.closing_counted_khr == null ? t('shift_reopen_needs_count')
       : null
   const cancelAction = <button type="button" className="btn-secondary" onClick={resetAction} disabled={saving || pending}>{t('shift_action_cancel')}</button>
+  useInert(listRef, beside && (saving || dirty))
   const dismiss = () => {
     if (saving) return
     setOpen(false)
@@ -707,11 +713,12 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
           layer={layer}
           unsavedChanges={{ dirty }}
         >
+          <div className={beside ? 'grid grid-cols-[minmax(0,19rem)_minmax(0,1fr)] items-start gap-4' : undefined}>
           {selected ? (
-            <div className="space-y-4">
-              <button type="button" className="btn-secondary min-h-11 px-3 text-xs" onClick={() => { detailsRequest.current += 1; setSelected(null); setFromForgotten(false); resetAction() }} disabled={saving || dirty}>
+            <div className={beside ? 'order-2 min-w-0 space-y-4' : 'space-y-4'}>
+              {beside ? null : <button type="button" className="btn-secondary min-h-11 px-3 text-xs" onClick={() => { detailsRequest.current += 1; setSelected(null); setFromForgotten(false); resetAction() }} disabled={saving || dirty}>
                 <ArrowLeft className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{t('back')}
-              </button>
+              </button>}
               <ShiftSummary shift={selected} detail closedLate={!!selected.closed_at && !detailsLoading && !detailsError && lateCloseReview(amendments.filter((row) => row.shift_session_id === selected.id)) != null} />
               {detailsLoading ? <p role="status" className="text-sm text-gray-500">{t('shift_current_loading')}</p> : null}
               {detailsError ? <div role="alert" className="ui-error flex flex-wrap items-center justify-between gap-2"><span><Sentences text={detailsError} /></span><button type="button" className="btn-secondary min-h-11 px-3 text-xs" disabled={saving} onClick={() => { if (selected) void openDetails(selected) }}>{t('refresh')}</button></div> : null}
@@ -822,8 +829,9 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
                 {!detailsLoading && !detailsError ? <AmendmentList rows={amendments} segments={segments} /> : null}
               </section>
             </div>
-          ) : (
-            <div className="space-y-3">
+          ) : null}
+          {selected && !beside ? null : (
+            <div ref={listRef} className={beside ? 'sticky top-0 order-1 min-w-0 space-y-3' : 'space-y-3'}>
               {/* Pinned while the popup body scrolls (with the keyboard up, the
                   list outgrows a phone's popup). A direct child of this column,
                   so it sticks for the column's whole height. Full width: the
@@ -870,7 +878,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
               {loading || searchPending ? <p role="status" className="py-6 text-center text-sm text-gray-500">{search.trim() ? t('searching') : t('shift_current_loading')}</p>
                 : error ? <p role="alert" className="ui-error"><Sentences text={error} /></p>
                 : rows.length === 0 ? <p className="rounded-lg border border-dashed p-5 text-center text-sm text-gray-500">{query ? t('shift_search_no_match') : t('shift_history_empty')}</p>
-                : <div className="max-h-[min(65vh,38rem)] space-y-2 overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin]">{rows.map((shift) => <button key={shift.id} type="button" onClick={() => { setFromForgotten(false); void openDetails(shift) }} className="block w-full rounded-xl text-left outline-none ring-blue-500 transition hover:bg-blue-50 focus-visible:ring-2 dark:hover:bg-blue-950/20"><ShiftSummary shift={shift} /></button>)}</div>}
+                : <div className={`max-h-[min(65vh,38rem)] space-y-2 overflow-y-auto overscroll-contain pr-1 [scrollbar-width:thin] ${beside ? '[&_dl]:!grid-cols-6 [&_dl>div]:!col-span-2 [&_dl>div:nth-child(-n+2)]:!col-span-3' : ''}`}>{rows.map((shift) => <button key={shift.id} type="button" onClick={() => { setFromForgotten(false); void openDetails(shift) }} aria-current={beside && selected?.id === shift.id ? true : undefined} className="block w-full rounded-xl text-left outline-none ring-blue-500 transition hover:bg-blue-50 focus-visible:ring-2 aria-[current]:bg-blue-50 dark:hover:bg-blue-950/20 dark:aria-[current]:bg-blue-950/30"><ShiftSummary shift={shift} /></button>)}</div>}
               <div className="min-h-11">
               {!loading && !searchPending && !error && pageInfo.total != null ? pager : null}
               </div>
@@ -878,6 +886,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
               )}
             </div>
           )}
+          </div>
         </Modal>
       ) : null}
     </>

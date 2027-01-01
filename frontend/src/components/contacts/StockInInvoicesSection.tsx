@@ -336,6 +336,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
           <InvoiceDetailFloat
             t={t}
             wide
+            beside
             onClose={closeGroup}
             dirty={settable ? lotSupplier.dirty : undefined}
             title={`${tr('invoice_details', 'Invoice details')} -- ${supplierLabel(detailGroup)}`}
@@ -381,7 +382,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                     ) : null}
                     {settable ? <LotSupplierBar state={lotSupplier} t={t} lineIds={lineIds} /> : null}
                     <div data-invoice-ledger-scroll className="max-w-full overflow-x-auto overscroll-x-contain">
-                      <table className="list-table w-full min-w-[860px] text-left text-xs tabular-nums">
+                      <table className="beside-cards list-table w-full min-w-[860px] text-left text-xs tabular-nums">
                         <thead>
                           <tr>
                             {settable ? <th className="w-10 px-3 py-2"><span className="sr-only">{tr('select', 'Select')}</span></th> : null}
@@ -407,20 +408,20 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                                   </label>}
                                 </td>
                               ) : null}
-                              <td className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{productName(line)}</td>
+                              <td data-card-name="" className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{productName(line)}</td>
                               <td className="px-3 py-2 leading-6 text-gray-500">
                                 {line.barcode ? (
                                   <CopyableId value={line.barcode} copyLabel={tr('copy', 'Copy')} copiedLabel={tr('copied', 'Copied')} valueClassName="text-xs leading-5 text-gray-500" />
                                 ) : '--'}
                               </td>
                               <td className="px-3 py-2 leading-6 text-gray-500">{batchDisplayLabel({ id: line.id, lot_code: line.lot_code, received_at: line.received_at, batch_number: line.batch_number }, tr('batch', 'Received date'))}</td>
-                              <td className="px-3 py-2 text-right leading-6 text-gray-800 dark:text-gray-100">{qty(line.received_quantity)}</td>
+                              <td data-label={tr('quantity_received', 'Quantity received')} className="px-3 py-2 text-right leading-6 text-gray-800 dark:text-gray-100">{qty(line.received_quantity)}</td>
                               <td className="px-3 py-2 leading-6 text-gray-500">{line.unit || '--'}</td>
-                              {canViewCosts ? <td className="px-3 py-2 text-right leading-6 text-gray-800 dark:text-gray-100">{cost(line.unit_cost_usd)}</td> : null}
-                              {canViewCosts ? <td className="px-3 py-2 text-right font-medium leading-6 text-gray-800 dark:text-gray-100">{cost(line.line_total_usd)}</td> : null}
+                              {canViewCosts ? <td data-label={tr('unit_cost_usd', 'Unit cost (USD)')} className="px-3 py-2 text-right leading-6 text-gray-800 dark:text-gray-100">{cost(line.unit_cost_usd)}</td> : null}
+                              {canViewCosts ? <td data-label={tr('total', 'Total')} className="px-3 py-2 text-right font-medium leading-6 text-gray-800 dark:text-gray-100">{cost(line.line_total_usd)}</td> : null}
                               <td className="px-3 py-2">{paymentChip(line)}</td>
                               <td className="px-3 py-2 leading-6 text-gray-500">{line.received_branch_name || tr('not_recorded', 'Not recorded')}</td>
-                              <td className="px-3 py-2 text-right leading-6 text-gray-500">{qty(line.remaining_quantity)}</td>
+                              <td data-label={tr('remaining', 'Remaining')} className="px-3 py-2 text-right leading-6 text-gray-500">{qty(line.remaining_quantity)}</td>
                             </tr>
                           ))}
                         </tbody>

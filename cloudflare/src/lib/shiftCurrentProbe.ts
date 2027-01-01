@@ -119,6 +119,11 @@ export function settlementCashTaken(input: {
   return cashTakenNow(input.before, input.after, input.kinds)
 }
 
+/** True when the probe answered and no shift is open; a probe that could not be read says nothing. */
+export function noShiftOpen(probe: ShiftProbe | null): boolean {
+  return probe !== null && currentShiftState(probe.shift) !== 'open'
+}
+
 export const CASH_IN_REFUSAL = 'Open a shift to take cash.'
 export const CASH_OUT_REFUSAL = 'Open a shift to give cash back.'
 

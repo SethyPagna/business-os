@@ -1485,7 +1485,7 @@ export default function Users() {
           controls like Add User/Add Role live in the search row below,
           since they act on the currently selected tab). */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 dark:border-gray-700">
-        <div className="flex gap-1">
+        <div className="flex gap-1" data-sub-sections="">
           {[
             ['users', t('users') || 'Users'],
             ['roles', t('roles') || 'Roles'],
@@ -1518,10 +1518,10 @@ export default function Users() {
           its own full-width line under History and Add/Create. DOM order is History, search, Add/Create (the tab order of
           the wide layout); `order-*` lifts the button beside History on a narrow screen. */}
       <div className="sticky top-2 z-30 -mx-1 bg-gray-50 pb-2 dark:bg-gray-900 sm:mx-0">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2 pt-1 md:flex-nowrap md:gap-x-2">
+        <div data-beside-wrap="" className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2 pt-1 md:flex-nowrap md:gap-x-2">
           <ActionHistoryBar history={actionHistory} t={t} className="order-1 w-auto shrink-0" showLabel />
 
-          <div className="order-3 flex w-full min-w-0 flex-wrap items-center gap-2 md:order-2 md:w-auto md:flex-1 md:flex-nowrap">
+          <div data-beside-line="" className="order-3 flex w-full min-w-0 flex-wrap items-center gap-2 md:order-2 md:w-auto md:flex-1 md:flex-nowrap">
             <SearchInput
               id={tab === 'roles' ? 'roles-search' : 'users-search'}
               name={tab === 'roles' ? 'roles_search' : 'users_search'}

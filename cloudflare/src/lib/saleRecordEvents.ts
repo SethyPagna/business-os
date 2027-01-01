@@ -74,6 +74,7 @@ const FIELDS_BY_KIND: Record<Exclude<SaleRecordKind, 'legacy_sale_change'>, read
   sale_items_recovered: ['item_count', 'stock_effect'],
   sale_stock_corrected: ['held_units', 'stock_effect'],
   discount_approved: ['discount_product', 'discount_price_usd', 'discount_percent', 'discount_reason', 'discount_note', 'approved_by', 'discount_request'],
+  return_confirmed: [],
 }
 
 const NUMERIC_FIELDS = new Set<SaleRecordField>([

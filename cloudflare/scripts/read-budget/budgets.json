@@ -233,6 +233,7 @@
     {"method":"DELETE","route":"/api/roles/:id","class":"N","reason":"write-not-measured"},
     {"method":"PUT","route":"/api/roles/:id","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/roles","class":"N","reason":"write-not-measured"},
+    {"method":"POST","route":"/api/sales/:id/confirm-return","class":"N","reason":"write-not-measured"},
     {"method":"PATCH","route":"/api/sales/:id/customer","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/sales/:id/items","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/sales/:id/line-receipt/:kind","class":"N","reason":"write-not-measured"},

@@ -9328,5 +9328,12 @@
   "on_this_sale": "លើការលក់នេះ៖ {value}",
   "customer_photo": "រូបភាពរបស់អតិថិជន",
   "contacts_import_would_empty": "ឯកសារនេះគ្មានអាសយដ្ឋាន ឬជម្រើសទំនាក់ទំនងដែលបានរក្សាទុកទេ ដូច្នេះការជំនួសនឹងលុបវាចោល។ សូមជ្រើសសកម្មភាពផ្សេង។",
-  "contacts_import_options_left_out": "ជម្រើសទំនាក់ទំនងក្នុងឯកសារនេះមិនត្រូវបាននាំចូលទេ។"
+  "contacts_import_options_left_out": "ជម្រើសទំនាក់ទំនងក្នុងឯកសារនេះមិនត្រូវបាននាំចូលទេ។",
+  "return_debt_lowered": "{status} ប្រាក់ជំពាក់ថយចុះ {amount}។",
+  "return_to_confirm": "ត្រូវបញ្ជាក់",
+  "returned_to_confirm": "បានប្រគល់ ត្រូវបញ្ជាក់",
+  "record_kind_return_confirmed": "បានបញ្ជាក់ការប្រគល់មកវិញ",
+  "return_not_confirmed": "ការប្រគល់មកវិញមិនទាន់បានបញ្ជាក់ទេ។ សូមព្យាយាមម្តងទៀត។",
+  "no_return_to_confirm": "គ្មានអ្វីត្រូវបញ្ជាក់ទៀតទេ។",
+  "no_open_shift": "គ្មានវេន"
 }

@@ -96,6 +96,8 @@ function mount(source = MODAL, rows: Row[] = ROWS) {
     if (id.includes('shared/Modal')) return { __esModule: true, default: 'Modal' }
     if (id.includes('PaginationControls')) return { __esModule: true, default: 'Pager', DEFAULT_PAGE_SIZE: PAGE_SIZE }
     if (id.includes('SearchInput')) return { __esModule: true, default: 'SearchInput' }
+    if (id.includes('useViewport')) return { useRoomBeside: () => false }
+    if (id.includes('useInert')) return { useInert() {} }
     if (id.includes('DateEntryInput')) return { DateTimeEntryInput: 'DateTimeEntryInput' }
     if (id.includes('ShiftGate')) return { SHIFT_BRANCH_CHANGED_EVENT: 'shift-branch', SHIFT_STATE_CHANGED_EVENT: 'shift-state' }
     if (id.includes('ShiftSummary')) return { __esModule: true, default: 'Summary' }
@@ -157,7 +159,8 @@ test('the search box is the shared field, pinned first in the list column, and s
     // The pinned row must be a DIRECT child of the tall column the popup body
     // scrolls: a sticky element only sticks inside its parent's box, so one
     // nested in a short header row would scroll away with it.
-    const column = view.find(tree, 'Modal').props.children
+    // The one wrapper around it is the two columns of a large screen; it is as tall as its tallest column.
+    const column = [view.find(tree, 'Modal').props.children.props.children].flat().filter(Boolean).at(-1)
     assert.match(column.props.className, /\bspace-y-3\b/, 'the list column is what the popup body scrolls')
     const [first] = [column.props.children].flat().filter(Boolean)
     assert.ok([first.props.children].flat().includes(field), 'the search row is the first thing in the column, above the list')

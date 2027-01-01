@@ -45,7 +45,7 @@ import { isMaskedPhoneInputError, resolvePhoneInput, storedPhonesOf } from '../l
 import { isCashPaymentMethod, mergePaymentMethods, parseConfiguredMethods, parsePaymentMethodKinds, PAYMENT_METHOD_KINDS_SETTING, saleMethodsUsed } from '../lib/paymentMethodRegistry'
 import { planSaleSettlement, SettlementValidationError } from '../lib/paymentSettlement'
 import { cashTakenNow } from '../lib/cashShiftRule'
-import { cashShiftRefusal, currentShiftProbeSql, parseShiftProbe, recordedTenderRows, settlementCashTaken, SHIFT_PROBE_KEY } from '../lib/shiftCurrentProbe'
+import { cashShiftRefusal, currentShiftProbeSql, noShiftOpen, parseShiftProbe, recordedTenderRows, settlementCashTaken, SHIFT_PROBE_KEY } from '../lib/shiftCurrentProbe'
 // Sales are Shop-only. The same predicate runs in the UI and here where an
 // offline replay, direct API caller, or stale client cannot bypass it.
 import {
@@ -191,7 +191,7 @@ import { continuousReadWindowSql, parseContinuousReadWindow, walksByIdThroughTab
 import { formatSaleStatusTelegramLines, formatSaleTelegramLines, sendTelegramEvent } from '../lib/telegram'
 import { recordStockCrossings, type StockSaleLine } from '../lib/stockCrossingAlert'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../lib/contactOptions'
-import { buildSaleCreationSnapshot, SaleCreationSnapshotError } from '../lib/saleCreationSnapshot'
+import { buildSaleCreationSnapshot, SaleCreationSnapshotError, savedWithoutOpenShift } from '../lib/saleCreationSnapshot'
 import type { Env } from '../index'
 import { COURIER_COST_KEYS, costViewProfit } from '../lib/reportProfitView'
 import { canViewCourierCost, courierCostResponses, redactAmendmentEntries, redactSaleRecords } from '../lib/courierCostAccess'
@@ -1413,7 +1413,8 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
   const rielCashRow = rielCashRowRefused(effectivePaymentDetails, (method) => isCashPaymentMethod(method, methodKinds))
   if (rielCashRow >= 0) return c.json({ error: RIEL_CASH_REFUSAL, code: RIEL_CASH_NOT_HUNDREDS, row: rielCashRow }, 400)
   // R40 (owner, 26 Nov 2026): cash needs an open shift today. After the duplicate-request lookup, before any write.
-  const cashShiftRefused = cashShiftRefusal({ probe: parseShiftProbe(rateSettings[SHIFT_PROBE_KEY]), user, cash: cashTakenNow([], effectivePaymentDetails, methodKinds), branchId: saleHeaderBranchId })
+  const shiftProbe = parseShiftProbe(rateSettings[SHIFT_PROBE_KEY])
+  const cashShiftRefused = cashShiftRefusal({ probe: shiftProbe, user, cash: cashTakenNow([], effectivePaymentDetails, methodKinds), branchId: saleHeaderBranchId })
   if (cashShiftRefused) return c.json(cashShiftRefused, 409)
   const paymentMethod = Array.from(new Set(effectivePaymentDetails.map((detail) => detail.method))).join(' + ')
   // YYYYMMDD-HHMMSS in Phnom Penh wall-clock time -- the receipt id encodes
@@ -1457,6 +1458,7 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
   const buildCreationSnapshotFor = (snapshotReceiptNumber: string) => buildSaleCreationSnapshot({
       moneyPrecisionVersion: 1, calculatedTotalUsd, roundingAdjustmentUsd,
       origin: 'pos',
+      noOpenShift: noShiftOpen(shiftProbe),
       recordedAt: snapshotRecordedAt,
       receiptNumber: snapshotReceiptNumber,
       actor: user,
@@ -3601,6 +3603,37 @@ app.patch('/:id/customer', async (c) => {
   ]))
 
   return c.json(response)
+})
+
+/**
+ * A new full return marks its sale (return_review_state 'pending', lib/returnRefundSplit.ts). A person looks at the goods and the money and
+ * confirms it here (owner, 20 Oct 2026). Nothing else of the sale changes: no amount, no status, no stock. Pressed twice, or by two people,
+ * the first one stands and both get its answer.
+ */
+app.post('/:id/confirm-return', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'sales', 'status') !== 'full' && getActionTier(user, 'returns', 'add') === 'none') {
+    return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  }
+  const saleId = Number(c.req.param('id'))
+  if (!Number.isSafeInteger(saleId) || saleId <= 0) return c.json({ error: 'Sale not found' }, 404)
+  const db = getDb(c.env)
+  const now = new Date().toISOString()
+  const [written] = await db.batch([
+    {
+      sql: `UPDATE sales SET return_review_state='confirmed',return_reviewed_at=@now,return_reviewed_by_id=@user_id,return_reviewed_by_name=@user_name,updated_at=@now
+        WHERE id=@id AND return_review_state='pending' AND COALESCE(sale_status,'')<>'cancelled'`,
+      params: { id: saleId, now, user_id: actorId(user), user_name: actorSnapshot(user) },
+    },
+    buildAuditStatement(actorId(user), actorSnapshot(user), 'return_confirmed', 'sale', saleId, null, undefined, { onlyAfterChange: true }),
+    ordinaryBusinessMaintenanceGuard,
+  ])
+  const sale = await db.prepare('SELECT id,updated_at,return_review_state,return_reviewed_at,return_reviewed_by_name FROM sales WHERE id=?')
+    .get<{ id: number; updated_at: string | null; return_review_state: string | null; return_reviewed_at: string | null; return_reviewed_by_name: string | null }>([saleId])
+  if (!sale) return c.json({ error: 'Sale not found' }, 404)
+  if (sale.return_review_state !== 'confirmed') return c.json({ error: 'This sale has no full return to confirm.', code: 'no_return_to_confirm' }, 409)
+  if (Number(written?.meta?.changes ?? 0) > 0) await bumpVersions(c.env, ['sales'])
+  return c.json(sale)
 })
 
 // ---------------------------------------------------------------------------
@@ -6586,6 +6619,7 @@ app.get('/', async (c) => {
         // How its returns were paid back, for the receipt and the sale's details.
         ...(refund?.parts?.length ? { refund_payments: JSON.stringify(refund.parts) } : {}),
         return_count: refund?.count || 0,
+        no_open_shift: savedWithoutOpenShift(sale.creation_snapshot_json),
         // Never 0: a sale always has at least the fact that it happened, and
         // that is the record every later one is relative to.
         records_count: (recordsBySale.get(sale.id) || 0) + SALE_RECORDS_SELF_COUNT,
@@ -7070,7 +7104,7 @@ app.get('/customer-report', async (c) => {
     db.prepare(`
       SELECT s.id, s.receipt_number, s.created_at, s.branch_name, ${saleStatusExpr('s.')} AS status,
              COALESCE(s.total_usd, 0) AS total_usd,
-             s.sale_status, s.status_before_return, s.return_state, s.delivery_pending, s.amount_paid_usd, s.amount_paid_khr, s.exchange_rate, s.money_precision_version,
+             s.sale_status, s.status_before_return, s.return_state, s.return_review_state, s.delivery_pending, s.amount_paid_usd, s.amount_paid_khr, s.exchange_rate, s.money_precision_version,
              s.calculated_total_usd, s.legacy_receipt_number, substr(s.client_request_id, 1, 13) AS client_request_id,
              CASE WHEN s.return_state IS NOT NULL OR s.sale_status IN ('partial_return', 'returned') THEN (SELECT COALESCE(SUM(${returnDebtLoweredSql('r')}), 0) FROM returns r
                WHERE r.sale_id = s.id AND COALESCE(r.status, 'completed') <> 'cancelled' AND COALESCE(r.return_scope, 'customer') = 'customer') ELSE 0 END AS return_owed_reduction_usd

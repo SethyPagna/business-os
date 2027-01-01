@@ -28,7 +28,7 @@ import {
 } from './returnCreateAction'
 import { ReturnExchangeError, settleExchange, type ExchangeLineIntent, type ExchangePaymentIntent } from './returnExchange'
 import { priceAndQuoteExchange } from './returnExchangeQuote'
-import { exchangeCashShiftRefusal, pickCashShiftProbe } from './shiftCurrentProbe'
+import { exchangeCashShiftRefusal, noShiftOpen, pickCashShiftProbe } from './shiftCurrentProbe'
 import { exchangeContextQuery, ExchangeContextTooLargeError, firstFreeNumber, numberCandidates, parseExchangeContext, type ExchangeContext, type ExchangeContextRow } from './returnExchangeContext'
 import { planExchangeReturnLots, planExchangeStock, type ExchangeReturnLine, type ExchangeStockAction } from './returnExchangePlan'
 import {
@@ -265,8 +265,9 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
   }
 
   // R40 (owner, 26 + 27 Nov 2026): cash the customer hands over, and cash change the customer takes back, need an open shift at the branch the return books to.
+  const shiftProbe = pickCashShiftProbe(ctx.branches, Number(branchId) || null)
   const cashShiftRefused = exchangeCashShiftRefusal({
-    probe: pickCashShiftProbe(ctx.branches, Number(branchId) || null), user, details: intent.exchange_payment.details, kinds, change: settlement.change, branchId: Number(branchId) || null,
+    probe: shiftProbe, user, details: intent.exchange_payment.details, kinds, change: settlement.change, branchId: Number(branchId) || null,
   })
   if (cashShiftRefused) return reply(409, cashShiftRefused)
 
@@ -334,7 +335,7 @@ export async function createExchangeReturnV1(args: ExchangeCreateArgs): Promise<
     items: priced.lines.map((line) => ({ product_id: line.product_id, product_name: line.product_name, quantity: line.quantity, unitPriceUsd: line.unit_price_usd, lineTotalUsd: line.total_usd })),
     totalUsd: priced.total_usd, paymentMethod: settlement.paymentMethod || null, paymentDetails: settlement.paymentDetails,
     amountPaidUsd: settlement.amountPaidUsd, amountPaidKhr: settlement.amountPaidKhr,
-    changeUsd: settlement.change.changeUsd, changeKhr: settlement.change.changeKhr, isDelivery: false, deliveryFeeUsd: 0,
+    changeUsd: settlement.change.changeUsd, changeKhr: settlement.change.changeKhr, isDelivery: false, deliveryFeeUsd: 0, noOpenShift: noShiftOpen(shiftProbe),
     customerSnapshot: saleCustomerId || String(saleCustomerName ?? '').trim() ? { id: saleCustomerId, name: saleCustomerName } : null,
     membershipSnapshot: membershipNumber ? { number: membershipNumber, discountUsd: 0, discountKhr: 0, pointsRedeemed: 0 } : null,
   })

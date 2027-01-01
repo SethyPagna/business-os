@@ -324,7 +324,6 @@ const DELIBERATELY_UNGUARDED: Record<string, string> = {
   'components/receipt-settings/ReceiptSettings.tsx': 'the overlay is the phone-sized PREVIEW of the settings; the settings form itself is the page',
   'components/shared/ImageGalleryLightbox.tsx': 'an image lightbox',
   'components/shared/kit/Fold.tsx': 'a layout primitive',
-  'components/users/UserDetailSheet.tsx': 'read-only viewer',
   // NOT a judgement that these are safe -- they were out of this lane's
   // reach. Each was held dirty by another session in the shared checkout
   // when this pass ran, and SaleDetailModal in particular DOES carry losable

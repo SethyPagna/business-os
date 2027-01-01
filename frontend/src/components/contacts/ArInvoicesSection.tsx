@@ -391,6 +391,7 @@ export default function ArInvoicesSection({ t, leading, onCustomer }: ArInvoices
       {detail ? (
         <InvoiceDetailFloat
           t={t}
+          beside
           onClose={() => setDetail(null)}
           title={`${tr('invoice_details', 'Invoice details')} -- ${detail.customer_name || tr('customer', 'Customer')}`}
           idLabel={tr('invoice_no', 'Invoice #')}

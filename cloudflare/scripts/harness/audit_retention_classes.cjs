@@ -24,6 +24,7 @@ const ROWS = [
   ['sale', 'update', KEPT],
   ['sale', 'sale_settlement', KEPT],
   ['sale', 'discount_confirmed', KEPT],
+  ['sale', 'return_confirmed', KEPT],
   ['discount_request', 'discount_asked', KEPT],
   ['discount_request', 'discount_approved', KEPT],
   ['discount_request', 'discount_changed', KEPT],

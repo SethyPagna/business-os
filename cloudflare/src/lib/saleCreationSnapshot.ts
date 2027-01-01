@@ -53,6 +53,8 @@ export interface SaleCreationSnapshotInput {
   deliveryContactPhone?: unknown
   deliveryFeeUsd?: unknown
   deliveryActualCostUsd?: unknown
+  /** No shift was open at the till when the sale was saved. */
+  noOpenShift?: boolean
   /** Explicit null means the sale was recorded for anonymous General. */
   customerSnapshot?: { id?: unknown; name?: unknown } | null
   /** Explicit null means the captured customer had no membership. */
@@ -98,6 +100,7 @@ export interface SaleCreationSnapshotV1 {
     delivery_fee_usd: number | null
     delivery_actual_cost_usd: number | null
   }
+  no_open_shift?: true
   customer?: { id: number | null; name: string | null } | null
   membership?: { number: string | null; discount_usd: number | null; discount_khr: number | null; points_redeemed: number | null } | null
 }
@@ -203,6 +206,7 @@ export function buildSaleCreationSnapshot(input: SaleCreationSnapshotInput): str
       delivery_fee_usd: finite(input.deliveryFeeUsd),
       delivery_actual_cost_usd: finite(input.deliveryActualCostUsd),
     },
+    ...(input.noOpenShift ? { no_open_shift: true as const } : {}),
     ...(input.customerSnapshot === undefined ? {} : {
       customer: input.customerSnapshot === null ? null : {
         id: id(input.customerSnapshot.id),
@@ -224,6 +228,11 @@ export function buildSaleCreationSnapshot(input: SaleCreationSnapshotInput): str
     throw new SaleCreationSnapshotError('Sale creation snapshot exceeds the storage safety limit.')
   }
   return serialized
+}
+
+/** Read from the stored text: a list carries many of these records. Inside a name the quotes are escaped, so a name never matches. */
+export function savedWithoutOpenShift(creationSnapshotJson: unknown): boolean {
+  return typeof creationSnapshotJson === 'string' && creationSnapshotJson.includes('"no_open_shift":true')
 }
 
 export function parseSaleCreationSnapshot(value: unknown): SaleCreationSnapshotV1 | null {

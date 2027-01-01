@@ -43,7 +43,7 @@ import { receiptTotalsFigures, returnOwedReductionUsd } from '../../utils/receip
 import { refundPartAmount, storedRefundParts } from '../returns/helpers/refundPartsText.ts'
 import { recordedSaleOutstandingUsd, saleReadsNotPaid } from '../../utils/saleStatusResolution.ts'
 import { raiseHiddenByChange } from '../../utils/saleOwed.ts'
-import { saleStatusDestinations, saleStatusDisplay } from '../../utils/saleStatusDisplay.ts'
+import { returnWaitsForConfirmation, saleStatusDestinations, saleStatusDisplay } from '../../utils/saleStatusDisplay.ts'
 import { saleOwnExchangeRate, saleUsesSavedExchangeRate } from '../../utils/saleMoneyV1.ts'
 import { CURRENCY } from '../../constants'
 import { receiptLineFigures } from '../../utils/receiptLineMath.ts'
@@ -57,7 +57,7 @@ import CopyableId from '../shared/CopyableId.tsx'
 import { SaleCopyValue as EntityLink, SaleCustomerAddress, SaleCustomerPhone } from './SalesListSurface.tsx'
 import { DetailRow, DetailRowGroup, MoneyRow } from '../shared/DetailRows.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
-import StatusBadge, { getSaleStatusText, getStatusBadgeLabel as getStatusLabel } from './StatusBadge.tsx'
+import StatusBadge, { SaleMarks, getSaleStatusText, getStatusBadgeLabel as getStatusLabel } from './StatusBadge.tsx'
 import {
   mergeStagedAddLine,
   stagedAddLineKey,
@@ -385,6 +385,8 @@ interface SaleDetailModalProps {
   // gender) from this sale; the change is recorded on the sale's records.
   onCustomerDetails?: (sale: SaleDetail) => void
   onPrint?: (sale: SaleDetail) => void
+  /** A full return waits for a person: absent for who may neither change a sale nor record a return. */
+  onConfirmReturn?: (sale: SaleDetail) => Promise<void>
   // Opens the SAME new-return flow the Returns section uses
   // (returns/NewReturnModal), pre-filled with this sale. Omitted entirely
   // when the signed-in user lacks `returns:add` -- the identical
@@ -471,6 +473,7 @@ export default function SaleDetailModal({
   onCustomerAction,
   onCustomerDetails,
   onPrint,
+  onConfirmReturn,
   onReturn,
   onAddItems,
   onAmend,
@@ -1448,7 +1451,8 @@ export default function SaleDetailModal({
   const settlementDirty = !!sale && saleReadsNotPaid(sale)
     && (newStatus === 'completed' || newStatus === 'awaiting_delivery')
     && !settlementRowsEqual(settlementRows, settlementBaselineRef.current)
-  const saleWriteBusy = statusSaving || addSaving || amendSaving || lineRecoveryBusy || driverSaving
+  const [confirmingReturn, setConfirmingReturn] = useState(false)
+  const saleWriteBusy = confirmingReturn || statusSaving || addSaving || amendSaving || lineRecoveryBusy || driverSaving
   useVisualViewportInset()
   // Under a product sheet the whole window waits; while a changed line has no answer yet, or the sale was changed elsewhere, everything but the way out of it does.
   const overlayRef = useRef<HTMLDivElement | null>(null)
@@ -2009,6 +2013,12 @@ export default function SaleDetailModal({
               {sale.cashier_name ? <span aria-label={`${t('cashier') || 'Cashier'}: ${sale.cashier_name}`}>{sale.cashier_name}</span> : null}
               {sale.branch_name ? <span aria-label={`${t('branch') || 'Branch'}: ${sale.branch_name}`}>{sale.branch_name}</span> : null}
             </div>
+            <SaleMarks sale={sale} t={t} fmtUSD={fmtUSD} />
+            {onConfirmReturn && returnWaitsForConfirmation(sale) ? (
+              <button type="button" disabled={saleWriteBusy || typedWork || paymentEntryOpen} className="btn-secondary mt-2 px-3 py-1.5 text-sm" onClick={() => { setConfirmingReturn(true); void onConfirmReturn(sale).finally(() => setConfirmingReturn(false)) }}>
+                {t('confirm_return') || 'Confirm Return'}
+              </button>
+            ) : null}
           </div>
           <button
             ref={closeButtonRef}

@@ -455,7 +455,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
     finally { removeInFlightRef.current = false; setBusy(false) }
   }
   const startLineEdit = (row: Row) => {
-    if (!isStockInLineEditable(row) || busy || pendingAttemptRef.current || lineAttemptBusyRef.current || sessionRemovalBusyRef.current) return
+    if (opening || !isStockInLineEditable(row) || busy || pendingAttemptRef.current || lineAttemptBusyRef.current || sessionRemovalBusyRef.current) return
     setSelectedLine(null)
     setEditing(false)
     setLineRefusal(null)
@@ -470,7 +470,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
   const closeSession = () => { if (!pendingAttemptRef.current && !lineAttemptBusyRef.current && !sessionRemovalBusyRef.current) { setSelected(null); setLineRefusal(null) } }
   const closeLine = () => { setSelectedLine(null); setCostFloatOpen(false) }
   const editHeader = () => {
-    if (busy || pendingAttemptRef.current || lineAttemptBusyRef.current || sessionRemovalBusyRef.current) return
+    if (opening || busy || pendingAttemptRef.current || lineAttemptBusyRef.current || sessionRemovalBusyRef.current) return
     setEditing(true)
   }
   const addMoreStock = () => {
@@ -664,7 +664,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
 
     {/* S4-14: the id the list row shows is repeated in the title, so the row
         an operator clicked and the receipt they read back are the same thing. */}
-    {selected ? <Modal title={`${tr('stock_in_session', 'Stock-in session')}${stockSessionId(selected.createdAt) ? ` · ${stockSessionId(selected.createdAt)}` : ''}`} onClose={closeSession} closeDisabled={busy || Boolean(pendingAttempt)} size="lg" unsavedChanges={{ dirty: editing || Boolean(lineEdit) || Boolean(pendingAttempt) }}>
+    {selected ? <Modal title={`${tr('stock_in_session', 'Stock-in session')}${stockSessionId(selected.createdAt) ? ` · ${stockSessionId(selected.createdAt)}` : ''}`} onClose={closeSession} closeDisabled={busy || Boolean(pendingAttempt)} size="lg" beside unsavedChanges={{ dirty: editing || Boolean(lineEdit) || Boolean(pendingAttempt) }}>
       <div className="space-y-3">
         {editing ? <div className="space-y-1.5 rounded-lg bg-gray-50 p-2.5 dark:bg-gray-800/60">
           <div className="grid grid-cols-2 gap-1.5">
@@ -686,7 +686,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
             </IconField>
           </div>
           {selected.hasSharedBatch || selected.hasMixedHeader ? <div className="text-[11px] text-amber-700 dark:text-amber-300"><Sentences text={tr('shared_batch_session_edit_blocked', 'This session contains shared received dates or mixed linked headers. Review its receipts before editing; changing them together could rewrite another session.')} /></div> : null}
-        </div> : <div className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-lg bg-gray-50 p-2.5 text-xs dark:bg-gray-800/60 sm:grid-cols-4">
+        </div> : <div className="beside-pair grid grid-cols-2 gap-x-3 gap-y-1 rounded-lg bg-gray-50 p-2.5 text-xs dark:bg-gray-800/60 sm:grid-cols-4">
           <div className="col-span-2 min-w-0 sm:col-span-1">{seesSupplier ? <div className="detail-scroll-text font-semibold text-gray-900 dark:text-white">{selected.supplier.supplierName || tr('no_supplier_recorded', 'No supplier')}</div> : null}<div className="detail-scroll-text text-gray-400">{selected.branchName || '—'}</div></div>
           <div><div className="text-gray-400">{tr('received_date', 'Received date')}</div><div className="text-gray-700 dark:text-gray-200">{fmtDate(selected.receivedDate || selected.createdAt)}</div></div>
           <div><div className="text-gray-400">{tr('recorded', 'Recorded')}</div><div className="text-gray-700 dark:text-gray-200">{fmtDateTime24(selected.createdAt)}</div></div>
@@ -701,7 +701,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
             four on desktop; the Worker decides what the lot allows. */}
         {lineEdit ? <div data-testid="stock-in-line-editor" className="space-y-2 rounded-xl border border-blue-100 bg-blue-50/55 p-2.5 text-xs dark:border-blue-900/60 dark:bg-blue-950/20">
           <div className="flex min-w-0 items-center gap-2"><Pencil className="h-3.5 w-3.5 shrink-0 text-blue-600" /><span className="min-w-0 break-words font-semibold text-gray-900 dark:text-white">{lineEdit.row.product_name}</span></div>
-          <fieldset disabled={busy || Boolean(pendingAttempt)} className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          <fieldset disabled={busy || Boolean(pendingAttempt)} className="beside-pair grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             <InsetNumberField label={tr('quantity', 'Quantity')} value={lineEdit.draft.quantity} onChange={(next) => patchLineDraft({ quantity: next })} step="any" />
             {canEditCosts ? <InsetNumberField label={tr('unit_cost', 'Unit cost')} title={`${tr('unit_cost', 'Unit cost')} (USD)`} value={lineEdit.draft.unitCostUsd} onChange={(next) => patchLineDraft({ unitCostUsd: next })} step="any" /> : null}
             <IconField icon={CalendarDays} title={receivedDateLabel}>
@@ -766,7 +766,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
         scrolled-to row and looked like nothing happened. It leads with what
         the owner asked for: the stock before -> after this receipt, and for
         an edited line the figures as received -> now. */}
-    {selected && selectedLine ? <Modal title={selectedLine.product_name} onClose={closeLine} size="md" unsavedChanges="read-only">
+    {selected && selectedLine ? <Modal title={selectedLine.product_name} onClose={closeLine} size="md" beside={editing || lineEdit || pendingAttempt ? 'held' : true} unsavedChanges="read-only">
       <div className="space-y-3 text-xs">
         <div className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[4.5rem_minmax(0,1fr)]">
           {selectedLine.image_path ? <ProductImg src={selectedLine.image_path} alt={selectedLine.product_name} className="h-14 w-14 rounded-lg object-cover sm:h-[4.5rem] sm:w-[4.5rem]" /> : <ProductImagePlaceholder compact className="h-14 w-14 rounded-lg sm:h-[4.5rem] sm:w-[4.5rem]" />}
@@ -774,7 +774,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
         </div>
         <StockLineChange row={selectedLine} signedQuantity={Math.abs(Number(selectedLine.received_quantity ?? selectedLine.quantity) || 0)} canViewCosts={canViewCosts} tr={tr} branchName={selectedLine.branch_name} activeBranchCount={selected.activeBranchCount} />
         {/* The quantity leads in the balance block above; these are the line's other facts. */}
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] sm:grid-cols-4">{canViewCosts ? <div><span className="block text-gray-400">{tr('cost_price', 'Cost price')}</span><b><CostValue value={selectedLine.unit_cost_usd} fmt={formatCostUsd} t={t} /></b></div> : null}<div><span className="block text-gray-400">{tr('selling_price', 'Selling price')}</span><b>{formatUsd(selectedLine.selling_price_usd)}</b></div>{canViewCosts ? <div><span className="block text-gray-400">{tr('catalog_cost_price', 'Catalog cost price')}</span><b><button type="button" className="decoration-dotted underline-offset-2 hover:underline" onClick={() => setCostFloatOpen(true)} title={tr('cost_breakdown_title', 'Calculated cost price')} aria-label={tr('cost_breakdown_title', 'Calculated cost price')}><CostValue value={selectedLine.cost_price_usd !== undefined ? selectedLine.cost_price_usd : selectedLine.purchase_price_usd} fmt={formatCostUsd} t={t} /></button></b></div> : null}<div><span className="block text-gray-400">{tr('brand', 'Brand')}</span><b className="break-words">{selectedLine.brand || '—'}</b></div><div><span className="block text-gray-400">{tr('category', 'Category')}</span><b className="break-words">{selectedLine.category || '—'}</b></div><div><span className="block text-gray-400">{tr('received_date', 'Received date')}</span><b className="dense-id">{selectedLine.batch_id ? batchDisplayLabel({ id: selectedLine.batch_id, lot_code: selectedLine.batch_lot_code, received_at: selectedLine.batch_received_at }, tr('batch', 'Received date')) : '—'}</b></div><div><span className="block text-gray-400">{tr('expiry_date', 'Expiry')}</span><b>{selectedLine.batch_expiry_date ? fmtDate(selectedLine.batch_expiry_date) : '—'}</b></div><div><span className="block text-gray-400">{tr('supplier', 'Supplier')}</span><b className="detail-scroll-text">{supplierDisplay(selectedLine.batch_supplier_name, tr)}</b></div><div><span className="block text-gray-400">{tr('payment', 'Payment')}</span><b>{selectedLine.batch_payment_status === 'credit' ? tr('on_credit', 'Not Yet Paid') : selectedLine.batch_payment_status === 'paid' ? tr('paid', 'Paid') : '—'}</b></div>{/* P3-L2: the reason, revealed on click -- the row shows it truncated. */}<div className="col-span-2 sm:col-span-4"><span className="block text-gray-400">{tr('reason', 'Reason')}</span><b className="break-words">{selectedLine.reason || '—'}</b></div></div>
+        <div className="beside-pair grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] sm:grid-cols-4">{canViewCosts ? <div><span className="block text-gray-400">{tr('cost_price', 'Cost price')}</span><b><CostValue value={selectedLine.unit_cost_usd} fmt={formatCostUsd} t={t} /></b></div> : null}<div><span className="block text-gray-400">{tr('selling_price', 'Selling price')}</span><b>{formatUsd(selectedLine.selling_price_usd)}</b></div>{canViewCosts ? <div><span className="block text-gray-400">{tr('catalog_cost_price', 'Catalog cost price')}</span><b><button type="button" className="decoration-dotted underline-offset-2 hover:underline" onClick={() => setCostFloatOpen(true)} title={tr('cost_breakdown_title', 'Calculated cost price')} aria-label={tr('cost_breakdown_title', 'Calculated cost price')}><CostValue value={selectedLine.cost_price_usd !== undefined ? selectedLine.cost_price_usd : selectedLine.purchase_price_usd} fmt={formatCostUsd} t={t} /></button></b></div> : null}<div><span className="block text-gray-400">{tr('brand', 'Brand')}</span><b className="break-words">{selectedLine.brand || '—'}</b></div><div><span className="block text-gray-400">{tr('category', 'Category')}</span><b className="break-words">{selectedLine.category || '—'}</b></div><div><span className="block text-gray-400">{tr('received_date', 'Received date')}</span><b className="dense-id">{selectedLine.batch_id ? batchDisplayLabel({ id: selectedLine.batch_id, lot_code: selectedLine.batch_lot_code, received_at: selectedLine.batch_received_at }, tr('batch', 'Received date')) : '—'}</b></div><div><span className="block text-gray-400">{tr('expiry_date', 'Expiry')}</span><b>{selectedLine.batch_expiry_date ? fmtDate(selectedLine.batch_expiry_date) : '—'}</b></div><div><span className="block text-gray-400">{tr('supplier', 'Supplier')}</span><b className="detail-scroll-text">{supplierDisplay(selectedLine.batch_supplier_name, tr)}</b></div><div><span className="block text-gray-400">{tr('payment', 'Payment')}</span><b>{selectedLine.batch_payment_status === 'credit' ? tr('on_credit', 'Not Yet Paid') : selectedLine.batch_payment_status === 'paid' ? tr('paid', 'Paid') : '—'}</b></div>{/* P3-L2: the reason, revealed on click -- the row shows it truncated. */}<div className="col-span-2 sm:col-span-4"><span className="block text-gray-400">{tr('reason', 'Reason')}</span><b className="break-words">{selectedLine.reason || '—'}</b></div></div>
       </div>
     </Modal> : null}
     {selected && selectedLine && canViewCosts && costFloatOpen ? (

@@ -14,6 +14,8 @@ import { auditActionLabel, auditEntityLabel, type LabelFn } from '../../utils/au
 import { AUDIT_ACTION_LABELS } from '../../utils/auditVocabulary.ts'
 import { isBrokenLocalizedString as isBrokenLocalizedStringHook, useApp as useAppHook } from '../../AppContext.tsx'
 import AppSelect from '../shared/AppSelect'
+import Modal from '../shared/Modal'
+import { useRoomBeside } from '../../utils/useViewport.ts'
 import ChipRail, { RailChip } from '../shared/kit/ChipRail.tsx'
 import ExportMenu from '../shared/ExportMenu'
 import FilterMenu from '../shared/FilterMenu'
@@ -374,6 +376,7 @@ export default function AuditLog() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const roomBeside = useRoomBeside()
   const [showRawAuditJson, setShowRawAuditJson] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const skeletonRows = useMemo(() => Array.from({ length: 8 }, (_, index) => index), [])
@@ -707,7 +710,7 @@ export default function AuditLog() {
     const contextRows = buildAuditFieldDiff(null, detailLog.details, fieldLabelFor, fieldValueFor)
     const hasRawData = Boolean(detailLog.old_value || detailLog.new_value)
     return (
-      <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-3 py-3 dark:border-gray-700/60 dark:bg-gray-900/30">
+      <div className={roomBeside ? 'space-y-3' : 'space-y-3 border-t border-gray-100 bg-gray-50/70 px-3 py-3 dark:border-gray-700/60 dark:bg-gray-900/30'}>
         <div className="grid gap-3 rounded-xl border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-900/40">
           <div className="flex items-start gap-2">
             <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
@@ -989,10 +992,10 @@ export default function AuditLog() {
                             setExpandedId(open ? null : rowId)
                             setShowRawAuditJson(false)
                           }}
-                          className="flex w-full min-w-0 items-center gap-1.5 px-2 py-1.5 text-left text-xs hover:bg-blue-50 dark:hover:bg-blue-900/10"
+                          className={`flex w-full min-w-0 items-center gap-1.5 px-2 py-1.5 text-left text-xs hover:bg-blue-50 dark:hover:bg-blue-900/10 ${open && roomBeside ? 'bg-blue-50 dark:bg-blue-900/20' : ''}`}
                           title={formatLogTime(log)}
                         >
-                          <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-gray-300 transition-transform ${open ? 'rotate-90' : ''}`} />
+                          <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-gray-300 transition-transform ${open && !roomBeside ? 'rotate-90' : ''}`} />
                           <span className="shrink-0 font-mono tabular-nums text-gray-400">{formatRowClock(log)}</span>
                           <span className="max-w-[5.5rem] shrink-0 detail-scroll-text font-medium text-gray-700 dark:text-gray-200">{historyActor(log.user_name)}</span>
                           <span className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${actionColorClass(log.action)}`}>
@@ -1002,7 +1005,9 @@ export default function AuditLog() {
                             {formatEntityName(log, vocab)}{summary ? ` · ${summary}` : ''}
                           </span>
                         </button>
-                        {open ? detailPanel(log) : null}
+                        {!open ? null : roomBeside ? (
+                          <Modal title={actionLabel(log.action)} onClose={() => setExpandedId(null)} beside unsavedChanges="read-only">{detailPanel(log)}</Modal>
+                        ) : detailPanel(log)}
                       </li>
                     )
                   })}

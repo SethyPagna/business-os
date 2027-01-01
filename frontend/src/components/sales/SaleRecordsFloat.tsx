@@ -67,6 +67,7 @@ const KIND_FALLBACKS: Record<string, string> = {
   record_kind_sale_items_recovered: 'Recovered missing sale products',
   record_kind_sale_stock_corrected: 'Corrected stock for Not Paid sale',
   record_kind_discount_approved: 'Discount approved',
+  record_kind_return_confirmed: 'Return confirmed',
   record_kind_legacy_sale_change: 'Earlier sale change',
 }
 

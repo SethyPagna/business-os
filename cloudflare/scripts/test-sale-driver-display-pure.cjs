@@ -32,7 +32,7 @@ const stripMoney = new Function('ReportExactDecimal', 'ReportMoneyPrecisionError
 const { sumRefundsUsd, saleStoredState } = compileLib('saleStatusResolution.ts', { './financialPrecision': compileLib('financialPrecision.ts') })
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 const shape = new AsyncFunction('sales', 'refundsBySale', 'itemsBySale', 'recordsBySale', 'SALE_RECORDS_SELF_COUNT',
-  'ReportExactDecimal', 'stripMoney', 'db', 'resolveProductMergeLineage', 'validateCapturedSaleBasket', 'sumRefundsUsd', 'saleStoredState', 'contactDisplayAddress', mapper)
+  'ReportExactDecimal', 'stripMoney', 'db', 'resolveProductMergeLineage', 'validateCapturedSaleBasket', 'sumRefundsUsd', 'saleStoredState', 'contactDisplayAddress', 'savedWithoutOpenShift', mapper)
 const db = new Database(':memory:')
 db.exec(`CREATE TABLE customers(id INTEGER PRIMARY KEY, phone TEXT, address TEXT, membership_number TEXT, is_anonymous INTEGER DEFAULT 0);
 CREATE TABLE delivery_contacts(id INTEGER PRIMARY KEY, name TEXT, phone TEXT);
@@ -48,7 +48,7 @@ assert.ok(!sql.includes('${'), 'unresolved query template')
 const rows = await shape(db.prepare(sql).all({limit:20,offset:0}), new Map(), new Map(), new Map(), 1,
   reportMoneyPrecision.ReportExactDecimal, stripMoney, db,
   async () => { throw new Error('v1 lineage is outside this legacy display fixture') },
-  () => { throw new Error('v1 basket validation is outside this legacy display fixture') }, sumRefundsUsd, saleStoredState, (address) => address)
+  () => { throw new Error('v1 basket validation is outside this legacy display fixture') }, sumRefundsUsd, saleStoredState, (address) => address, () => false)
 assert.equal(rows.length,5)
 assert.equal(rows[0].delivery_contact_name,'ដារ៉ា');assert.equal(rows[0].delivery_contact_phone,'0012034567')
 assert.equal(rows[1].delivery_contact_name,'Original name');assert.equal(rows[1].delivery_contact_phone,'000123')

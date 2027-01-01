@@ -200,7 +200,7 @@ function MemberDetail({ member, t, busy, mayAct, customerLink, linkButton, onAct
   }, [member.id])
 
   return (
-    <Modal title={<span className="flex items-center gap-2">{member.name}<StateChip member={member} t={t} /></span>} onClose={onClose} size="sm" unsavedChanges={{ dirty: note.trim() !== '' }}>
+    <Modal title={<span className="flex items-center gap-2">{member.name}<StateChip member={member} t={t} /></span>} onClose={onClose} size="sm" beside unsavedChanges={{ dirty: note.trim() !== '' }}>
       <div className="space-y-3 text-sm">
         <dl className="divide-y divide-gray-200 dark:divide-zinc-700">
           <Row label={t('members_code')}>{member.memberCode}</Row>

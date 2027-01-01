@@ -1,6 +1,6 @@
 import { Fragment, Children, isValidElement, useEffect, type ReactNode, type ComponentProps, type RefObject } from 'react'
 import Printer from 'lucide-react/dist/esm/icons/printer.js'
-import StatusBadge, { StillOwed } from './StatusBadge.tsx'
+import StatusBadge, { SaleMarks, StillOwed } from './StatusBadge.tsx'
 import { consumeLongPressClick, createLongPressHandlers, type LongPressState } from '../../utils/longPress.ts'
 import ColumnChooser from '../shared/ColumnChooser.tsx'
 import DayGroupHeader from '../shared/DayGroupHeader.tsx'
@@ -371,7 +371,7 @@ export default function SalesListSurface({
                                   {sale.customer_phone?.trim() || sale.customer_present_phone?.trim() ? <div className="detail-scroll-text text-xs text-gray-400"><SaleCustomerPhone sale={sale} /></div> : null}
                                 </div>
                               </td>
-                              <td className="px-3 py-1.5"><StatusBadge sale={sale} t={t} /></td>
+                              <td className="px-3 py-1.5"><StatusBadge sale={sale} t={t} /><SaleMarks sale={sale} t={t} fmtUSD={fmtUSD} /></td>
                               {cols.isVisible('cashier') ? <td className="hidden px-3 py-1.5 text-gray-700 dark:text-gray-300 lg:table-cell">{sale.cashier_name || 'N/A'}</td> : null}
                               <td className="px-3 py-1.5">{sale.payment_method ? <EntityLink page="settings" anchor="hub:settings:settings" navigate={navigateTo}><span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{sale.payment_method}</span></EntityLink> : <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">N/A</span>}</td>
                               {cols.isVisible('branch') ? <td className="hidden px-3 py-1.5 text-[11px] text-gray-500 md:table-cell">{branchLabel ? <EntityLink page="branches" anchor="hub:branches:overview" navigate={navigateTo}>{branchLabel}</EntityLink> : 'N/A'}</td> : null}
@@ -567,6 +567,7 @@ export default function SalesListSurface({
                               {sale.payment_method ? <EntityLink page="settings" anchor="hub:settings:settings" navigate={navigateTo} className="shrink-0 whitespace-nowrap"><span className="badge-blue shrink-0 whitespace-nowrap text-xs">{sale.payment_method}</span></EntityLink> : <span className="badge-blue shrink-0 whitespace-nowrap text-xs">N/A</span>}
                               <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{items.length} {t('items')}</span>
                             </div>
+                            <SaleMarks sale={sale} t={t} fmtUSD={fmtUSD} />
                           </div>
                           <div className="flex-shrink-0 text-right">
                             <div className={`font-semibold ${status === 'cancelled' ? 'line-through text-gray-400' : 'text-gray-900 dark:text-white'}`}>{fmtUSD(totalUsd)}</div>

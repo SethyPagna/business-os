@@ -35,7 +35,7 @@ const own = forgottenRow(62, 'S-20261010-0900-manager', 8, 'manager')
 
 const harness = await createHarness({ localStorage: { businessos_user: JSON.stringify(HOLDER), businessos_read_session: 'read-session-of-manager' } })
 
-async function mountPopup(user: typeof EMPLOYEE | typeof HOLDER | typeof ADMIN, options: { forgotten?: unknown[]; list?: unknown[]; history?: unknown; history404AfterClose?: boolean; closeResult?: (row: unknown) => unknown } = {}) {
+async function mountPopup(user: typeof EMPLOYEE | typeof HOLDER | typeof ADMIN, options: { people?: Promise<unknown>; forgotten?: unknown[]; list?: unknown[]; history?: unknown; history404AfterClose?: boolean; closeResult?: (row: unknown) => unknown } = {}) {
   const notices: Array<[string, string | undefined]> = []
   const historyReads: number[] = []
   let closedOnce = false
@@ -52,7 +52,7 @@ async function mountPopup(user: typeof EMPLOYEE | typeof HOLDER | typeof ADMIN, 
     },
     doubles: {
       'api/shiftTransport.ts': {
-        listShiftPeople: async () => ({ people: [], scope: 'own', has_more: false }),
+        listShiftPeople: async () => options.people ?? { people: [], scope: 'own', has_more: false },
         listShifts: async () => ({ shifts: options.list ?? [], scope: 'all', page: 1, total: (options.list ?? []).length }),
         listForgottenShifts: async (filters: Record<string, unknown>) => { forgottenCalls.push(filters); return { shifts: forgotten, scope: 'forgotten' } },
         fetchShiftHistory: async (id: number) => {
@@ -268,6 +268,41 @@ await runTest('the count is hidden while today\'s shift is open for that drawer,
     assert.equal(popup.closes[0].closingCountedUsd, null, 'no USD count sent')
     assert.equal(popup.closes[0].closingCountedKhr, null, 'no riel count sent')
   } finally { await popup.page.unmount() }
+})
+
+await runTest('from 1024 px the list stays and the shift stands beside it; below, the shift takes its place', async () => {
+  const win = (globalThis as unknown as { window: { matchMedia: (query: string) => unknown } }).window, before = win.matchMedia
+  const first = forgottenRow(66, 'S-20261010-1300-dara', 9, 'dara'), second = forgottenRow(67, 'S-20261010-1400-sok', 10, 'sok')
+  const has = (page: Awaited<ReturnType<typeof mountPopup>>['page'], id: string) => page.findAll((node) => node.id === id).length
+  try {
+    for (const wide of [true, false]) {
+      win.matchMedia = (query: string) => ({ matches: wide && query.includes('min-width: 1024px'), media: query, onchange: null, addEventListener() {}, removeEventListener() {} })
+      const { page, historyReads } = await mountPopup(ADMIN, { list: [first, second] })
+      try {
+        await page.click(buttonsLabelled(page, first.shift_code)[0])
+        assert.ok(page.text().includes(en.shift_amendments), 'the shift is open')
+        assert.equal(has(page, 'shift-history-search'), wide ? 1 : 0, `wide ${wide}: the list ${wide ? 'stays' : 'makes room'}`)
+        assert.equal(buttonsLabelled(page, en.back).filter((node) => node.className.includes('min-h-11')).length, wide ? 0 : 1, 'Back only where the list is gone; the pager has its own')
+        if (wide) {
+          await page.click(buttonsLabelled(page, second.shift_code)[0])
+          assert.deepEqual(historyReads, [66, 67], 'another row opens at once')
+        }
+      } finally { await page.unmount() }
+    }
+  } finally { win.matchMedia = before }
+})
+
+await runTest('from 1024 px the people still arrive when a left-open shift is opened before they are there', async () => {
+  const win = (globalThis as unknown as { window: { matchMedia: (query: string) => unknown } }).window, before = win.matchMedia
+  win.matchMedia = (query: string) => ({ matches: query.includes('min-width: 1024px'), media: query, onchange: null, addEventListener() {}, removeEventListener() {} })
+  let arrive: (value: unknown) => void = () => {}
+  const popup = await mountPopup(HOLDER, { forgotten: [others], people: new Promise((done) => { arrive = done }) })
+  try {
+    await popup.page.click(buttonsLabelled(popup.page, others.shift_code)[0])
+    arrive({ people: [{ user_id: 31, user_name: 'bopha', status: 'closed', shift_count: 2, last: { id: 31, business_date: '2026-10-09', opened_at: '2026-10-09T01:00:00.000Z', closed_at: '2026-10-09T10:00:00.000Z', cancelled_at: null, branch_id: 1, branch_name: 'Shop', branch_active: true } }], scope: 'all', has_more: false })
+    await popup.page.settle()
+    assert.ok(popup.page.text().includes('bopha'), 'the list at the left shows the people')
+  } finally { await popup.page.unmount(); win.matchMedia = before }
 })
 
 if (failed) {
