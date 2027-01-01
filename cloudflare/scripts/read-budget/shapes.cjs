@@ -55,7 +55,7 @@ function getEntries(ctx) {
     ['runtime/catalog-integrity (catalog stock diagnostics)', '/api/runtime/catalog-integrity'], ['sync/owner', '/api/sync/owner'],
     // settings
     ['settings', '/api/settings'], ['settings/meta', '/api/settings/meta'], ['settings/payment-methods/unregistered', '/api/settings/payment-methods/unregistered'],
-    ['settings/payment-methods/impact', '/api/settings/payment-methods/impact?from=Cash&to=ABA'], ['pos/address-presets', '/api/pos/address-presets'], ['telegram/status', '/api/telegram/status'],
+    ['settings/payment-methods/impact', '/api/settings/payment-methods/impact?from=ABA&to=ABA%20Bank'], ['pos/address-presets', '/api/pos/address-presets'], ['telegram/status', '/api/telegram/status'],
     // products
     ['products/search Products default (created_desc, 50, branch_stock,images,batches,tagged_lots)', `/api/products/search?${P}&searchMode=smart&sort=created_desc&include=branch_stock,images,batches,tagged_lots`],
     // INV-A S3: the same default page with the received dates folded in (include=lots); Inventory asks for it. The default shape above stays without the token.
