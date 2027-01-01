@@ -108,6 +108,33 @@ try {
     console.log('PASS a correction of a listed line survives a reload')
   }
   {
+    // Owner, 2 Jan 2027: a product opened by itself shows one window, not its own over a session's.
+    const shown = (nodes: MemoryNode[]) => nodes.filter((node) => { for (let at: MemoryNode | null = node; at; at = at.parentNode as MemoryNode | null) if (at.nodeType === 1 && /(^| )hidden( |$)/.test(String(propsOf(at)?.className || ''))) return false; return true })
+    const prompts = (float: MountedSurface) => float.findAll((node) => node.getAttribute('data-unsaved-actions') !== null).length
+    const open = async () => { signedIn(); closed = 0; return mount({ initialProduct: product(9), oneProduct: true, initialHeader: { supplier: { supplierId: null, supplierName: 'Glow' } } }) }
+    const untouched = await open()
+    assert.deepEqual([windows(untouched).length, shown(crosses(untouched)).length], [1, 1], 'one window, one close button')
+    await untouched.click(shown(crosses(untouched))[0]); await untouched.settle()
+    assert.deepEqual([closed, prompts(untouched)], [1, 0], 'closing it closes everything, and nothing was typed, so nothing is asked')
+    await untouched.unmount()
+    const typed = await open()
+    await typed.type(typed.find((node) => node.tagName === 'INPUT' && node.getAttribute('aria-label') === en.stock_line_qty, 'the quantity'), '5')
+    await typed.click(shown(crosses(typed))[0]); await typed.settle()
+    assert.deepEqual([closed, prompts(typed)], [0, 1], 'something was typed, so it asks first')
+    await typed.unmount()
+    const added = await open()
+    await added.click(added.find((node) => node.tagName === 'BUTTON' && /btn-primary/.test(node.className) && node.textContent === en.add && windows(added)[0].contains(node), 'Add in the product window')); await added.settle()
+    assert.deepEqual([windows(added).length, shown(crosses(added)).length, closed], [0, 1, 0], 'the product window gives way to the one session window')
+    assert.ok(added.text().includes(en.items_total), 'on its next step, the payment')
+    await added.unmount()
+    signedIn()
+    localStorage.setItem(scopedWorkDraftKey('fast_stockin'), JSON.stringify({ at: Date.now(), data: { ...halfSent, lines: [line(3, 'queued')], receivingSubmissions: undefined } }))
+    const queued = await mount({ initialProduct: product(9), oneProduct: true })
+    assert.equal(shown(crosses(queued)).length, 2, 'a session that already holds products stays in sight')
+    await queued.unmount()
+    console.log('PASS a product opened by itself shows one window')
+  }
+  {
     const old = normalizeStockSessionDraft({ ...halfSent, lines: [], picked: product(9), query: 'Serum 9' }, () => 'stockline-0009')
     assert.equal(old?.wholesalePrice, '7', 'a draft of the page before takes the wholesale price of its product')
     assert.equal(normalizeStockSessionDraft({ ...halfSent, lines: [], picked: product(9), wholesalePrice: '' }, () => 'stockline-0009')?.wholesalePrice, '', 'a cleared one stays cleared')

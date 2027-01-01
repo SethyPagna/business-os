@@ -3,7 +3,7 @@
 // Run: node tests/inventoryCheckAdjustStock.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createHarness, type MountedSurface } from './mountedComponentHarness.ts'
+import { createHarness, propsOf, type MountedSurface } from './mountedComponentHarness.ts'
 
 const harness = await createHarness({ observe: ['api/actorReadScope.ts'] })
 const listeners = new Map<string, Set<EventListenerOrEventListenerObject>>()
@@ -74,6 +74,9 @@ try {
   assert.deepEqual(read, [[[12], { include: 'branch_stock' }]], 'the product is read as it is now, once')
   await admin.waitFor(() => admin.findAll((node) => node.hasAttribute('data-stock-session-line')).length === 1, 'the window of that product')
   assert.ok(admin.text().includes('Test variant'))
+  // One window for the one product: the session's page is not drawn behind it, so one close button shows.
+  const drawn = admin.findAll((node) => node.tagName === 'BUTTON' && /\bwindow-close\b/.test(String(propsOf(node).className))).filter((node) => { for (let at: any = node; at; at = at.parentNode) if (at.nodeType === 1 && /(^| )hidden( |$)/.test(String(propsOf(at)?.className || ''))) return false; return true })
+  assert.equal(drawn.length, 1, 'one close button')
   const add = admin.find((node) => node.getAttribute('role') === 'radio' && node.textContent.trim() === 'Add', 'Add')
   assert.notEqual(add.getAttribute('aria-disabled'), 'true', 'Add is one tap away')
   await admin.unmount()
