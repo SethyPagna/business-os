@@ -135,6 +135,7 @@ new Function('require', 'module', 'exports', compiled)((name: string) => {
   // Opt-in keyboard contract (Modal keyboard prop); it needs effects and a DOM, so it is stubbed here and has its own test.
   if (name.includes('useDialogKeyboard')) return { useDialogKeyboard: () => {} }
   if (name.includes('besideWindow')) return { useBesideWindow: () => {} }
+  if (name.includes('useViewport')) return { useRoomBeside: () => false }
   if (name.includes('modalCloseContext')) return { ModalCloseContext: { Provider: 'close-context-provider' } }
   if (name.includes('UnsavedChangesPrompt')) return { default: () => null }
   return {}
