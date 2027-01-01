@@ -3603,6 +3603,37 @@ app.patch('/:id/customer', async (c) => {
   return c.json(response)
 })
 
+/**
+ * A new full return marks its sale (return_review_state 'pending', lib/returnRefundSplit.ts). A person looks at the goods and the money and
+ * confirms it here (owner, 20 Oct 2026). Nothing else of the sale changes: no amount, no status, no stock. Pressed twice, or by two people,
+ * the first one stands and both get its answer.
+ */
+app.post('/:id/confirm-return', async (c) => {
+  const user = c.get('user')
+  if (getActionTier(user, 'sales', 'status') !== 'full' && getActionTier(user, 'returns', 'add') === 'none') {
+    return c.json({ error: 'You do not have permission to perform this action' }, 403)
+  }
+  const saleId = Number(c.req.param('id'))
+  if (!Number.isSafeInteger(saleId) || saleId <= 0) return c.json({ error: 'Sale not found' }, 404)
+  const db = getDb(c.env)
+  const now = new Date().toISOString()
+  const [written] = await db.batch([
+    {
+      sql: `UPDATE sales SET return_review_state='confirmed',return_reviewed_at=@now,return_reviewed_by_id=@user_id,return_reviewed_by_name=@user_name,updated_at=@now
+        WHERE id=@id AND return_review_state='pending' AND COALESCE(sale_status,'')<>'cancelled'`,
+      params: { id: saleId, now, user_id: actorId(user), user_name: actorSnapshot(user) },
+    },
+    buildAuditStatement(actorId(user), actorSnapshot(user), 'return_confirmed', 'sale', saleId, null, undefined, { onlyAfterChange: true }),
+    ordinaryBusinessMaintenanceGuard,
+  ])
+  const sale = await db.prepare('SELECT id,updated_at,return_review_state,return_reviewed_at,return_reviewed_by_name FROM sales WHERE id=?')
+    .get<{ id: number; updated_at: string | null; return_review_state: string | null; return_reviewed_at: string | null; return_reviewed_by_name: string | null }>([saleId])
+  if (!sale) return c.json({ error: 'Sale not found' }, 404)
+  if (sale.return_review_state !== 'confirmed') return c.json({ error: 'This sale has no full return to confirm.', code: 'no_return_to_confirm' }, 409)
+  if (Number(written?.meta?.changes ?? 0) > 0) await bumpVersions(c.env, ['sales'])
+  return c.json(sale)
+})
+
 // ---------------------------------------------------------------------------
 // POST /api/sales/:id/items -- add product lines to a sale that already
 // exists (S4-24b).

@@ -76,6 +76,9 @@ export function deliveryPendingSaleSql(alias: string): string {
     OR (${alias}.sale_status IN ('partial_return', 'returned') AND ${alias}.status_before_return = 'awaiting_delivery'))`
 }
 
+/** The list's filter for full returns nobody has confirmed yet. A filter value only, never a stored status. */
+export const RETURN_TO_CONFIRM = 'return_to_confirm'
+
 // A status filter value (request vocabulary, retired values included) as a
 // clause on the two-status model. Unknown values match the raw column.
 export function saleStatusFilterSql(alias: string, status: string, param: string): string {
@@ -84,6 +87,7 @@ export function saleStatusFilterSql(alias: string, status: string, param: string
   if (status === 'awaiting_delivery') return deliveryPendingSaleSql(alias)
   if (status === 'partial_return') return returnStateSaleSql(alias, 'partial')
   if (status === 'returned') return returnStateSaleSql(alias, 'full')
+  if (status === RETURN_TO_CONFIRM) return `(${alias}.return_state = 'full' AND ${alias}.return_review_state = 'pending' AND COALESCE(${alias}.sale_status, '') <> 'cancelled')`
   return `${alias}.sale_status = @${param}`
 }
 

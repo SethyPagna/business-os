@@ -9299,5 +9299,10 @@
   "on_this_sale": "on this sale: {value}",
   "customer_photo": "Customer photo",
   "contacts_import_would_empty": "This file does not hold the saved addresses or contact options, so replacing would empty them. Choose another action.",
-  "contacts_import_options_left_out": "Contact options in this file are not imported."
+  "contacts_import_options_left_out": "Contact options in this file are not imported.",
+  "return_to_confirm": "To confirm",
+  "returned_to_confirm": "Returned, to confirm",
+  "record_kind_return_confirmed": "Return confirmed",
+  "return_not_confirmed": "Return not confirmed. Try again.",
+  "no_return_to_confirm": "There is nothing left to confirm."
 }

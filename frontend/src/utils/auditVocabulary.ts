@@ -65,6 +65,7 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   // A protected action (restore, reset, retention change, forced maintenance clear) that the admin or password check refused.
   step_up_refused: ['step_up_refused', 'Protected action refused'],
   discount_confirmed: ['discount_confirmed', 'Discount given'],
+  return_confirmed: ['record_kind_return_confirmed', 'Return confirmed'],
   // The steps of a request for a discount (cloudflare/src/lib/discountApproval.ts).
   discount_asked: ['audit_discount_asked', 'Discount asked for'],
   discount_approved: ['audit_discount_approved', 'Discount approved'],

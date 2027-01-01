@@ -106,6 +106,7 @@ export const SALE_RECORD_KINDS = [
   'sale_items_recovered',
   'sale_stock_corrected',
   'discount_approved',
+  'return_confirmed',
   'legacy_sale_change',
 ] as const
 export type SaleRecordKind = (typeof SALE_RECORD_KINDS)[number]
@@ -934,6 +935,10 @@ export function auditRecord(row: SaleRecordAuditRow): SaleRecord | null {
         discount_request: numberOrNull(details.request_id),
       },
     }
+  }
+
+  if (action === 'return_confirmed') {
+    return { ...base, kind: 'return_confirmed', subject: null, summary: 'Full return confirmed', before: null, after: null }
   }
 
   if (action === 'sale_settlement') {

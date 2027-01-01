@@ -1,0 +1,83 @@
+'use strict'
+// The marks on a sale, on the real Worker and database. They show; they change no amount, no status and no stock.
+//   1. A full return waits until a person confirms it (owner, 20 Oct 2026). Filter, confirmation, rights, pressed twice.
+// MUTANT=<name> bundles one deliberate fault; BASE_COMMIT=<sha> bundles the Worker as that commit had it.
+const assert = require('node:assert/strict')
+const H = require('./harness/al_money_native.cjs')
+
+const MUTANTS = {
+  'confirm-without-right': { file: 'src/routes/sales.ts', from: "if (getActionTier(user, 'sales', 'status') !== 'full' && getActionTier(user, 'returns', 'add') === 'none') {", to: 'if (false) {' },
+  'second-person-overwrites': { file: 'src/routes/sales.ts', from: "WHERE id=@id AND return_review_state='pending' AND COALESCE(sale_status,'')<>'cancelled'", to: "WHERE id=@id AND return_review_state IN ('pending','confirmed')" },
+  'filter-shows-confirmed': { file: 'src/lib/salesStatus.ts', from: "AND ${alias}.return_review_state = 'pending' ", to: '' },
+}
+
+const MARK_COLUMNS = ['return_review_state', 'return_reviewed_at', 'return_reviewed_by_id', 'return_reviewed_by_name', 'updated_at']
+const without = (row, names) => Object.fromEntries(Object.entries(row).filter(([name]) => !names.includes(name)))
+const cash = (usd) => [{ method: 'Cash', amount_usd: usd, amount_khr: 0 }]
+
+async function main() {
+  const name = process.env.MUTANT
+  if (name && !MUTANTS[name]) throw new Error(`unknown MUTANT ${name}; known: ${Object.keys(MUTANTS).join(', ')}`)
+  const h = await H.startWorker({ patches: name ? [{ name: `mutant:${name}`, ...MUTANTS[name] }] : process.env.BASE_COMMIT ? H.basePatches(process.env.BASE_COMMIT) : [] })
+  const r = H.recorder('SALE-MARKS')
+  const list = async (query, options = {}) => (await h.call('GET', H.fresh(`/api/sales?${query}`), undefined, `list ${query}`, { observe: true, ...options })).body
+  const listed = async (id, options) => (await list(`id=${id}`, options)).find((row) => Number(row.id) === id)
+  const raw = (id) => h.one('SELECT * FROM sales WHERE id=?', id)
+  const stock = () => h.all('SELECT product_id,branch_id,quantity FROM branch_stock ORDER BY product_id,branch_id')
+  const confirm = (id, options = {}) => h.call('POST', `/api/sales/${id}/confirm-return`, {}, `confirm ${id}`, options)
+  const made = async (answer) => { assert.equal(answer.status, 200, JSON.stringify(answer.body).slice(0, 300)); const id = Number(answer.body.id); return { id, lines: await h.all('SELECT id,product_id,quantity FROM sale_items WHERE sale_id=? ORDER BY id', id) } }
+  const giveBack = async (key, sale, quantity) => {
+    const answer = await H.customerReturn(h, { key, saleId: sale.id, lines: [{ saleItemId: sale.lines[0].id, productId: sale.lines[0].product_id, quantity }], label: key })
+    assert.equal(answer.created.status, 200, JSON.stringify(answer.created.body).slice(0, 300))
+  }
+  try {
+    await H.seedProduct(h, 9801, 'SM Cream', 10, 500)
+    const cashier = await h.addEmployee(1981, 'sm-till-only', { pos: true })
+    const seller = await h.addEmployee(1982, 'sm-returns', { returns: true, sales: true })
+
+    // ---- 1. a full return waits for a person ------------------------------------------------------------
+    const half = await made(await H.createSale(h, { key: 'sm-half', lines: [{ productId: 9801, quantity: 2 }], paymentDetails: cash(20) }))
+    const whole = await made(await H.createSale(h, { key: 'sm-whole', lines: [{ productId: 9801, quantity: 2 }], paymentDetails: cash(20) }))
+    await giveBack('sm-half-back', half, 1)
+    await giveBack('sm-whole-back', whole, 2)
+    const waiting = async () => (await list('status=return_to_confirm&limit=200')).map((row) => Number(row.id))
+    const first = [await waiting(), (await listed(whole.id)).return_review_state, (await listed(half.id)).return_review_state]
+    r.check(`only the sale whose items all came back waits, in the list and in the filter -- ${JSON.stringify(first)}`, () => assert.deepEqual(first, [[whole.id], 'pending', null]))
+
+    const before = { sale: await raw(whole.id), stock: await stock() }
+    const refused = await confirm(whole.id, { cookie: cashier })
+    const untouched = await raw(whole.id)
+    r.check(`who may neither change a sale nor record a return may not confirm one -- ${refused.status}`, () => { assert.equal(refused.status, 403); assert.deepEqual(untouched, before.sale) })
+    const pressed = await confirm(whole.id, { cookie: seller })
+    const after = { sale: await raw(whole.id), stock: await stock() }
+    r.check(`confirmed: nothing of the sale but the mark changed, and no stock -- ${pressed.status}`, () => {
+      assert.equal(pressed.status, 200, JSON.stringify(pressed.body))
+      assert.deepEqual([after.sale.return_review_state, Number(after.sale.return_reviewed_by_id)], ['confirmed', 1982])
+      assert.deepEqual(without(after.sale, MARK_COLUMNS), without(before.sale, MARK_COLUMNS))
+      assert.deepEqual(after.stock, before.stock)
+    })
+    const again = await confirm(whole.id)
+    const twice = await raw(whole.id)
+    const written = await h.all("SELECT user_id FROM audit_logs WHERE action='return_confirmed' AND entity='sale' AND entity_id=?", String(whole.id))
+    r.check(`pressed again by another person: the first one stands, one entry in the records -- ${again.status} ${JSON.stringify(written)}`, () => {
+      assert.equal(again.status, 200)
+      assert.equal(again.body.return_reviewed_by_name, pressed.body.return_reviewed_by_name)
+      assert.deepEqual(twice, after.sale)
+      assert.deepEqual(written.map((row) => Number(row.user_id)), [1982])
+    })
+    const nothing = await confirm(half.id)
+    const gone = [await waiting(), nothing.status, nothing.body.code, (await confirm(99999999)).status]
+    r.check(`it leaves the filter, and a sale without a full return has nothing to confirm -- ${JSON.stringify(gone)}`, () => assert.deepEqual(gone, [[], 409, 'no_return_to_confirm', 404]))
+    const kinds = (await h.call('GET', `/api/sales/${whole.id}/records`, undefined, 'records', { observe: true })).body
+    const rows = Array.isArray(kinds) ? kinds : kinds.records ?? kinds.items ?? []
+    r.check('the records of the sale name the confirmation', () => assert.equal(rows.filter((row) => row.kind === 'return_confirmed').length, 1, JSON.stringify(rows.map((row) => row.kind))))
+
+  } finally {
+    await h.mf.dispose()
+  }
+  const failed = r.results.filter((result) => !result.ok)
+  console.log(failed.length ? `\n${failed.length} of ${r.results.length} checks FAILED` : `\n${r.results.length} checks passed`)
+  process.exitCode = failed.length ? 1 : 0
+}
+
+main().catch((error) => { console.error(error); process.exit(1) })

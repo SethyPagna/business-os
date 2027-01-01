@@ -49,6 +49,7 @@ export const SALE_RECORD_KINDS = [
   'sale_items_recovered',
   'sale_stock_corrected',
   'discount_approved',
+  'return_confirmed',
   'legacy_sale_change',
 ] as const
 
@@ -99,6 +100,7 @@ export const SALE_RECORD_KIND_KEYS: Record<SaleRecordKind, string> = {
   sale_items_recovered: 'record_kind_sale_items_recovered',
   sale_stock_corrected: 'record_kind_sale_stock_corrected',
   discount_approved: 'record_kind_discount_approved',
+  return_confirmed: 'record_kind_return_confirmed',
   legacy_sale_change: 'record_kind_legacy_sale_change',
 }
 

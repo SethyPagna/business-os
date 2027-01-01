@@ -94,7 +94,7 @@ import {
   type PendingDirectMutation,
 } from '../../utils/directMutationRequest.ts'
 import { dispatchResolvedSyncError } from '../../utils/syncProblemLifecycle.ts'
-import { getAuthoritativeSale, getSaleStatusReceipt, getSaleLineReceipt } from '../../api/salesTransport.ts'
+import { confirmSaleReturn, getAuthoritativeSale, getSaleStatusReceipt, getSaleLineReceipt } from '../../api/salesTransport.ts'
 import { saleSubmitRefusalText } from '../../api/saleSubmitErrors.ts'
 import { mutationVersionAtLeast, reconcileDirectMutationReceipt, readCommittedMutationState } from '../../utils/directMutationRequest.ts'
 import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
@@ -104,7 +104,7 @@ import { activeSalesFocusId, salesHandoffState, useSettleSalesFocus, type SalesF
 import { NO_SALES_FOUND, useSearchedTotals } from './searchedTotals.ts'
 import { recoverSaleStatus, type SaleStatusRecoveryResult } from '../../utils/saleStatusRecovery.ts'
 import { PAID_SALE_STATUSES, salePaymentStatus, statusChangeNeedsPayment } from '../../utils/saleStatusResolution.ts'
-import { saleStatusDisplay, saleStatusWords } from '../../utils/saleStatusDisplay.ts'
+import { RETURN_TO_CONFIRM, saleStatusDisplay, saleStatusWords } from '../../utils/saleStatusDisplay.ts'
 import { returnOwedReductionUsd } from '../../utils/receiptTotals.ts'
 
 const SALES_USER_OPTIONS_TIMEOUT_MS = 8000
@@ -436,6 +436,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   // `returns:add` grant behind the Returns page's Add Return button and the
   // same one routes/returns.ts enforces on POST /api/returns.
   const canAddReturn = can('returns', 'add')
+  const canConfirmReturn = canChangeSaleStatus || canAddReturn
   const { syncChannel } = useSync()
   // The event already present when Sales mounts is covered by the first load.
   const handledSyncRef = useRef(syncChannel?.channel ? `${syncChannel.channel}:${String(syncChannel.ts ?? '')}` : '')
@@ -1929,6 +1930,24 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     })
   }, [readAuthoritativeSale])
 
+  const confirmReturn = async (saleId: number): Promise<void> => {
+    try {
+      const confirmed = await confirmSaleReturn(saleId)
+      const mark = <T extends SaleRecord | null>(row: T): T => Number(row?.id) === saleId ? { ...row, ...confirmed } as T : row
+      salesRef.current = salesRef.current.map(mark)
+      setSales(salesRef.current)
+      setDetailSale(mark)
+      setSelectedSale(mark)
+      notify(translateOr('record_kind_return_confirmed', 'Return confirmed', 'បានបញ្ជាក់ការប្រគល់'), 'success')
+    } catch (error) {
+      // The return was taken back by someone else since the list was read: there is nothing to try again.
+      const gone = (error as { code?: unknown } | null)?.code === 'no_return_to_confirm'
+      notify(gone ? translateOr('no_return_to_confirm', 'There is nothing left to confirm.', 'គ្មានអ្វីត្រូវបញ្ជាក់ទៀតទេ។')
+        : translateOr('return_not_confirmed', 'Return not confirmed. Try again.', 'ការប្រគល់មិនទាន់បានបញ្ជាក់ទេ។ សូមព្យាយាមម្តងទៀត។'), 'error')
+      if (gone) void loadSales(true)
+    }
+  }
+
   useEffect(() => {
     const validIds = new Set<number>(filteredIds)
     setSelectedIds((current) => pruneSelectionToVisibleIds(current, validIds))
@@ -2810,6 +2829,12 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
           active: isMultiActive(statusFilter, status),
           onClick: () => setStatusFilter(toggleMultiValue(statusFilter, status)),
         })),
+        {
+          id: RETURN_TO_CONFIRM,
+          label: translateOr('returned_to_confirm', 'Returned, to confirm', 'បានប្រគល់ ត្រូវបញ្ជាក់'),
+          active: isMultiActive(statusFilter, RETURN_TO_CONFIRM),
+          onClick: () => setStatusFilter(toggleMultiValue(statusFilter, RETURN_TO_CONFIRM)),
+        },
       ],
     },
     isAdmin ? {
@@ -3221,6 +3246,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
               setRecordsSale(sale as SaleRecord)
               setDetailSale(null)
             }}
+            onConfirmReturn={canConfirmReturn ? (sale) => confirmReturn(Number(sale.id)) : undefined}
             onPrint={(sale) => setSelectedSale(sale as SaleRecord)}
             // Gated exactly like the write callbacks above: without
             // `returns:add` the prop is omitted and the action never renders.

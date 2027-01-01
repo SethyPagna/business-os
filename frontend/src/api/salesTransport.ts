@@ -208,6 +208,16 @@ export async function prepareSaleStatusRequest(
   return payload as PreparedSaleStatusRequest
 }
 
+export type ReturnConfirmation = { id: number; updated_at: string | null; return_review_state: string | null; return_reviewed_at: string | null; return_reviewed_by_name: string | null }
+
+/** A person has looked at a full return. Pressed twice, the first one stands and both get its answer. */
+export async function confirmSaleReturn(id: number | string): Promise<ReturnConfirmation> {
+  const result = await route('sales:confirmReturn', () => apiFetch('POST', `/api/sales/${encodeId(id)}/confirm-return`, getDevicePayload()), null, true) as ReturnConfirmation
+  const db = await getLocalDb()
+  await db.table('sales').update(id, { return_review_state: result.return_review_state, updated_at: result.updated_at }).catch(() => {})
+  return result
+}
+
 export async function submitSaleStatusRequest(id: number | string, payload: PreparedSaleStatusRequest): Promise<unknown> {
   if (!String(payload?.client_request_id || '').trim()) {
     throw new Error('Sale status updates require a prepared client_request_id.')

@@ -1,4 +1,4 @@
-import { saleStatusChipWords } from '../../utils/saleStatusDisplay.ts'
+import { returnWaitsForConfirmation, saleStatusChipWords } from '../../utils/saleStatusDisplay.ts'
 import { saleOwed, type SaleOwedRow } from '../../utils/saleOwed.ts'
 
 type SaleStatus = 'completed' | 'awaiting_payment' | 'awaiting_delivery' | 'cancelled' | 'partial_return' | 'returned'
@@ -90,6 +90,16 @@ function Chip({ s, t }: { s: SaleStatus; t?: TranslateFn }) {
 export function StillOwed({ sale, t, fmtUSD }: { sale: SaleOwedRow; t: (key: string) => string | undefined; fmtUSD: (value: number) => string }) {
   const { owedUsd } = saleOwed(sale)
   return owedUsd > 0 ? <div className="whitespace-nowrap text-xs font-medium text-orange-700 dark:text-orange-300">{t('owes') || 'Owes'} {fmtUSD(owedUsd)}</div> : null
+}
+
+export type SaleMarksRow = SaleOwedRow & { return_review_state?: unknown }
+
+/** Beside every StatusBadge of a sale: a full return still to be confirmed. */
+export function SaleMarks({ sale, t, fmtUSD }: { sale: SaleMarksRow; t: (key: string) => string | undefined; fmtUSD: (value: number) => string }) {
+  const marks = [
+    ...(returnWaitsForConfirmation(sale) ? [['confirm', 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200', t('return_to_confirm') || 'To confirm']] : []),
+  ]
+  return marks.length ? <span className="mt-1 flex flex-wrap gap-1">{marks.map(([mark, tone, text]) => <span key={mark} data-sale-mark={mark} className={`rounded px-1.5 py-0.5 text-xs font-medium ${tone}`}>{text}</span>)}</span> : null
 }
 
 export default function StatusBadge({ sale, status, t }: StatusBadgeProps) {

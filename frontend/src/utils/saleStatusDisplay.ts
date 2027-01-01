@@ -39,6 +39,15 @@ export function saleStatusDisplay(sale: SaleStatusRow): SaleStatusDisplay {
   }
 }
 
+/** The list's filter for full returns nobody has confirmed yet; the Worker's RETURN_TO_CONFIRM (lib/salesStatus.ts). Never a stored status. */
+export const RETURN_TO_CONFIRM = 'return_to_confirm'
+
+/** Every item came back and nobody has confirmed it yet. Full returns from before the mark existed stay unmarked. */
+export function returnWaitsForConfirmation(sale: SaleStatusRow & { return_review_state?: unknown }): boolean {
+  const state = saleStoredState(sale)
+  return state.returnState === 'full' && state.saleStatus !== 'cancelled' && sale.return_review_state === 'pending'
+}
+
 /** What a badge shows, in order: the status word, then the delivery and return tags beside it. */
 export function saleStatusChipWords(sale: SaleStatusRow): string[] {
   const view = saleStatusDisplay(sale)
