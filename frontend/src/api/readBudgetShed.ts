@@ -63,6 +63,9 @@ export function readBudgetSentence(template: string, timeText: string): string {
   return template.split('{time}').join(timeText)
 }
 
+/** When the pause ends, if this failure is one; else ''. */
+export const pausedUntilOf = (error: unknown): string => String((error as { pausedUntilText?: unknown } | null)?.pausedUntilText ?? '')
+
 /** A failure line that is only the pause sentence reads as a warning, not an error: it ends by itself. */
 export function loadErrorClass(message: unknown): 'ui-error' | 'ui-notice is-warn pr-3' {
   return pause && String(message ?? '').includes(pause.timeText) ? 'ui-notice is-warn pr-3' : 'ui-error'

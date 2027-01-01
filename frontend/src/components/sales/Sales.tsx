@@ -2,7 +2,7 @@ import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { ComponentProps } from 'react'
 import { toggleMultiValue, isMultiActive } from '../../utils/multiSelect'
-import { loadErrorClass } from '../../api/readBudgetShed.ts'
+import { loadErrorClass, pausedUntilOf, readBudgetSentence } from '../../api/readBudgetShed.ts'
 import { useDebouncedValue } from '../../utils/useDebouncedValue.ts'
 import Download from 'lucide-react/dist/esm/icons/download.js'
 import Settings2 from 'lucide-react/dist/esm/icons/settings-2.js'
@@ -807,13 +807,14 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   salesStatsScopeRef.current = salesStatsScope
   const [salesStatsRead, setSalesStatsRead] = useState<{
     scope: string; readScope: ReturnType<typeof captureActorReadScope>
-    status: 'loading' | 'ready' | 'error'; value: SalesStatsResult | null
+    status: 'loading' | 'ready' | 'error'; value: SalesStatsResult | null; pausedUntil?: string
   } | null>(null)
   const currentSalesStatsRead = isActive && authReady && canViewSales && salesStatsRead?.scope === salesStatsScope
     && isActorReadScopeCurrent(salesStatsRead.readScope, false) ? salesStatsRead : null
   const salesStats = currentSalesStatsRead?.status === 'ready' && isActorReadScopeCurrent(currentSalesStatsRead.readScope, false)
     ? currentSalesStatsRead.value : null
-  const salesStatsError = currentSalesStatsRead?.status === 'error'
+  // Totals that pause near the daily limit are no failure: the list is loaded, and the banner says until when.
+  const salesStatsError = (currentSalesStatsRead?.status === 'error' && !currentSalesStatsRead.pausedUntil)
     || (currentSalesStatsRead?.status === 'ready' && salesStats === null)
     ? translateOr('sales_load_failed', 'Sales not loaded') : null
   const salesReadError = loadError || salesStatsError
@@ -985,7 +986,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     } catch (error) {
       if (!isCurrentRequest() || !isActorReadScopeCurrent(readScope, false)) return
       if (!reread && !controller.signal.aborted && (error as { name?: unknown } | null)?.name === 'AbortError') return loadSalesStats(true) // cancelled by a call that shared this read, not a failure: read once more
-      setSalesStatsRead({ scope: requestScope, readScope: captureActorReadScope('sales:stats'), status: 'error', value: null })
+      setSalesStatsRead({ scope: requestScope, readScope: captureActorReadScope('sales:stats'), status: 'error', value: null, pausedUntil: pausedUntilOf(error) })
     } finally {
       if (salesStatsAbortRef.current === controller) salesStatsAbortRef.current = null
     }
@@ -1030,6 +1031,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
     status: 'loading' | 'ready' | 'error'
     data: SalesStripPayload | null
     fees: FeesStripPayload | null
+    pausedUntil?: string
   } | null>(null)
   const stripRequestRef = useRef(0)
   const stripAvailable = isActive && !!user && canViewSales
@@ -1041,6 +1043,7 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
   const stripData = stripStatus === 'ready' ? stripSnapshot?.data : null
   const feeStripData = stripStatus === 'ready' ? stripSnapshot?.fees : null
   const stripLoading = stripStatus === 'loading'
+  const stripPausedUntil = stripStatus === 'error' ? stripSnapshot?.pausedUntil : ''
   const loadStatsStrip = useCallback(async (): Promise<void> => {
     if (!stripAvailable || !stripHasRange || stripScopeRef.current !== stripScope) return
     const requestId = beginTrackedRequest(stripRequestRef)
@@ -1065,9 +1068,9 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
       const feeData = fees as FeesStripPayload | null
       if (!data?.totals || (canViewFees && !feeData?.totals)) throw new Error('Missing period totals')
       setStripSnapshot({ scope: stripScope, status: 'ready', data, fees: feeData })
-    } catch {
+    } catch (error) {
       if (!isCurrent()) return
-      setStripSnapshot({ scope: stripScope, status: 'error', data: null, fees: null })
+      setStripSnapshot({ scope: stripScope, status: 'error', data: null, fees: null, pausedUntil: pausedUntilOf(error) })
     }
   }, [canViewFees, stripAvailable, stripHasRange, stripScope, stripRange.endDate, stripRange.endTime, stripRange.startDate, stripRange.startTime])
   useEffect(() => {
@@ -2903,10 +2906,11 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
       <div className="mt-3 mb-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
         <span role="status" aria-live="polite">
           {stripStatus === 'loading' ? translateOr('sales_strip_loading', 'Loading period totals…', 'កំពុងផ្ទុកចំនួនសរុបតាមរយៈពេល…')
+              : stripPausedUntil ? readBudgetSentence(translateOr('read_budget_paused', 'Paused until {time}'), stripPausedUntil)
               : stripStatus === 'error' ? translateOr('sales_strip_failed', 'Period totals unavailable.', 'មិនអាចផ្ទុកចំនួនសរុបតាមរយៈពេលបានទេ។')
                 : stripStatus === 'unavailable' ? translateOr('sales_strip_unavailable', 'Period totals are not available in this view.', 'មិនអាចមើលចំនួនសរុបតាមរយៈពេលនៅទីនេះបានទេ។') : null}
         </span>
-        {stripStatus === 'error' ? (
+        {stripStatus === 'error' && !stripPausedUntil ? (
           <button type="button" className="btn-secondary min-h-[44px] px-3 text-xs" onClick={() => { void loadStatsStrip() }}>
             {translateOr('sales_strip_retry', 'Retry totals', 'ព្យាយាមផ្ទុកចំនួនសរុបម្ដងទៀត')}
           </button>
