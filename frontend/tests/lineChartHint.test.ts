@@ -9,7 +9,7 @@ const lines = [
   { key: 'removal_loss_usd', label: 'Losses (stock removed)', color: '#dc2626', dash: '6 4', parts: [{ key: 'broken', label: 'Broken' }, { key: 'lost', label: 'Lost' }, { key: 'unsorted', label: 'Loss, not sorted' }] },
 ]
 // The first point is the top of the graph, the second sits on its floor.
-const data = [{ period: '2026-12-01', revenue_usd: 100, removal_loss_usd: 27, broken: 15, lost: 12, unsorted: 0 }, { period: '2026-12-02', revenue_usd: 0, removal_loss_usd: 0, broken: 0, lost: 0 }]
+const data = [{ period: '2026-12-01', revenue_usd: 100, removal_loss_usd: 16.5, broken: 4.5, lost: 12, unsorted: 0 }, { period: '2026-12-02', revenue_usd: 0, removal_loss_usd: 0, broken: 0, lost: 0 }]
 
 const pointAt = async (surface: MountedSurface, clientX: number) => {
   const svg = surface.find((node) => node.tagName.toLowerCase() === 'svg', 'the graph')
@@ -23,7 +23,8 @@ try {
   const surface = await harness.mount({ component: 'components/dashboard/charts/LineChart.tsx', props: { data, lines }, app: { t: (key: string) => key }, doubles: {} })
   const high = await pointAt(surface, 40)
   assert.equal(high.getAttribute('data-chart-hint'), 'below', 'no room above the highest point')
-  assert.deepEqual(surface.findAll((node) => node.getAttribute('data-chart-hint-part') !== null).map((node) => node.textContent), ['Broken: $15', 'Lost: $12'], 'a group with nothing is not said')
+  assert.deepEqual(surface.findAll((node) => node.getAttribute('data-chart-hint-part') !== null).map((node) => node.textContent), ['Broken: $4.50', 'Lost: $12.00'], 'a group with nothing is not said')
+  assert.match(String(high.textContent), /Losses \(stock removed\): \$16\.50/, 'the hint says the amount to the cent')
   const low = await pointAt(surface, 740)
   assert.equal(low.getAttribute('data-chart-hint'), 'above')
   await surface.unmount()

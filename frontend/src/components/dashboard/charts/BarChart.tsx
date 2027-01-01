@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { fmtShort, fmtCount } from '../../../utils/formatters'
+import { formatHintMoney } from '../../../utils/displayMoney.ts'
 import NoData from './NoData'
 
 type ChartDatum = Record<string, unknown>
@@ -112,7 +113,7 @@ export default function BarChart({ data, valueKey, labelKey, color = '#9c7a3c', 
           style={{ left: tooltip.x, top: tooltip.y, transform: 'translate(-50%, -110%)' }}
         >
           <div className="font-bold">{tooltip.label}</div>
-          <div className="font-medium">{isCount ? tooltip.val : fmtShort(tooltip.val)}</div>
+          <div className="font-medium">{isCount ? tooltip.val : formatHintMoney(tooltip.val)}</div>
         </div>
       )}
       <svg

@@ -17,6 +17,12 @@ export function roundDisplayMoney(value: unknown): number {
   return Object.is(rounded, -0) ? 0 : rounded
 }
 
+/** One dollar amount to the cent for the hint of a graph: the axis may say $1.2k, the hint says what the point is. */
+export function formatHintMoney(value: unknown): string {
+  const amount = roundDisplayMoney(value)
+  return `${amount < 0 ? '-' : ''}$${formatMoneyNumber(Math.abs(amount))}`
+}
+
 /** Displayed money as a two-decimal string, rounded to the NEAREST cent (roundDisplayMoney). */
 export function formatMoneyNumber(value: unknown): string {
   return roundDisplayMoney(value).toLocaleString('en-US', {
