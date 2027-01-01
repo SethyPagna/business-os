@@ -35,7 +35,7 @@ const own = forgottenRow(62, 'S-20261010-0900-manager', 8, 'manager')
 
 const harness = await createHarness({ localStorage: { businessos_user: JSON.stringify(HOLDER), businessos_read_session: 'read-session-of-manager' } })
 
-async function mountPopup(user: typeof EMPLOYEE | typeof HOLDER | typeof ADMIN, options: { forgotten?: unknown[]; list?: unknown[]; history?: unknown; history404AfterClose?: boolean; closeResult?: (row: unknown) => unknown } = {}) {
+async function mountPopup(user: typeof EMPLOYEE | typeof HOLDER | typeof ADMIN, options: { people?: Promise<unknown>; forgotten?: unknown[]; list?: unknown[]; history?: unknown; history404AfterClose?: boolean; closeResult?: (row: unknown) => unknown } = {}) {
   const notices: Array<[string, string | undefined]> = []
   const historyReads: number[] = []
   let closedOnce = false
@@ -52,7 +52,7 @@ async function mountPopup(user: typeof EMPLOYEE | typeof HOLDER | typeof ADMIN, 
     },
     doubles: {
       'api/shiftTransport.ts': {
-        listShiftPeople: async () => ({ people: [], scope: 'own', has_more: false }),
+        listShiftPeople: async () => options.people ?? { people: [], scope: 'own', has_more: false },
         listShifts: async () => ({ shifts: options.list ?? [], scope: 'all', page: 1, total: (options.list ?? []).length }),
         listForgottenShifts: async (filters: Record<string, unknown>) => { forgottenCalls.push(filters); return { shifts: forgotten, scope: 'forgotten' } },
         fetchShiftHistory: async (id: number) => {
@@ -290,6 +290,19 @@ await runTest('from 1024 px the list stays and the shift stands beside it; below
       } finally { await page.unmount() }
     }
   } finally { win.matchMedia = before }
+})
+
+await runTest('from 1024 px the people still arrive when a left-open shift is opened before they are there', async () => {
+  const win = (globalThis as unknown as { window: { matchMedia: (query: string) => unknown } }).window, before = win.matchMedia
+  win.matchMedia = (query: string) => ({ matches: query.includes('min-width: 1024px'), media: query, onchange: null, addEventListener() {}, removeEventListener() {} })
+  let arrive: (value: unknown) => void = () => {}
+  const popup = await mountPopup(HOLDER, { forgotten: [others], people: new Promise((done) => { arrive = done }) })
+  try {
+    await popup.page.click(buttonsLabelled(popup.page, others.shift_code)[0])
+    arrive({ people: [{ user_id: 31, user_name: 'bopha', status: 'closed', shift_count: 2, last: { id: 31, business_date: '2026-10-09', opened_at: '2026-10-09T01:00:00.000Z', closed_at: '2026-10-09T10:00:00.000Z', cancelled_at: null, branch_id: 1, branch_name: 'Shop', branch_active: true } }], scope: 'all', has_more: false })
+    await popup.page.settle()
+    assert.ok(popup.page.text().includes('bopha'), 'the list at the left shows the people')
+  } finally { await popup.page.unmount(); win.matchMedia = before }
 })
 
 if (failed) {

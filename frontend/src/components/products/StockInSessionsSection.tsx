@@ -455,7 +455,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
     finally { removeInFlightRef.current = false; setBusy(false) }
   }
   const startLineEdit = (row: Row) => {
-    if (!isStockInLineEditable(row) || busy || pendingAttemptRef.current || lineAttemptBusyRef.current || sessionRemovalBusyRef.current) return
+    if (opening || !isStockInLineEditable(row) || busy || pendingAttemptRef.current || lineAttemptBusyRef.current || sessionRemovalBusyRef.current) return
     setSelectedLine(null)
     setEditing(false)
     setLineRefusal(null)

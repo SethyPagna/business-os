@@ -404,7 +404,7 @@ export default function ShiftHistoryModal({ branchId, userId, limit = DEFAULT_PA
 
   // The people level is read each time it comes on screen (opening, a branch change, Back from a person or a shift), and a shift action
   // read while it is on screen reads it again at once. While it is hidden nothing reads it: coming back is the one read.
-  const peopleOnScreen = open && userId == null && peopleLevel && !selected
+  const peopleOnScreen = open && userId == null && peopleLevel && (!selected || beside)
   peopleOnScreenRef.current = peopleOnScreen
   useEffect(() => {
     if (!peopleOnScreen) return
