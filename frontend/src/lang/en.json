@@ -9331,5 +9331,6 @@
   "review_answer": "Answer",
   "review_your_answer": "Your answer",
   "review_amount_hint": "To change the amount: Withdraw, then ask again.",
-  "stock_units_by_cost_editor": "Units are added by someone who can edit costs."
+  "stock_units_by_cost_editor": "Units are added by someone who can edit costs.",
+  "stock_revert_damaged_kept": "Damaged pieces are not changed."
 }

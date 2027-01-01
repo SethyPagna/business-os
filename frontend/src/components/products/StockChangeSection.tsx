@@ -1474,6 +1474,8 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
                   {detailCanRevert && confirmRevert ? (
                     <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-xs">
                       <span className="w-full min-w-0 break-words text-gray-500 dark:text-gray-400">{revertScopeText}</span>
+                      {/* A Set's damaged changes are records of their own, which this Undo does not take back. */}
+                      {revertPreview?.kind === 'stock_set' ? <span data-revert-damaged-kept="true" className="w-full min-w-0 break-words text-gray-500 dark:text-gray-400">{tr(t, 'stock_revert_damaged_kept', 'Damaged pieces are not changed.')}</span> : null}
                       {revertPreview?.effect ? (
                         <span data-revert-effect="true" className="w-full min-w-0 break-words font-semibold text-gray-700 dark:text-gray-200">
                           {revertEffectLine(revertPreview.effect, (key, fallback) => tr(t, key, fallback), fmtDate)}
