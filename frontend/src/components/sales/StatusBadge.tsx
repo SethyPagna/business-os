@@ -92,15 +92,16 @@ export function StillOwed({ sale, t, fmtUSD }: { sale: SaleOwedRow; t: (key: str
   return owedUsd > 0 ? <div className="whitespace-nowrap text-xs font-medium text-orange-700 dark:text-orange-300">{t('owes') || 'Owes'} {fmtUSD(owedUsd)}</div> : null
 }
 
-export type SaleMarksRow = SaleOwedRow & { return_review_state?: unknown }
+export type SaleMarksRow = SaleOwedRow & { return_review_state?: unknown; no_open_shift?: unknown }
 
-/** Beside every StatusBadge of a sale: a return that lowered the debt and by how much and a full return still to be confirmed. */
+/** Beside every StatusBadge of a sale: a return that lowered the debt and by how much, a full return still to be confirmed, a sale saved without an open shift. */
 export function SaleMarks({ sale, t, fmtUSD }: { sale: SaleMarksRow; t: (key: string) => string | undefined; fmtUSD: (value: number) => string }) {
   const lowered = debtLoweredByReturnUsd(sale)
   const marks = [
     ...(lowered > 0 ? [['debt', STATUS_COLORS.returned, (t('return_debt_lowered') || '{status}, debt lowered by {amount}.')
       .replace('{status}', () => getStatusBadgeLabel(saleStatusDisplay(sale).returnTag, (key) => t(key) || key)).replace('{amount}', () => fmtUSD(lowered))]] : []),
     ...(returnWaitsForConfirmation(sale) ? [['confirm', 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200', t('return_to_confirm') || 'To confirm']] : []),
+    ...(sale.no_open_shift === true ? [['shift', 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200', t('no_open_shift') || 'No shift']] : []),
   ]
   return marks.length ? <span className="mt-1 flex flex-wrap gap-1">{marks.map(([mark, tone, text]) => <span key={mark} data-sale-mark={mark} className={`rounded px-1.5 py-0.5 text-xs font-medium ${tone}`}>{text}</span>)}</span> : null
 }

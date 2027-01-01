@@ -1,7 +1,8 @@
 'use strict'
-// The marks on a sale, on the real Worker and database. They show; they change no amount, no status and no stock.
+// Three marks on a sale, on the real Worker and database. They show; they change no amount, no status and no stock.
 //   1. A full return waits until a person confirms it (owner, 20 Oct 2026). Filter, confirmation, rights, pressed twice.
 //   2. The amount a return lowered the debt by, as the sales list answers it, against the same amount worked out from the raw rows.
+//   3. A sale saved while no shift was open says so, with no database trip more than before (owner, 23 Nov 2026).
 // MUTANT=<name> bundles one deliberate fault; BASE_COMMIT=<sha> bundles the Worker as that commit had it.
 const assert = require('node:assert/strict')
 const H = require('./harness/al_money_native.cjs')
@@ -10,6 +11,7 @@ const MUTANTS = {
   'confirm-without-right': { file: 'src/routes/sales.ts', from: "if (getActionTier(user, 'sales', 'status') !== 'full' && getActionTier(user, 'returns', 'add') === 'none') {", to: 'if (false) {' },
   'second-person-overwrites': { file: 'src/routes/sales.ts', from: "WHERE id=@id AND return_review_state='pending' AND COALESCE(sale_status,'')<>'cancelled'", to: "WHERE id=@id AND return_review_state IN ('pending','confirmed')" },
   'filter-shows-confirmed': { file: 'src/lib/salesStatus.ts', from: "AND ${alias}.return_review_state = 'pending' ", to: '' },
+  'shift-mark-always': { file: 'src/lib/shiftCurrentProbe.ts', from: "return probe !== null && currentShiftState(probe.shift) !== 'open'", to: 'return probe !== null' },
   'refund-instead-of-debt': { file: 'src/routes/sales.ts', from: 'return_owed_reduction_usd: Number(sumRefundsUsd((refund?.debtLowered??[]) as Array<number|string>)),', to: 'return_owed_reduction_usd: refundUsd.toNumber(4),' },
 }
 
@@ -113,6 +115,15 @@ async function main() {
     const settled = await listed(whole.id)
     r.check('a return on a paid sale lowered no debt', () => assert.equal(Number(settled.return_owed_reduction_usd), 0))
 
+    // ---- 3. saved while no shift was open ---------------------------------------------------------------
+    const statements = (label) => h.metrics.filter((entry) => entry.label === label).at(-1)?.statements
+    await made(await H.createSale(h, { key: 'sm-no-shift', lines: [{ productId: 9801, quantity: 1 }], paymentDetails: cash(10), label: 'sale without shift' }))
+    await H.openShift(h, 901)
+    const withShift = await made(await H.createSale(h, { key: 'sm-with-shift', lines: [{ productId: 9801, quantity: 1 }], paymentDetails: cash(10), label: 'sale with shift' }))
+    const marks = [(await listed(half.id)).no_open_shift, (await listed(withShift.id)).no_open_shift, (await listed(half.id, { cookie: seller })).no_open_shift]
+    r.check(`marked when no shift was open, not marked with one, and an employee sees the same -- ${JSON.stringify(marks)}`, () => assert.deepEqual(marks, [true, false, true]))
+    const trips = [statements('sale without shift'), statements('sale with shift')]
+    r.check(`the mark costs no database trip: the same number with and without a shift -- ${JSON.stringify(trips)}`, () => { assert.ok(trips[0] > 0); assert.equal(trips[0], trips[1]) })
   } finally {
     await h.mf.dispose()
   }

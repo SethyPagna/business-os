@@ -45,7 +45,7 @@ import { isMaskedPhoneInputError, resolvePhoneInput, storedPhonesOf } from '../l
 import { isCashPaymentMethod, mergePaymentMethods, parseConfiguredMethods, parsePaymentMethodKinds, PAYMENT_METHOD_KINDS_SETTING, saleMethodsUsed } from '../lib/paymentMethodRegistry'
 import { planSaleSettlement, SettlementValidationError } from '../lib/paymentSettlement'
 import { cashTakenNow } from '../lib/cashShiftRule'
-import { cashShiftRefusal, currentShiftProbeSql, parseShiftProbe, recordedTenderRows, settlementCashTaken, SHIFT_PROBE_KEY } from '../lib/shiftCurrentProbe'
+import { cashShiftRefusal, currentShiftProbeSql, noShiftOpen, parseShiftProbe, recordedTenderRows, settlementCashTaken, SHIFT_PROBE_KEY } from '../lib/shiftCurrentProbe'
 // Sales are Shop-only. The same predicate runs in the UI and here where an
 // offline replay, direct API caller, or stale client cannot bypass it.
 import {
@@ -191,7 +191,7 @@ import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/conti
 import { formatSaleStatusTelegramLines, formatSaleTelegramLines, sendTelegramEvent } from '../lib/telegram'
 import { recordStockCrossings, type StockSaleLine } from '../lib/stockCrossingAlert'
 import { contactDisplayAddress, deliveryDisplayAddress } from '../lib/contactOptions'
-import { buildSaleCreationSnapshot, SaleCreationSnapshotError } from '../lib/saleCreationSnapshot'
+import { buildSaleCreationSnapshot, SaleCreationSnapshotError, savedWithoutOpenShift } from '../lib/saleCreationSnapshot'
 import type { Env } from '../index'
 import { COURIER_COST_KEYS, costViewProfit } from '../lib/reportProfitView'
 import { canViewCourierCost, courierCostResponses, redactAmendmentEntries, redactSaleRecords } from '../lib/courierCostAccess'
@@ -1413,7 +1413,8 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
   const rielCashRow = rielCashRowRefused(effectivePaymentDetails, (method) => isCashPaymentMethod(method, methodKinds))
   if (rielCashRow >= 0) return c.json({ error: RIEL_CASH_REFUSAL, code: RIEL_CASH_NOT_HUNDREDS, row: rielCashRow }, 400)
   // R40 (owner, 26 Nov 2026): cash needs an open shift today. After the duplicate-request lookup, before any write.
-  const cashShiftRefused = cashShiftRefusal({ probe: parseShiftProbe(rateSettings[SHIFT_PROBE_KEY]), user, cash: cashTakenNow([], effectivePaymentDetails, methodKinds), branchId: saleHeaderBranchId })
+  const shiftProbe = parseShiftProbe(rateSettings[SHIFT_PROBE_KEY])
+  const cashShiftRefused = cashShiftRefusal({ probe: shiftProbe, user, cash: cashTakenNow([], effectivePaymentDetails, methodKinds), branchId: saleHeaderBranchId })
   if (cashShiftRefused) return c.json(cashShiftRefused, 409)
   const paymentMethod = Array.from(new Set(effectivePaymentDetails.map((detail) => detail.method))).join(' + ')
   // YYYYMMDD-HHMMSS in Phnom Penh wall-clock time -- the receipt id encodes
@@ -1457,6 +1458,7 @@ const recordSale = async (c: AmendmentContext): Promise<Response> => {
   const buildCreationSnapshotFor = (snapshotReceiptNumber: string) => buildSaleCreationSnapshot({
       moneyPrecisionVersion: 1, calculatedTotalUsd, roundingAdjustmentUsd,
       origin: 'pos',
+      noOpenShift: noShiftOpen(shiftProbe),
       recordedAt: snapshotRecordedAt,
       receiptNumber: snapshotReceiptNumber,
       actor: user,
@@ -6612,6 +6614,7 @@ app.get('/', async (c) => {
         // The debt the active returns lowered: what a Not Paid sale's balance subtracts (lib/returnRefundSplit.ts).
         return_owed_reduction_usd: Number(sumRefundsUsd((refund?.debtLowered??[]) as Array<number|string>)),
         return_count: refund?.count || 0,
+        no_open_shift: savedWithoutOpenShift(sale.creation_snapshot_json),
         // Never 0: a sale always has at least the fact that it happened, and
         // that is the record every later one is relative to.
         records_count: (recordsBySale.get(sale.id) || 0) + SALE_RECORDS_SELF_COUNT,

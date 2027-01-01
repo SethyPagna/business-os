@@ -9305,5 +9305,6 @@
   "returned_to_confirm": "Returned, to confirm",
   "record_kind_return_confirmed": "Return confirmed",
   "return_not_confirmed": "Return not confirmed. Try again.",
-  "no_return_to_confirm": "There is nothing left to confirm."
+  "no_return_to_confirm": "There is nothing left to confirm.",
+  "no_open_shift": "No shift"
 }

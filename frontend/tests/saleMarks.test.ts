@@ -1,5 +1,5 @@
 // The small marks of a sale (owner, 5 + 20 + 27 Oct 2026): a return that lowered the debt and by how much, a full return a person still has to
-// confirm. They read the row alone and change nothing. Run: node tests/saleMarks.test.ts
+// confirm, a sale saved while no shift was open. They read the row alone and change nothing. Run: node tests/saleMarks.test.ts
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -23,7 +23,7 @@ const { default: StatusBadge, SaleMarks } = mod.exports
 type Row = Record<string, unknown>
 const row = (columns: Row): Row => ({ id: 1, total_usd: 30, amount_paid_usd: 0, amount_paid_khr: 0, exchange_rate: 4000, money_precision_version: 1,
   calculated_total_usd: 30, rounding_adjustment_usd: 0, subtotal_usd: 30, return_state: null, return_review_state: null, delivery_pending: 0, status_before_return: null,
-  refund_usd: 0, return_owed_reduction_usd: 0, ...columns })
+  refund_usd: 0, return_owed_reduction_usd: 0, no_open_shift: false, ...columns })
 const texts = (html: string): string[] => [...html.matchAll(/<span[^>]*>([^<]+)<\/span>/g)].map((match) => match[1])
 const shown = (sale: Row, lang: 'en' | 'km' = 'en') => {
   const t = (key: string) => packs[lang][key] ?? key
@@ -52,6 +52,8 @@ assert.deepEqual(returned({ return_review_state: null }), [], 'a full return fro
 assert.deepEqual(returned({ return_review_state: 'pending', sale_status: 'cancelled' }), [])
 assert.deepEqual(returned({ return_review_state: 'pending', return_state: 'partial' }), [])
 
+assert.deepEqual(shown(row({ sale_status: 'completed', amount_paid_usd: 30, no_open_shift: true })).marks, ['No shift'])
+assert.deepEqual(shown(row({ sale_status: 'completed', amount_paid_usd: 30, no_open_shift: true }), 'km').marks, ['គ្មានវេន'])
 assert.deepEqual(shown(row({ sale_status: 'completed', amount_paid_usd: 30 })), { chips: ['Completed'], marks: [] })
 
 // The badge leaves the word Returned to the marks, so every badge of a sale has its marks beside it.
@@ -63,4 +65,4 @@ for (const entry of readdirSync(path.join(src, 'components'), { recursive: true 
 }
 assert.match(read('components/sales/Sales.tsx'), /onConfirmReturn=\{canConfirmReturn \? /, 'who may not confirm does not see the button')
 
-console.log('PASS the marks of a sale: debt lowered, full return to confirm')
+console.log('PASS the marks of a sale: debt lowered, full return to confirm, no open shift')

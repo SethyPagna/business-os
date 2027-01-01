@@ -9305,5 +9305,6 @@
   "returned_to_confirm": "បានប្រគល់ ត្រូវបញ្ជាក់",
   "record_kind_return_confirmed": "បានបញ្ជាក់ការប្រគល់",
   "return_not_confirmed": "ការប្រគល់មិនទាន់បានបញ្ជាក់ទេ។ សូមព្យាយាមម្តងទៀត។",
-  "no_return_to_confirm": "គ្មានអ្វីត្រូវបញ្ជាក់ទៀតទេ។"
+  "no_return_to_confirm": "គ្មានអ្វីត្រូវបញ្ជាក់ទៀតទេ។",
+  "no_open_shift": "គ្មានវេន"
 }
