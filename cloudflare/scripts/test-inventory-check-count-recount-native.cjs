@@ -232,8 +232,8 @@ async function emptiedStaysClosed() {
   const resumed = await t.w.call('emp1', 'PATCH', `${IC}/sessions/${open}`, { expectedRevision: revision(), requestId: t.w.rid('r'), action: 'resume' })
   assert.deepEqual([resumed.status, resumed.json.code], [409, 'inventory_check_session_final'], JSON.stringify(resumed.json))
 }
-async function fourRounds() {
-  const t = await world()
+async function fourRounds(fixStock) {
+  const t = await world({ fixStock })
   const line = (countedQuantity) => [{ productId: ONE, countedQuantity, seenQuantity: 10 }]
   const counts = [await t.send('emp1', line(7))]
   const task = ok(await t.back(counts[0]), 200, 'first hand back').item.id
@@ -249,13 +249,12 @@ async function fourRounds() {
   const last = await t.send('emp1', line(3))
   const board = (await t.board()).filter((row) => row.status === 'open')
   assert.deepEqual(board.map((row) => [row.id, row.approval_state]), [[task, 'waiting']])
-  assert.deepEqual((await t.listed()).filter((row) => row.review?.can_approve).map((row) => row.id), [], 'the task is the one row to approve')
+  assert.deepEqual((await t.listed()).filter((row) => row.review?.can_approve).map((row) => row.id), fixStock ? [] : [last])
   assert.equal((await t.listed()).some((row) => counts.includes(row.id)), false)
   for (const [index, id] of counts.entries()) {
     const history = ok(await t.w.call('admin', 'GET', `${IC}/sessions/${id}/history?pageSize=100`), 200, 'history').items
     assert.deepEqual(history.filter((event) => event.after?.cause === 'recount' && event.before?.counted_quantity != null).map((event) => event.before.counted_quantity), [[7, 6, 5, 4][index]], 'every earlier figure is kept')
   }
-  assert.ok(last)
 }
 
 async function approvedTaskKeepsItsCounts() {
@@ -276,8 +275,18 @@ async function approvedTaskKeepsItsCounts() {
   const again = await t.send('emp1', [{ productId: ONE, countedQuantity: 8, seenQuantity: 10 }])
   assert.equal((await t.review(again, 'admin')).can_recount, true, 'a count made after the approval can be handed back')
 }
+async function freeTaskStaysFree() {
+  const t = await world()
+  const issued = ok(await t.w.call('admin', 'POST', `${IC}/tasks`, { branchId: 1, requestId: t.w.rid('issue'), productIds: [ONE, TWO] }), 201, 'issue')
+  const task = issued.item?.id ?? issued.task?.id ?? issued.id
+  await pause()
+  const counted = await t.send('emp1', [{ productId: ONE, countedQuantity: 7, seenQuantity: 10 }])
+  assert.equal(ok(await t.back(counted), 200, 'hand back').item.id, task)
+  const row = (await t.board()).find((each) => each.id === task)
+  assert.deepEqual([row.picked_up_by, t.tasks()], [null, 1], 'a task nobody picked up stays free for everybody')
+}
 ;(async () => {
-  for (const [name, scene] of Object.entries({ 'hand back, ic_fix_stock on': () => handsBack(true), 'hand back, ic_fix_stock off': () => handsBack(false), whoMay, counterWithoutTasks, meanwhile, stockSet, openTaskCovered, countedAgain, emptiedStaysClosed, fourRounds, approvedTaskKeepsItsCounts })) {
+  for (const [name, scene] of Object.entries({ 'hand back, ic_fix_stock on': () => handsBack(true), 'hand back, ic_fix_stock off': () => handsBack(false), whoMay, counterWithoutTasks, meanwhile, stockSet, openTaskCovered, countedAgain, emptiedStaysClosed, 'four rounds, ic_fix_stock on': () => fourRounds(true), 'four rounds, ic_fix_stock off': () => fourRounds(false), approvedTaskKeepsItsCounts, freeTaskStaysFree })) {
     await scene()
     console.log(`ok ${name}`)
   }

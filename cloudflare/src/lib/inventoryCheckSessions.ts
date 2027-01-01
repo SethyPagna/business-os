@@ -1628,13 +1628,13 @@ export async function recountInventoryCheckCount(db: D1Compat, principal: Invent
   const ids = JSON.stringify([sessionId]), setFrom = stockSetFromSql(approvals)
   if ((await db.prepare(`SELECT (${setFrom}) AS taken`).get<{ taken: number }>({ org: actor.organization_id, all: ids }))?.taken) fail(409, 'inventory_check_count_recount_set')
   // Per product: is a figure of it under an approved task, has it been counted since, and does an open task already ask for it.
-  const products = await db.prepare(`SELECT p.product,p.approved,p.newer,p.task,t.revision,t.approval_state,${OPEN_PICKUP_SQL('p.task', '@org')} AS picked FROM (
+  const products = await db.prepare(`SELECT p.product,p.approved,p.newer,p.task,t.revision,t.approval_state FROM (
       SELECT i.product_id AS product, (${approvedRestSql('i')}) AS approved,
         EXISTS(SELECT 1 FROM inventory_check_items x INDEXED BY inventory_check_items_product_latest CROSS JOIN inventory_check_sessions xs ON xs.id=x.session_id
           WHERE x.product_id=i.product_id AND x.branch_id=i.branch_id AND x.updated_at>=i.updated_at AND x.session_id<>i.session_id AND ${finalCountSql('x', 'xs', '@org')}) AS newer,
         (SELECT t.id FROM ${taskOfItemSql('i')} AND t.status='open' ORDER BY t.started_at LIMIT 1) AS task
       FROM inventory_check_items i WHERE i.session_id=@id) p LEFT JOIN inventory_check_sessions t ON t.id=p.task`)
-    .all<{ product: number; approved: number | null; newer: number; task: string | null; revision: number | null; approval_state: string | null; picked: number }>({ id: sessionId, org: actor.organization_id })
+    .all<{ product: number; approved: number | null; newer: number; task: string | null; revision: number | null; approval_state: string | null }>({ id: sessionId, org: actor.organization_id })
   if (products.some((row) => row.approved)) fail(409, 'inventory_check_count_task_approved')
   // A product counted since is not asked for again, and one an open task asks for stays with that task: never a second open task for it.
   const live = products.filter((row) => !row.newer), need = live.filter((row) => !row.task).map((row) => row.product), standing = live.find((row) => row.task)
@@ -1642,7 +1642,8 @@ export async function recountInventoryCheckCount(db: D1Compat, principal: Invent
   const counterWorks = await counterWhoMayWork(db, actor.organization_id, session.created_by)
   const owner = parse(session.scope_json).task
   const now = new Date().toISOString(), name = actorSnapshot(actor), task = need.length ? crypto.randomUUID() : standing!.task!, pickup = crypto.randomUUID()
-  const pickedUp = counterWorks && (need.length > 0 || !standing!.picked)
+  // A task that already stands keeps whoever holds it, or stays free.
+  const pickedUp = counterWorks && need.length > 0
   // The reopen below moves a task that waits one revision on.
   const revision = need.length ? 0 : Number(standing!.revision) + (standing!.approval_state === 'waiting' ? 1 : 0)
   const params = { id: sessionId, org: actor.organization_id, rev: session.revision, now, all: ids, ids, actorId: actor.id, actorName: name, reason, key, hash,
