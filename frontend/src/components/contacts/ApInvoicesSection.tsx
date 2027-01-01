@@ -25,6 +25,9 @@ import InvoiceDetailFloat from './InvoiceDetailFloat.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
 import EntityLink from '../shared/EntityLink.tsx'
 
+/** What tells two invoices apart beside open details. */
+const LEAD_COLUMNS: ReadonlySet<string> = new Set(['date', 'supplier', 'outstanding'])
+
 type TranslateFn = (key: string) => string | undefined
 
 // M-audit follow-through: the legacy supplier AP ledger (the old system's
@@ -83,7 +86,7 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
   const tr = (key: string, fallback: string): string => t(key) || fallback
   const sizing = useContactColumns('contacts_supplier_bills')
   const head = (key: string, label: string, align = '') => (
-    <th data-column={key} style={sizing.style(key)} className={`relative px-3 py-2 ${align}`}>{label}{sizing.grip(key, label)}</th>
+    <th data-column={key} style={sizing.style(key)} className={`${LEAD_COLUMNS.has(key) ? '' : 'beside:hidden '}relative px-3 py-2 ${align}`}>{label}{sizing.grip(key, label)}</th>
   )
   // Several of each; an empty list is All.
   const [branchPicks, setBranchPicks] = useState<string[]>([])
@@ -307,7 +310,7 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
                 drag sideways. Same split, and the same "click the row to open
                 the detail", as the Sales list. */}
             <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-              <table className={`list-table w-full min-w-[980px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
+              <table className={`beside-table list-table w-full min-w-[980px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
                 <thead>
                   <tr ref={sizing.rowRef}>
                     {head('date', tr('invoice_date', 'Invoice date'))}
@@ -327,21 +330,22 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
                   {invoices.map((row) => (
                     <tr
                       key={row.id}
+                      aria-current={detail?.id === row.id ? 'true' : undefined}
                       className="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40"
                       onClick={() => setDetail(row)}
                     >
                       <td className="whitespace-nowrap px-3 py-2 text-gray-800 dark:text-gray-100"><time dateTime={row.invoice_date}>{fmtDate(row.invoice_date)}</time></td>
-                      <td className="px-3 py-2 text-gray-500">{branchLabel(row.source_branch)}</td>
+                      <td className="beside:hidden px-3 py-2 text-gray-500">{branchLabel(row.source_branch)}</td>
                       <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierName(row)}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-gray-500">
+                      <td className="beside:hidden whitespace-nowrap px-3 py-2 text-gray-500">
                         {row.invoice_no || '--'}
                         <span className="ml-1 text-[10px] text-gray-400">#{row.legacy_id}</span>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-gray-500">{row.due_date ? <time dateTime={row.due_date}>{fmtDate(row.due_date)}</time> : '--'}</td>
-                      {canViewCosts ? <td className="px-3 py-2 text-right text-gray-500">{money(row.taxable_amount_usd)}</td> : null}
-                      {canViewCosts ? <td className="px-3 py-2 text-right text-gray-500">{money(row.vat_amount_usd)}</td> : null}
-                      {canViewCosts ? <td className="px-3 py-2 text-right font-medium text-gray-800 dark:text-gray-100">{money(row.total_amount_usd)}</td> : null}
-                      {canViewCosts ? <td className="px-3 py-2 text-right text-gray-800 dark:text-gray-100">{money(row.amount_paid_usd)}</td> : null}
+                      <td className="beside:hidden whitespace-nowrap px-3 py-2 text-gray-500">{row.due_date ? <time dateTime={row.due_date}>{fmtDate(row.due_date)}</time> : '--'}</td>
+                      {canViewCosts ? <td className="beside:hidden px-3 py-2 text-right text-gray-500">{money(row.taxable_amount_usd)}</td> : null}
+                      {canViewCosts ? <td className="beside:hidden px-3 py-2 text-right text-gray-500">{money(row.vat_amount_usd)}</td> : null}
+                      {canViewCosts ? <td className="beside:hidden px-3 py-2 text-right font-medium text-gray-800 dark:text-gray-100">{money(row.total_amount_usd)}</td> : null}
+                      {canViewCosts ? <td className="beside:hidden px-3 py-2 text-right text-gray-800 dark:text-gray-100">{money(row.amount_paid_usd)}</td> : null}
                       {canViewCosts ? <td className={`px-3 py-2 text-right font-medium ${Number(row.outstanding_balance_usd) > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-gray-500'}`}>{money(row.outstanding_balance_usd)}</td> : null}
                       <td className="px-3 py-2">{statusChip(row)}</td>
                     </tr>

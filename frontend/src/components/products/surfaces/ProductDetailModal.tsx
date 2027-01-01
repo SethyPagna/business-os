@@ -21,6 +21,7 @@ import { ADMIN_MAX_PRODUCT_GALLERY_IMAGES } from '../helpers/productGalleryHelpe
 import { useLowStockConfig } from '../../../AppContext'
 import { effectiveLowStockThreshold } from '../../../utils/lowStockSettings.ts'
 import { useDialogKeyboard } from '../../shared/useDialogKeyboard.ts'
+import BesideDivider from '../../shared/BesideDivider.tsx'
 import { useBesideWindow } from '../../shared/besideWindow.ts'
 import { useVisualViewportInset } from '../../../utils/useVisualViewportInset.ts'
 import { useInert } from '../../shared/useInert.ts'
@@ -505,7 +506,7 @@ export default function ProductDetailModal({
         ) : null}
 
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className={`min-h-0 flex-1 space-y-2.5 overflow-auto px-4 ${folding ? 'pb-3 pt-1' : 'py-3'}`}>
+          <div className={`beside-body min-h-0 flex-1 space-y-2.5 overflow-auto px-4 ${folding ? 'pb-3 pt-1' : 'py-3'}`}>
             {folding ? (renderStock ? renderStock(stockLine) : stockLine) : (
               // Phones: one column. sm and up: identity rows left, prices and stock right, split by a thin divider; the links row spans both.
               <div className="beside-stack grid grid-cols-1 gap-y-2.5 sm:grid-cols-2 sm:gap-x-5 sm:divide-x sm:divide-gray-100 dark:sm:divide-gray-700">
@@ -592,6 +593,7 @@ export default function ProductDetailModal({
           ) : null}
         </div>
       </div>
+      <BesideDivider />
     </div>
     {/* Owner, 25 Sep 2026: opening a specific record from this sheet "goes
         back to the default view instead of showing that record, with no

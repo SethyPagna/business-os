@@ -1832,16 +1832,16 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
 
         <div className="card hidden flex-col sm:flex">
           <div className="overflow-x-auto">
-            <table className="table-bordered w-full text-xs" style={{ minWidth: 680 }}>
+            <table className="beside-table table-bordered w-full text-xs" style={{ minWidth: 680 }}>
               <thead className="sticky top-0 z-10">
                 <tr>
                   <th data-tone="violet" className="whitespace-nowrap px-2.5 py-2 text-left">{tr('reference', 'Reference')}</th>
-                  <th className="whitespace-nowrap px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('date', 'Date')}</th>
+                  <th className="beside:hidden whitespace-nowrap px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('date', 'Date')}</th>
                   <th className="px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('product_name', 'Product')}</th>
                   <th className="whitespace-nowrap px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('route', 'Route')}</th>
                   <th data-tone="blue" className="px-2.5 py-2 text-right">{tr('quantity', 'Qty')}</th>
-                  <th className="px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('transfer_note', 'Note')}</th>
-                  <th className="px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('user', 'User')}</th>
+                  <th className="beside:hidden px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('transfer_note', 'Note')}</th>
+                  <th className="beside:hidden px-2.5 py-2 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('user', 'User')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1852,11 +1852,12 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
                 ) : visibleTransfers.length === 0 ? (
                   <tr><td colSpan={7} className="py-10 text-center text-gray-400">{tr('no_filter_matches', 'No transfers match the current filter')}</td></tr>
                 ) : visibleTransfers.map((transfer) => (
-                  <tr key={transfer.id} className="table-row cursor-pointer hover:bg-violet-50/50 dark:hover:bg-violet-950/10" onClick={() => setTransferDetail(transfer)}>
+                  <tr key={transfer.id} aria-current={transferDetail?.id === transfer.id ? 'true' : undefined} className="table-row cursor-pointer hover:bg-violet-50/50 dark:hover:bg-violet-950/10" onClick={() => setTransferDetail(transfer)}>
                     <td className="whitespace-nowrap px-2.5 py-1.5">
                       <div className="font-mono text-[11px] font-semibold text-violet-700 dark:text-violet-300" title={`${tr('transfer', 'Transfer')} #${transfer.id}`}>{formatTransferReference(transfer.id)}</div>
+                      <span className="hidden beside:block whitespace-normal text-[11px] text-gray-500">{formatTransferDate(transfer.created_at)}</span>
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-1.5 text-[11px] text-gray-400">{formatTransferDate(transfer.created_at)}</td>
+                    <td className="beside:hidden whitespace-nowrap px-2.5 py-1.5 text-[11px] text-gray-400">{formatTransferDate(transfer.created_at)}</td>
                     <td className="max-w-[16rem] whitespace-normal break-words px-2.5 py-1.5 font-medium text-gray-800 dark:text-gray-200">{productLink(transfer.product_name)}</td>
                     <td className="px-2.5 py-1.5">
                       <div className="flex min-w-0 items-center gap-1">
@@ -1866,8 +1867,8 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
                       </div>
                     </td>
                     <td className="bg-blue-50/30 px-2.5 py-1.5 text-right font-bold text-blue-700 dark:bg-blue-950/10 dark:text-blue-300">{transfer.quantity}</td>
-                    <td className="max-w-[14rem] px-2.5 py-1.5 text-gray-500"><div className="detail-scroll-text" title={transfer.note || undefined}>{historyField(transfer.note)}</div></td>
-                    <td className="max-w-[10rem] px-2.5 py-1.5 text-gray-500"><div className="detail-scroll-text" title={transfer.user_name || undefined}>{historyActor(transfer.user_name)}</div></td>
+                    <td className="beside:hidden max-w-[14rem] px-2.5 py-1.5 text-gray-500"><div className="detail-scroll-text" title={transfer.note || undefined}>{historyField(transfer.note)}</div></td>
+                    <td className="beside:hidden max-w-[10rem] px-2.5 py-1.5 text-gray-500"><div className="detail-scroll-text" title={transfer.user_name || undefined}>{historyActor(transfer.user_name)}</div></td>
                   </tr>
                 ))}
               </tbody>
@@ -1942,7 +1943,7 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
       {transferDetail ? (
         <Modal title={`${tr('transfer_history', 'Transfer History')} · ${formatTransferReference(transferDetail.id)}`} onClose={() => setTransferDetail(null)} beside unsavedChanges="read-only">
           <div className="space-y-3 text-sm">
-            <dl className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
+            <dl className="beside-rows divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
               {([
                 [tr('product_name', 'Product'), productLink(transferDetail.product_name, () => setTransferDetail(null))],
                 [tr('route', 'Route'), `${historyField(transferDetail.from_name)} → ${historyField(transferDetail.to_name)}`],

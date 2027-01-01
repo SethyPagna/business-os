@@ -86,12 +86,14 @@ export default function UserDetailSheet({ user, roles, canManage, canRecoverOtp,
       unsavedChanges="read-only"
     >
       <div className="space-y-3">
-        {rowData.map(([label, value]) => (
-          <div key={label} className="flex gap-3">
-            <span className="w-28 flex-shrink-0 pt-0.5 text-xs text-gray-400">{label}</span>
-            <span className="text-sm text-gray-800 dark:text-gray-200">{value}</span>
-          </div>
-        ))}
+        <div className="beside-rows gap-y-3 space-y-3">
+          {rowData.map(([label, value]) => (
+            <div key={label} className="flex gap-3">
+              <span className="w-28 flex-shrink-0 pt-0.5 text-xs text-gray-400">{label}</span>
+              <span className="text-sm text-gray-800 dark:text-gray-200">{value}</span>
+            </div>
+          ))}
+        </div>
 
         <div className="flex gap-3">
           <span className="w-28 flex-shrink-0 pt-0.5 text-xs text-gray-400">{translateLabel(t, 'permissions', 'Permissions')}</span>

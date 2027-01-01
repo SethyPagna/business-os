@@ -527,15 +527,15 @@ function UsersDesktopSkeletonRows() {
           </div>
         </div>
       </td>
-      <td className="px-4 py-3"><div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-700" /></td>
-      <td className="px-4 py-3"><div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-700" /></td>
-      <td className="px-4 py-3"><div className="h-3 w-32 rounded bg-slate-200 dark:bg-slate-700" /></td>
+      <td className="beside:hidden px-4 py-3"><div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-700" /></td>
+      <td className="beside:hidden px-4 py-3"><div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-700" /></td>
+      <td className="beside:hidden px-4 py-3"><div className="h-3 w-32 rounded bg-slate-200 dark:bg-slate-700" /></td>
       <td className="px-4 py-3"><div className="h-5 w-20 rounded-full bg-slate-200 dark:bg-slate-700" /></td>
       <td className="px-4 py-3"><div className="mx-auto h-5 w-16 rounded-full bg-slate-200 dark:bg-slate-700" /></td>
-      <td className="px-4 py-3"><div className="mx-auto h-5 w-14 rounded-full bg-slate-200 dark:bg-slate-700" /></td>
-      <td className="px-4 py-3"><div className="h-3 w-20 rounded bg-slate-200 dark:bg-slate-700" /></td>
-      <td className="px-3 py-3"><div className="mx-auto h-9 w-16 rounded-lg bg-slate-100 dark:bg-slate-800" /></td>
-      <td className="px-2 py-3"><div className="ml-auto h-8 w-8 rounded-lg bg-slate-100 dark:bg-slate-800" /></td>
+      <td className="beside:hidden px-4 py-3"><div className="mx-auto h-5 w-14 rounded-full bg-slate-200 dark:bg-slate-700" /></td>
+      <td className="beside:hidden px-4 py-3"><div className="h-3 w-20 rounded bg-slate-200 dark:bg-slate-700" /></td>
+      <td className="beside:hidden px-3 py-3"><div className="mx-auto h-9 w-16 rounded-lg bg-slate-100 dark:bg-slate-800" /></td>
+      <td className="beside:hidden px-2 py-3"><div className="ml-auto h-8 w-8 rounded-lg bg-slate-100 dark:bg-slate-800" /></td>
     </tr>
   ))
 }
@@ -1585,19 +1585,19 @@ export default function Users() {
         <>
           <div className="card hidden flex-col overflow-hidden sm:flex">
             <div className="overflow-auto">
-              <table className="w-full min-w-[1080px] text-sm table-bordered">
+              <table className="beside-table w-full min-w-[1080px] text-sm table-bordered">
                 <thead className="sticky top-0 z-10">
                   <tr>
                     <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('full_name', 'Name')}</th>
-                    <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('username', 'Username')}</th>
-                    <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('phone', 'Phone')}</th>
-                    <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('email', 'Email')}</th>
+                    <th className="beside:hidden px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('username', 'Username')}</th>
+                    <th className="beside:hidden px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('phone', 'Phone')}</th>
+                    <th className="beside:hidden px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('email', 'Email')}</th>
                     <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('role', 'Role')}</th>
                     <th className="px-4 py-3 text-center font-semibold text-gray-600 dark:text-gray-400">{tr('status', 'Status')}</th>
-                    <th className="px-4 py-3 text-center font-semibold text-gray-600 dark:text-gray-400">2FA</th>
-                    <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('added_on', 'Added')}</th>
-                    <th className="px-3 py-3 text-center font-semibold text-gray-600 dark:text-gray-400">{tr('shift_history', 'Shift history')}</th>
-                    <th className="w-10 px-2 py-3" />
+                    <th className="beside:hidden px-4 py-3 text-center font-semibold text-gray-600 dark:text-gray-400">2FA</th>
+                    <th className="beside:hidden px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('added_on', 'Added')}</th>
+                    <th className="beside:hidden px-3 py-3 text-center font-semibold text-gray-600 dark:text-gray-400">{tr('shift_history', 'Shift history')}</th>
+                    <th className="beside:hidden w-10 px-2 py-3" />
                   </tr>
                 </thead>
                 <tbody>
@@ -1608,7 +1608,7 @@ export default function Users() {
                       <td colSpan={10} className="py-8 text-center text-gray-400">{t('no_data') || 'No data'}</td>
                     </tr>
                   ) : filteredUsers.map((user) => (
-                    <tr key={user.id} className="table-row cursor-pointer" onClick={() => { setSelectedUser(user); setModal('userDetail') }}>
+                    <tr key={user.id} aria-current={modal === 'userDetail' && selectedUser?.id === user.id ? 'true' : undefined} className="table-row cursor-pointer" onClick={() => { setSelectedUser(user); setModal('userDetail') }}>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-blue-100 text-sm font-bold text-blue-600 dark:bg-blue-900/40 dark:text-blue-300">
@@ -1620,17 +1620,17 @@ export default function Users() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-gray-500 dark:text-gray-400">{user.username}</td>
-                      <td className="px-4 py-3 text-gray-500 dark:text-gray-400">{formatContactValue(user.phone)}</td>
-                      <td className="px-4 py-3 text-gray-500 dark:text-gray-400">{formatContactValue(user.email)}</td>
+                      <td className="beside:hidden px-4 py-3 font-mono text-xs text-gray-500 dark:text-gray-400">{user.username}</td>
+                      <td className="beside:hidden px-4 py-3 text-gray-500 dark:text-gray-400">{formatContactValue(user.phone)}</td>
+                      <td className="beside:hidden px-4 py-3 text-gray-500 dark:text-gray-400">{formatContactValue(user.email)}</td>
                       <td className="px-4 py-3">{user.role_name ? <span className="badge-blue text-xs">{user.role_name}</span> : <span className="text-xs text-gray-400">{t('no_role') || 'No role'}</span>}</td>
                       <td className="px-4 py-3 text-center"><span className={user.is_active ? 'badge-green' : 'badge-red'}>{user.is_active ? (t('active') || 'Active') : (t('inactive') || 'Inactive')}</span></td>
-                      <td className="px-4 py-3 text-center">{user.otp_enabled ? <span className="badge-green text-xs">{tr('enabled', 'Enabled')}</span> : <span className="text-xs text-gray-400">{tr('off', 'Off')}</span>}</td>
-                      <td className="px-4 py-3 text-xs text-gray-400">{fmtDate(user.created_at)}</td>
-                      <td className="px-3 py-2 text-center" onClick={(event) => event.stopPropagation()}>
+                      <td className="beside:hidden px-4 py-3 text-center">{user.otp_enabled ? <span className="badge-green text-xs">{tr('enabled', 'Enabled')}</span> : <span className="text-xs text-gray-400">{tr('off', 'Off')}</span>}</td>
+                      <td className="beside:hidden px-4 py-3 text-xs text-gray-400">{fmtDate(user.created_at)}</td>
+                      <td className="beside:hidden px-3 py-2 text-center" onClick={(event) => event.stopPropagation()}>
                         <ShiftHistoryPanel userId={user.id} compact label={tr('shift_code', 'Shift')} />
                       </td>
-                      <td className="px-2 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                      <td className="beside:hidden px-2 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                         <ThreeDot
                           canManage={canManageTargetUser(user)}
                           onDetails={() => { setSelectedUser(user); setModal('userDetail') }}

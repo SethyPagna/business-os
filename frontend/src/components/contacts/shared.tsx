@@ -280,7 +280,7 @@ export function DetailModal({ item, fields = [], onEdit, onDelete, onClose, t, e
             view needs to be made more compact") -- narrower label column and
             tighter vertical padding than the old 140px / py-2 layout, so more
             fields fit without scrolling. */}
-        <div className="max-h-[calc(60*var(--app-vh))] overflow-y-auto rounded-xl border border-gray-200 dark:border-zinc-700">
+        <div className="beside-rows max-h-[calc(60*var(--app-vh))] overflow-y-auto rounded-xl border border-gray-200 dark:border-zinc-700">
           {fields.map(([label, value], index) => (
             <div
               key={`${String(label)}-${index}`}
@@ -303,6 +303,9 @@ export function DetailModal({ item, fields = [], onEdit, onDelete, onClose, t, e
     </Modal>
   )
 }
+
+/** What tells two contacts apart beside open details. */
+const LEAD_COLUMNS: ReadonlySet<string> = new Set(['name', 'phone', 'membership', 'contact', 'area'])
 
 export function ContactTable<T extends ContactRow>({
   loading,
@@ -458,7 +461,7 @@ export function ContactTable<T extends ContactRow>({
       {pagerHost === undefined ? <div className="mb-2 flex justify-center"><TopPager>{pager}</TopPager></div> : null}
       {pagerHost ? createPortal(<TopPager>{pager}</TopPager>, pagerHost) : null}
       <div className="list-frame hidden overflow-x-auto md:block">
-        <table className={`list-table w-full text-xs ${sizing.tableClass}`}>
+        <table className={`beside-table list-table w-full text-xs ${sizing.tableClass}`}>
           <thead className="text-left">
             <tr ref={sizing.rowRef}>
               <th className={selectionModeActive ? 'w-10 px-3 py-2' : 'w-0 px-0 py-2'}>
@@ -479,12 +482,12 @@ export function ContactTable<T extends ContactRow>({
                 ) : null}
               </th>
               {columns.map((column, index) => (
-                <th key={columnKeys[index]} data-column={columnKeys[index]} style={sizing.style(columnKeys[index])} className="relative whitespace-nowrap px-3 py-1.5 font-semibold">
+                <th key={columnKeys[index]} data-column={columnKeys[index]} style={sizing.style(columnKeys[index])} className={`${LEAD_COLUMNS.has(columnKeys[index]) ? '' : 'beside:hidden '}relative whitespace-nowrap px-3 py-1.5 font-semibold`}>
                   {column}
                   {index < columns.length - 1 ? sizing.grip(columnKeys[index], String(column)) : null}
                 </th>
               ))}
-              <th className="w-10 px-2 py-1.5" />
+              <th className="beside:hidden w-10 px-2 py-1.5" />
             </tr>
           </thead>
           <tbody>

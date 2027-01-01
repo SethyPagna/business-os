@@ -80,7 +80,7 @@ export default function ContactToolbar({ tabs, history, actions, actionHost, sea
 
   if (wide) {
     return (
-      <div data-contact-toolbar="" className={PINNED_ROW}>
+      <div data-contact-toolbar="" className={`${PINNED_ROW} beside:flex-wrap`}>
         {sections}
         {history}
         {controls}

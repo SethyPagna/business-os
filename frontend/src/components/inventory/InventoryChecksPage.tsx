@@ -1381,7 +1381,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
 
   const facetsLimited = fresh ? data?.facetsLimited : undefined
 
-  const rowProps = { canViewStock: access.fields.stock, canViewCounts, t, onOpenProduct: openDetail } as const
+  const rowProps = { openProductId: detail?.id, canViewStock: access.fields.stock, canViewCounts, t, onOpenProduct: openDetail } as const
   const rowRefusals: Record<string, string> = {}
   for (const id of uncounted) {
     const entry = drafts[id]
@@ -1399,7 +1399,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const headerColumns = headerRow ? salesControl('columns') : null
   // The window shows the row as it stands now (a Set or a read by id changes it while the window is open).
   const detailNow = detail ? visibleProducts.find(product => product.id === detail.id) ?? detail : null
-  const listRowProps = { products: visibleProducts, drafts, selecting, rowRefusals, changedHere, locked: busy || !!submitAttempt.current, ...(issuingNow ? { picks, onPick: togglePick } : {}), canViewStock: access.fields.stock, canViewCounts,
+  const listRowProps = { products: visibleProducts, openProductId: detail?.id, drafts, selecting, rowRefusals, changedHere, locked: busy || !!submitAttempt.current, ...(issuingNow ? { picks, onPick: togglePick } : {}), canViewStock: access.fields.stock, canViewCounts,
     ...(access.fields.price ? { priceText, promotionRules: data?.promotionRules, exchangeRate } : {}),
     // Cost only for a viewer canViewAcquisitionCosts allows (fields.cost); the Worker sends the cost keys to nobody else either.
     ...(access.fields.cost ? { costText: priceText, onOpenCost: setCostFor } : {}), focusRequest, onCountEntered: onCommitted, t, onOpenProduct: openDetail, ...(selecting && !issuingNow ? { onOpenCount: openCount, advanceRequest } : {}), onCount: draftHandlers.onCount, onCause: draftHandlers.onCause, onConfirmMoved: draftHandlers.onConfirmMoved, ...(sales ? { sales } : {}), ...(headerColumns ? { columnsSlot: true } : {}),
@@ -1835,7 +1835,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
           <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300">{tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p>
           {branches.length > 1 ? <ChipRail label={t('branch')}>{branches.map(branch => <RailChip key={branch.id} selected={false} onClick={() => onSelect({ branchId: String(branch.id), sessionId: '', knownBranches: branches })}>{branch.name}</RailChip>)}</ChipRail> : null}
         </div>
-          : tasks.board ? <><InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask} canWork={access.canWorkTasks} busy={tasks.busy}
+          : tasks.board ? <><InventoryCheckTasksList openId={sheetTask?.id || sheetCount?.id} board={tasks.board} t={t} deviceCounts={draftCountOfTask} canWork={access.canWorkTasks} busy={tasks.busy}
             onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onRelease={task => { void releaseTask(task) }} onRecount={task => { void recountTask(task) }} onDetails={task => openSheet('task', task.id)}
             states={taskStates} branchName={severalBoards ? id => branches.find(branch => branch.id === id)?.name : undefined} countBranch={countBranchName} counts={outside}onCountOpen={count => openSheet('count', count.id)} onCountApprove={count => { void approveCount(count) }} onCountRecount={count => { void recountCount(count) }} />{!taskStates || isMultiActive(taskStates, 'closed') ? <InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /> : null}</>
             : tasks.failed || tasks.off || tasks.refusal ? null : <ListSkeleton loadingText={t('loading')} />)

@@ -50,6 +50,7 @@ import {
   productColumnsSurfaceKey,
   visibleProductColumns,
   type ProductColumn,
+  besideClass,
 } from './config/productTableColumns.ts'
 import { canChangeProductPrices } from '../../utils/productMergePriceAccess.ts'
 import { canChangeProductSupplier } from '../../utils/productSupplierAccess.ts'
@@ -822,7 +823,7 @@ type ProductRowCtx = {
 const SCAN_HIT_ROW_CLASS = 'bg-primary-50 dark:bg-primary-900/20 [&>td]:[box-shadow:inset_0_2px_0_0_var(--ui-accent,#9c7a3c),inset_0_-2px_0_0_var(--ui-accent,#9c7a3c)]'
 const SCAN_HIT_CARD_CLASS = 'outline outline-2 -outline-offset-2 outline-primary-500'
 
-function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { product: ProductRecord; indented?: boolean; ctx: ProductRowCtx }) {
+function ProductDesktopRowComponent({ product: p, indented = false, open = false, ctx }: { product: ProductRecord; indented?: boolean; open?: boolean; ctx: ProductRowCtx }) {
   const {
     branchFilter, branchNameById, catMap, copy, exchangeRate, fmtKHR, fmtUSD,
     getBranchQty, getBranchSummaryLabel, getBrandColor, getLongPressState,
@@ -1008,11 +1009,12 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
     const dataCellClass = (column: ProductColumn) => {
       const locked = isProductColumnLocked(column, { canEditPrices, canEditSupplier })
       const tone = column.key === 'cost' ? ' col-highlight-red' : column.key === 'price' && !locked ? ' col-highlight-green' : ''
-      return `overflow-hidden px-3 py-2 ${column.align === 'right' ? 'text-right' : 'text-left'}${tone}`
+      return `${besideClass(column.key)} overflow-hidden px-3 py-2 ${column.align === 'right' ? 'text-right' : 'text-left'}${tone}`
     }
     return (
       <tr
         key={productId}
+        aria-current={open ? 'true' : undefined}
         data-product-jump-id={productId}
         // The row's own click IS the surface here: it opens the product, or
         // toggles selection once select mode is live. `data-clickable` is how
@@ -1062,7 +1064,7 @@ function ProductDesktopRowComponent({ product: p, indented = false, ctx }: { pro
             without a tag, so the tag never changes the cell's box; it only
             reads the shared store, so the memoised row does not re-render when
             the pending list changes. */}
-        <td className={`px-2 py-2 ${pinClass}`} style={{ left: pinnedLeft('image', selectionModeActive) }}>
+        <td className={`beside:hidden px-2 py-2 ${pinClass}`} style={{ left: pinnedLeft('image', selectionModeActive) }}>
           <PendingReviewTag section="products" entityType="product" ids={rowScopeIds} className="-left-px top-1" />
           {indented ? null : (
             <button
@@ -1152,7 +1154,7 @@ const ProductDesktopRow = memo(ProductDesktopRowComponent)
 // Two lines by height, so the floated count badge takes the first line's corner only.
 const CORNER_NAME_STYLE = { display: 'block', maxHeight: '2lh' }
 
-function ProductMobileCardComponent({ product: p, indented = false, ctx }: { product: ProductRecord; indented?: boolean; ctx: ProductRowCtx }) {
+function ProductMobileCardComponent({ product: p, indented = false, open = false, ctx }: { product: ProductRecord; indented?: boolean; open?: boolean; ctx: ProductRowCtx }) {
   const canViewCosts = canViewAcquisitionCosts(useProductsApp().user)
   const {
     branchFilter, branchNameById, copy, exchangeRate, fmtKHR, fmtUSD,
@@ -1257,6 +1259,7 @@ function ProductMobileCardComponent({ product: p, indented = false, ctx }: { pro
     return (
       <div
         key={productId}
+        aria-current={open ? 'true' : undefined}
         data-product-jump-id={productId}
         // Same declaration as renderDesktopProductRow -- see its comment.
         data-clickable="true"
@@ -4989,13 +4992,14 @@ function ProductsFullEditor() {
     columns: productColumns, canEditPrices, canEditSupplier, soleBranchName, scanHitId,
   }), [scanHitId, productColumns, canEditPrices, canEditSupplier, soleBranchName, branchFilter, branchNameById, catMap, copy, exchangeRate, fmtKHR, fmtUSD, getBranchQty, getBranchSummaryLabel, getBrandColor, getLongPressState, isSelectionScopeFullySelected, isSelectionScopePartiallySelected, openLightbox, promotionRules, lowStockConfig, renderMetaPill, renderUnitChip, selectionModeActive, t, toggleSelectionScope, tr, exactDuplicateIndex, dupResolverBusyKey, canMergeDuplicates, handleDuplicateKeepThis, handleDuplicateKeepBoth, navigateTo, setDetailProduct, setCostFloatProduct])
 
+  const openProductId = detailProduct?.id
   const renderDesktopProductRow = useCallback((p: ProductRecord, { indented = false }: { indented?: boolean } = {}) => (
-    <ProductDesktopRow key={p.id} product={p} indented={indented} ctx={productRowCtx} />
-  ), [productRowCtx])
+    <ProductDesktopRow key={p.id} product={p} indented={indented} open={openProductId === p.id} ctx={productRowCtx} />
+  ), [productRowCtx, openProductId])
 
   const renderMobileProductCard = useCallback((p: ProductRecord, { indented = false }: { indented?: boolean } = {}) => (
-    <ProductMobileCard key={p.id} product={p} indented={indented} ctx={productRowCtx} />
-  ), [productRowCtx])
+    <ProductMobileCard key={p.id} product={p} indented={indented} open={openProductId === p.id} ctx={productRowCtx} />
+  ), [productRowCtx, openProductId])
 
   // One unified thumbnail for a whole name-group (see the `indented`
   // branches just above, which omit each row's own image once a group
@@ -5217,7 +5221,7 @@ function ProductsFullEditor() {
             </ChipRail>
           </div>
         )}
-        <div className="w-full min-w-0 overflow-x-auto pb-1 sm:ml-auto sm:w-auto sm:flex-shrink-0 sm:pb-0">
+        <div className="w-full min-w-0 overflow-x-auto pb-1 sm:ml-auto sm:w-auto sm:flex-shrink-0 sm:pb-0 beside:!shrink">
           {/* Each handler is passed only when this role's tier actually
               permits the action -- HeaderActions drops any control whose
               handler is undefined (see its own comment). `can()` reads

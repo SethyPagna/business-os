@@ -1428,6 +1428,7 @@ function SuppliersTab({ t, notify, active = true, initialSearch, onLinkTaken, ac
           return (
           <tr
             key={supplier.id}
+            aria-current={modal === 'detail' && selected?.id === supplier.id ? 'true' : undefined}
             className={`table-row cursor-pointer select-none hover:bg-gray-50 dark:hover:bg-gray-700/30 ${selectedIds.has(Number(supplier.id)) ? 'bg-blue-50 dark:bg-blue-900/20' : ''}`}
             {...(canBulkContacts && !selectionModeActive ? rowLongPress : {})}
             onClickCapture={(event) => {
@@ -1448,11 +1449,11 @@ function SuppliersTab({ t, notify, active = true, initialSearch, onLinkTaken, ac
             </td>
             <td className="max-w-[13rem] cursor-pointer px-3 py-1.5 font-medium text-gray-900 dark:text-white" onClick={() => handleContactCellClick(supplier)}><span className="detail-scroll-text">{supplier.name}</span></td>
             <td className="cursor-pointer whitespace-nowrap px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(supplier)}>{primaryOption.phone || supplier.phone || '--'}</td>
-            <td className="max-w-[12rem] cursor-pointer px-3 py-1.5 text-[11px] text-gray-500" onClick={() => handleContactCellClick(supplier)}><span className="detail-scroll-text">{primaryOption.email || supplier.email || '--'}</span></td>
+            <td className="beside:hidden max-w-[12rem] cursor-pointer px-3 py-1.5 text-[11px] text-gray-500" onClick={() => handleContactCellClick(supplier)}><span className="detail-scroll-text">{primaryOption.email || supplier.email || '--'}</span></td>
             <td className="cursor-pointer px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(supplier)}>{primaryOption.name || supplier.contact_person || '--'}</td>
-            <td className="cursor-pointer px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(supplier)}>{supplier.gender ? tr(supplier.gender, supplier.gender) : tr('unspecified', 'Unspecified')}</td>
-            <td className="cursor-pointer whitespace-nowrap px-3 py-1.5 text-[11px] text-gray-500" onClick={() => handleContactCellClick(supplier)}>{fmtDateTime24(supplier.created_at)}</td>
-            <td className="px-2 py-1.5 text-right" onClick={(event) => event.stopPropagation()}>
+            <td className="beside:hidden cursor-pointer px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(supplier)}>{supplier.gender ? tr(supplier.gender, supplier.gender) : tr('unspecified', 'Unspecified')}</td>
+            <td className="beside:hidden cursor-pointer whitespace-nowrap px-3 py-1.5 text-[11px] text-gray-500" onClick={() => handleContactCellClick(supplier)}>{fmtDateTime24(supplier.created_at)}</td>
+            <td className="beside:hidden px-2 py-1.5 text-right" onClick={(event) => event.stopPropagation()}>
               <ThreeDotMenu onDetails={() => { setSelected(supplier); setModal('detail') }} onEdit={canEditContact ? () => { setSelected(supplier); setModal('form') } : undefined} onDelete={canDeleteContact ? () => handleDelete(supplier) : undefined} />
             </td>
           </tr>

@@ -1,3 +1,4 @@
+import HiddenColumns from '../shared/HiddenColumns.tsx'
 import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
@@ -129,6 +130,8 @@ interface ReturnsListSurfaceProps {
   // with a mouse). The desktop column-header checkbox is select-all.
   selectionModeActive: boolean
   getReturnLongPressState: (rowId: number) => LongPressState
+  /** The return whose details are open. */
+  openReturnId?: ReturnRecord['id']
   setDetailRet: (ret: ReturnRecord) => void
   /** 6.0.992: full Returns access updates a locked return's money details from its row (ReturnLegacyLockTag); absent = reason only. */
   onConvertLegacy?: (id: number) => void
@@ -154,13 +157,13 @@ function ReturnsDesktopSkeletonRows() {
       {/* Select column collapsed while loading (selection can't be active). */}
       <td className="px-0 py-3" />
       <td className="px-4 py-3"><div className="h-4 w-24 rounded bg-orange-100 dark:bg-orange-900/40" /></td>
-      <td className="px-4 py-3"><div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-700" /></td>
-      <td className="px-4 py-3"><div className="h-3 w-20 rounded bg-slate-200 dark:bg-slate-700" /></td>
+      <td className="beside:hidden px-4 py-3"><div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-700" /></td>
+      <td className="beside:hidden px-4 py-3"><div className="h-3 w-20 rounded bg-slate-200 dark:bg-slate-700" /></td>
       <td className="px-4 py-3"><div className="h-3 w-28 rounded bg-slate-200 dark:bg-slate-700" /></td>
-      <td className="px-4 py-3"><div className="h-3 w-32 rounded bg-slate-200 dark:bg-slate-700" /></td>
-      <td className="px-4 py-3"><div className="h-5 w-20 rounded-full bg-slate-200 dark:bg-slate-700" /></td>
+      <td className="beside:hidden px-4 py-3"><div className="h-3 w-32 rounded bg-slate-200 dark:bg-slate-700" /></td>
+      <td className="beside:hidden px-4 py-3"><div className="h-5 w-20 rounded-full bg-slate-200 dark:bg-slate-700" /></td>
       <td className="px-4 py-3"><div className="ml-auto h-4 w-16 rounded bg-slate-200 dark:bg-slate-700" /></td>
-      <td className="px-2 py-3"><div className="ml-auto h-6 w-6 rounded bg-slate-200 dark:bg-slate-700" /></td>
+      <td className="beside:hidden px-2 py-3"><div className="ml-auto h-6 w-6 rounded bg-slate-200 dark:bg-slate-700" /></td>
     </tr>
   ))
 }
@@ -201,6 +204,7 @@ export default function ReturnsListSurface({
   selectionEnabled,
   selectionModeActive,
   getReturnLongPressState,
+  openReturnId,
   setDetailRet,
   onConvertLegacy,
   showReturnActionGroups,
@@ -241,7 +245,9 @@ export default function ReturnsListSurface({
       {!isMobileViewport ? (
       <div className="desktop-dense-only dense-data-shell">
         <div className="overflow-x-auto">
-          <table className="dense-data-table min-w-[720px]">
+          <table className="beside-table dense-data-table min-w-[720px]">
+            {/* Only beside open details: the columns that stay, then those that are hidden. */}
+            <colgroup className="hidden beside:table-column-group"><col className={selectionModeActive ? 'w-10' : '!w-0'} /><col className="w-[7rem]" /><col />{cols.isVisible('status') ? <col className="w-[5.5rem]" /> : null}<col className="w-[5.5rem]" /><HiddenColumns count={columnCount - (cols.isVisible('status') ? 5 : 4)} /></colgroup>
             <thead className="sticky top-0 z-10">
               <tr>
                 <th className={`${selectionModeActive ? 'w-10' : 'w-0'} ${selectCellPad} py-3`}>
@@ -257,16 +263,16 @@ export default function ReturnsListSurface({
                   ) : null}
                 </th>
                 <th className="w-[6.5rem] xl:w-[10.5rem] px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('return_number', 'Return #')}</th>
-                <th className="w-14 px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('time', 'Time')}</th>
-                <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('reference', 'Reference')}</th>
+                <th className="beside:hidden w-14 px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('time', 'Time')}</th>
+                <th className="beside:hidden px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('reference', 'Reference')}</th>
                 <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{scope === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}</th>
-                <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('reason', 'Reason')}</th>
-                <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('type', 'Type')}</th>
+                <th className="beside:hidden px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('reason', 'Reason')}</th>
+                <th className="beside:hidden px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('type', 'Type')}</th>
                 {cols.isVisible('status') ? <th className="w-24 px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('status', 'Status')}</th> : null}
-                {cols.isVisible('branch') ? <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('branch', 'Branch')}</th> : null}
-                {cols.isVisible('cashier') ? <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('cashier', 'Cashier')}</th> : null}
+                {cols.isVisible('branch') ? <th className="beside:hidden px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('branch', 'Branch')}</th> : null}
+                {cols.isVisible('cashier') ? <th className="beside:hidden px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('cashier', 'Cashier')}</th> : null}
                 <th className="w-24 px-4 py-3 !text-right font-semibold text-gray-600 dark:text-gray-400">{tr('amount', 'Amount')}</th>
-                <th className="w-10 px-2 py-2 text-right"><ColumnChooser columns={chooserColumns} isVisible={cols.isVisible} toggle={cols.toggle} reset={cols.reset} label={tr('columns', 'Columns')} resetLabel={tr('reset', 'Reset')} /></th>
+                <th className="beside:hidden w-10 px-2 py-2 text-right"><ColumnChooser columns={chooserColumns} isVisible={cols.isVisible} toggle={cols.toggle} reset={cols.reset} label={tr('columns', 'Columns')} resetLabel={tr('reset', 'Reset')} /></th>
               </tr>
             </thead>
             <tbody>
@@ -345,6 +351,7 @@ export default function ReturnsListSurface({
                           return (
                             <tr
                               key={ret.id}
+                              aria-current={openReturnId === ret.id ? 'true' : undefined}
                               className={`table-row cursor-pointer select-none hover:bg-orange-50 dark:hover:bg-orange-900/10 ${rowSelected ? 'bg-orange-50 dark:bg-orange-900/20' : ''}`}
                               data-clickable="true"
                               tabIndex={0}
@@ -387,12 +394,13 @@ export default function ReturnsListSurface({
                                     {ret.damaged_item_count} {tr('damaged_items_tag', 'damaged')}
                                   </span>
                                 ) : null}
+                                <span className="hidden beside:block text-[11px] font-normal text-gray-500">{fmtTime(ret.created_at)}</span>
                                 <SaleCancelledTag ret={ret} tr={tr} />
                                 <CancelUnfinishedTag ret={ret} tr={tr} />
                                 <ReturnLegacyLockTag ret={ret} onConvert={onConvertLegacy} />
                               </td>
-                              <td className="whitespace-nowrap text-gray-500">{fmtTime(ret.created_at)}</td>
-                              <td>
+                              <td className="beside:hidden whitespace-nowrap text-gray-500">{fmtTime(ret.created_at)}</td>
+                              <td className="beside:hidden">
                                 <div className="detail-scroll-text dense-id">
                                   {ret.receipt_number
                                     ? <ReturnReceiptLink saleId={ret.sale_id} receipt={ret.receipt_number} tr={tr} plain={selectionModeActive} />
@@ -406,8 +414,8 @@ export default function ReturnsListSurface({
                                 ) : null}
                               </td>
                               <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text"><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} plain={selectionModeActive} /></span></td>
-                              <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{returnReasonWords(ret.reason || '-', tr)}</span></td>
-                              <td>
+                              <td className="beside:hidden text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{returnReasonWords(ret.reason || '-', tr)}</span></td>
+                              <td className="beside:hidden">
                                 <span className="detail-scroll-text !w-fit rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-zinc-700 dark:text-gray-200">{typeLabel}</span>
                               </td>
                               {cols.isVisible('status') ? (
@@ -416,13 +424,13 @@ export default function ReturnsListSurface({
                                 </td>
                               ) : null}
                               {cols.isVisible('branch') ? (
-                                <td className="text-gray-500 dark:text-gray-400"><span className="detail-scroll-text">{ret.branch_name || '-'}</span></td>
+                                <td className="beside:hidden text-gray-500 dark:text-gray-400"><span className="detail-scroll-text">{ret.branch_name || '-'}</span></td>
                               ) : null}
                               {cols.isVisible('cashier') ? (
-                                <td className="text-gray-500 dark:text-gray-400"><span className="detail-scroll-text">{ret.cashier_name || '-'}</span></td>
+                                <td className="beside:hidden text-gray-500 dark:text-gray-400"><span className="detail-scroll-text">{ret.cashier_name || '-'}</span></td>
                               ) : null}
                               <td className="text-right">{renderAmount(ret)}</td>
-                              <td className="w-10 px-2 py-2" aria-hidden="true" />
+                              <td className="beside:hidden w-10 px-2 py-2" aria-hidden="true" />
                             </tr>
                           )
                         })}

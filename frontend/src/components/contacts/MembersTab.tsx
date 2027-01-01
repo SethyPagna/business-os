@@ -147,15 +147,15 @@ export default function MembersTab({ t, notify }: { t: TranslateFn; notify: (mes
       {list?.items.length ? (
         <ul className="card divide-y divide-gray-200 dark:divide-zinc-700">
           {list.items.map((member) => (
-            <li key={member.id} data-member-row={member.id} className="flex items-center gap-2 px-3">
-              <button type="button" className="grid min-h-14 min-w-0 flex-1 gap-x-4 py-2 text-left text-sm md:grid-cols-[minmax(0,2fr)_9rem_minmax(0,2fr)_7rem] md:items-center" onClick={() => setOpenId(member.id)}>
+            <li key={member.id} data-member-row={member.id} aria-current={openId === member.id ? 'true' : undefined} className="flex items-center gap-2 px-3">
+              <button type="button" className="grid min-h-14 min-w-0 flex-1 gap-x-4 py-2 text-left text-sm md:grid-cols-[minmax(0,2fr)_9rem_minmax(0,2fr)_7rem] md:items-center beside:grid-cols-[minmax(0,2fr)_7rem]" onClick={() => setOpenId(member.id)}>
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="min-w-0 break-words font-medium text-gray-900 dark:text-gray-100">{member.name}</span>
                   <StateChip member={member} t={t} />
                 </span>
                 <span className="tabular-nums text-gray-700 dark:text-gray-200">{member.phone}</span>
-                <span className="min-w-0 break-words text-gray-600 dark:text-gray-300">{member.customer ? customerLabel(member.customer) : null}</span>
-                <span className="hidden text-gray-600 dark:text-gray-300 md:block">{fmtDate(member.lastSeenAt)}</span>
+                <span className="beside:hidden min-w-0 break-words text-gray-600 dark:text-gray-300">{member.customer ? customerLabel(member.customer) : null}</span>
+                <span className="beside:hidden hidden text-gray-600 dark:text-gray-300 md:block">{fmtDate(member.lastSeenAt)}</span>
               </button>
               {mayAct && member.suggestions.length === 1 ? linkButton(member, member.suggestions[0]) : null}
             </li>
@@ -202,7 +202,7 @@ function MemberDetail({ member, t, busy, mayAct, customerLink, linkButton, onAct
   return (
     <Modal title={<span className="flex items-center gap-2">{member.name}<StateChip member={member} t={t} /></span>} onClose={onClose} size="sm" beside unsavedChanges={{ dirty: note.trim() !== '' }}>
       <div className="space-y-3 text-sm">
-        <dl className="divide-y divide-gray-200 dark:divide-zinc-700">
+        <dl className="beside-rows divide-y divide-gray-200 dark:divide-zinc-700">
           <Row label={t('members_code')}>{member.memberCode}</Row>
           {member.phone ? <Row label={t('phone')}>{member.phone}</Row> : null}
           {member.telegram && member.phoneProvedAt ? <Row label={t('members_phone_proved')}>{fmtDate(member.phoneProvedAt)}</Row> : null}

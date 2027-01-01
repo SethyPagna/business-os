@@ -1288,6 +1288,7 @@ export default function FilesPage() {
         size={asset.byte_size}
         selected={selected}
         openLabel={name}
+        open={previewKey === rowKey}
         onOpen={() => setPreviewKey(rowKey)}
         tick={(
           <button type="button" data-file-tick="" className={TILE_CORNER_CLASS} onClick={() => toggleAssetSelection(asset)} aria-pressed={selected} aria-label={`${tr('select', 'Select')} ${name}`}>

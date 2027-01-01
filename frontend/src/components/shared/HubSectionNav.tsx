@@ -132,9 +132,9 @@ export default function HubSectionNav({
           label. */}
       <div className="min-w-0 shrink-0 px-3 pt-3 sm:px-4 sm:pt-4">
         {actions ? (
-          <div className="flex min-w-0 items-center gap-2" data-hub-row="">
-            <div className="min-w-0 flex-1">{rail}</div>
-            <div className="flex shrink-0 items-center gap-1.5" data-hub-actions="">{actions}</div>
+          <div className="flex min-w-0 items-center gap-2 beside:flex-wrap" data-hub-row="">
+            <div className="min-w-0 flex-1 beside:basis-full">{rail}</div>
+            <div className="flex shrink-0 items-center gap-1.5 beside:ml-auto" data-hub-actions="">{actions}</div>
           </div>
         ) : rail}
         <div className="bos-nav-chrome hub-section-rule mt-2 hidden md:block" aria-hidden="true" />

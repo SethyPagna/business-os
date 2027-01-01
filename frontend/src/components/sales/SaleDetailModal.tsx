@@ -95,6 +95,7 @@ import {
   type SettlementRow,
 } from './saleSettlement.ts'
 import { useCloseGuard } from '../../utils/useCloseGuard.ts'
+import BesideDivider from '../shared/BesideDivider.tsx'
 import { pageDialogOpen, useBesideWindow } from '../shared/besideWindow.ts'
 import { useVisualViewportInset } from '../../utils/useVisualViewportInset.ts'
 import { useInert } from '../shared/useInert.ts'
@@ -3437,6 +3438,7 @@ export default function SaleDetailModal({
           ) : null}
         </div>
       </div>
+      <BesideDivider />
       <UnsavedChangesPrompt guard={closeGuard} />
     </div>,
     document.body,

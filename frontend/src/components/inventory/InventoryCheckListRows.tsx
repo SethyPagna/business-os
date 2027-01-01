@@ -72,6 +72,8 @@ const salesHeading = (key: SalesColumnKey, days: SalesDays, tr: (key: string, fa
 }
 /** Room at the right end of every row and of the header for the Columns button standing in the header row. */
 const COLUMNS_SLOT = 'lg:pr-12'
+/** Beside an open product the list keeps the name, the stock and the count. */
+const LEAD_FIELDS: ReadonlySet<ListField | SalesColumnKey> = new Set<ListField | SalesColumnKey>(['now', 'count'])
 const WIDE_FIELDS: ReadonlySet<ListField | SalesColumnKey> = new Set<ListField | SalesColumnKey>(['last'])
 const NAME_BOX = 'lg:order-1 lg:min-w-0 lg:flex-1'
 const FACT_ITEM = "relative min-w-0 pl-3 before:absolute before:left-0 before:w-3 before:text-center before:content-['·'] lg:contents lg:before:hidden"
@@ -79,7 +81,7 @@ const FACT_ITEM = "relative min-w-0 pl-3 before:absolute before:left-0 before:w-
 const BELOW_SHEET_ONLY = 'sr-only max-lg:not-sr-only'
 function cellClass(field: ListField | SalesColumnKey, placeholder = false): string {
   const show = WIDE_FIELDS.has(field) ? (placeholder ? 'hidden lg:hidden xl:block' : 'lg:hidden xl:block') : placeholder ? 'hidden lg:block' : ''
-  return `lg:shrink-0 ${field === 'count' ? 'lg:text-center' : 'lg:text-right'} lg:tabular-nums ${CELL_BOX[field]} ${show}`
+  return `${LEAD_FIELDS.has(field) ? '' : 'beside:hidden '}lg:shrink-0 ${field === 'count' ? 'lg:text-center' : 'lg:text-right'} lg:tabular-nums ${CELL_BOX[field]} ${show}`
 }
 function fieldLabel(field: ListField, tr: (key: string, fallback: string) => string): string {
   switch (field) {
@@ -128,6 +130,8 @@ export type ListSection = { key: string; header: ReactNode; products: readonly I
 
 export type InventoryCheckListRowsProps = {
   products: readonly InventoryCheckProduct[]
+  /** The product whose details are open. */
+  openProductId?: InventoryCheckId
   /** Grouped by the server (see InventoryCheckGroupedList): the rows are drawn under these headers, in this order. */
   sections?: readonly ListSection[]
   drafts: ListDrafts
@@ -180,7 +184,7 @@ export type InventoryCheckListRowsProps = {
   onPick?: (product: InventoryCheckProduct) => void
 }
 
-type RowProps = Omit<InventoryCheckListRowsProps, 'products' | 'sections' | 'drafts' | 'focusRequest' | 'advanceRequest' | 'adornments'> & {
+type RowProps = Omit<InventoryCheckListRowsProps, 'products' | 'openProductId' | 'sections' | 'drafts' | 'focusRequest' | 'advanceRequest' | 'adornments'> & {
   product: InventoryCheckProduct
   draft: ListDraft | undefined
   adornment?: ReactNode
@@ -190,10 +194,11 @@ type RowProps = Omit<InventoryCheckListRowsProps, 'products' | 'sections' | 'dra
   countable: boolean
   copy: ReturnType<typeof useCopyFloat>
   scanHit: boolean
+  open: boolean
   onAdvance: (id: InventoryCheckId) => void
 }
 
-function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onCause, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, needReason, onOpenCount, columnsSlot }: RowProps) {
+function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sales, countable, copy, scanHit, open, onAdvance, selecting, locked = false, canViewStock, canViewCounts, priceText, promotionRules, exchangeRate = 4100, costText, onOpenCost, t, onOpenProduct, picks, onPick, changedHere, onCount, onCause, onConfirmMoved, onCountEntered, lotCounts = false, loadLots, needReason, onOpenCount, columnsSlot }: RowProps) {
   const tr = makeTr(t)
   const id = String(product.id)
   const counting = selecting && countable
@@ -324,7 +329,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   }
 
   return <li data-inventory-check-row={id} data-check-list-status={moment ?? undefined} data-selected={selected ? '' : undefined} data-unsaved={counting && draft ? '' : undefined} data-refused={refusal ? '' : undefined} data-scan-hit={scanHit ? '' : undefined}
-    tabIndex={0} onClick={event => rowClickOpens(event, rowAction)} onKeyDown={onRowKeyDown} aria-label={rowOpenLabel}
+    aria-current={open ? 'true' : undefined} tabIndex={0} onClick={event => rowClickOpens(event, rowAction)} onKeyDown={onRowKeyDown} aria-label={rowOpenLabel}
     className={`list-row relative min-w-0 max-w-full cursor-pointer border-l-2 py-2 pl-2 pr-1 max-sm:py-1.5 ${columnsSlot ? COLUMNS_SLOT : ''} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${edge} ${held ? UNSAVED_ROW_CLASS : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`}>
     {/* A count waiting for an approver (ic_fix_stock) is shown ONCE on this surface: the status icon (the hourglass). The gutter mini tag of the review queue would repeat it. */}
     {/* One compact line where the width allows: the image keeps its square, the name takes the room, the status icon and the count input sit beside it. Below 640px it is a grid: the name and code line reach the
@@ -389,7 +394,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   </li>
 }
 
-export default function InventoryCheckListRows({ products, sections, drafts, adornments = {}, rowRefusals = {}, focusRequest, advanceRequest, ...props }: InventoryCheckListRowsProps) {
+export default function InventoryCheckListRows({ products, sections, drafts, adornments = {}, rowRefusals = {}, focusRequest, advanceRequest, openProductId, ...props }: InventoryCheckListRowsProps) {
   const columns = listColumns({ selecting: props.selecting, canViewStock: props.canViewStock, canViewCounts: props.canViewCounts })
   // Per received date (ic_lot_counts only): the entries' code starts loading when the list draws, so it is there before the first tap. With the switch off it is never requested.
   useEffect(() => { if (props.lotCounts && props.selecting) preloadLotEntries() }, [props.lotCounts, props.selecting])
@@ -442,7 +447,7 @@ export default function InventoryCheckListRows({ products, sections, drafts, ado
       {(sections ?? [{ key: '', header: null, products }]).map(section => <Fragment key={section.key}>
         {section.header ? <li data-inventory-check-group={section.key} className="min-w-0 max-w-full border-b border-b-gray-200 bg-slate-100/90 px-2 py-1 dark:border-b-gray-700 dark:bg-slate-800/80">{section.header}</li> : null}
         {section.products.map(product => <ListRow key={product.id} product={product} draft={drafts[String(product.id)]} adornment={adornments[String(product.id)]} refusal={rowRefusals[String(product.id)]}
-          columns={columns} copy={copy} scanHit={hitId === String(product.id)} onAdvance={onAdvance} {...props} sales={sales} countable={product.checkable !== false && !product.is_group} />)}
+          columns={columns} copy={copy} scanHit={hitId === String(product.id)} open={openProductId === product.id} onAdvance={onAdvance} {...props} sales={sales} countable={product.checkable !== false && !product.is_group} />)}
         {section.footer ? <li className="list-row min-w-0 px-2 py-0.5 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{section.footer}</li> : null}
       </Fragment>)}
     </ul>

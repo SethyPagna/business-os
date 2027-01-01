@@ -55,6 +55,7 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/components/shared/StatsRangeRow.tsx', 'staff-rows'],
   ['/src/components/shared/StatsStrip.tsx', 'staff-rows'],
   ['/src/components/shared/ExportRangeDialog.tsx', 'staff-rows'],
+  ['/src/components/shared/HiddenColumns.tsx', 'staff-rows'],
   // The export window draws the date rows too. It loads when somebody exports; only the text of a range is read by the pages themselves.
   ['/src/components/shared/ExportStepsDialog.tsx', 'export-steps'],
   ['/src/utils/exportSteps.ts', 'staff-rows'],
@@ -71,6 +72,8 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/components/shared/MinimizeButton.tsx', 'shared-modal'],
   ['/src/components/shared/modalCloseContext.ts', 'shared-modal'],
   ['/src/components/shared/besideWindow.ts', 'shared-modal'],
+  ['/src/components/shared/BesideDivider.tsx', 'shared-modal'],
+  ['/src/components/shared/besideSplit.ts', 'shared-modal'],
   // Modal and lazy recovery share this React-only hook. Keep recovery from
   // importing the modal implementation back through its keyboard contract.
   ['/src/components/shared/useDialogKeyboard.ts', 'shared-ui'],

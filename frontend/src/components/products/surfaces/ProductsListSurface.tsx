@@ -1,3 +1,4 @@
+import HiddenColumns from '../../shared/HiddenColumns.tsx'
 import ProductNameRail from '../../shared/ProductNameRail'
 import ScanMissNotice from '../../shared/ScanMissNotice'
 import ColumnResizeHandle from '../../shared/ColumnResizeHandle.tsx'
@@ -6,7 +7,7 @@ import { Fragment } from 'react'
 import type { ReactNode } from 'react'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right.js'
-import { chooserHostKey, productTableMinWidthRem, productTableSpans, type ProductColumn } from '../config/productTableColumns.ts'
+import { besideClass, chooserHostKey, productTableMinWidthRem, productTableSpans, type ProductColumn } from '../config/productTableColumns.ts'
 import type { ScanMiss } from '../../../utils/scanMiss.ts'
 import { VALUE_TONE } from './ProductRowParts.tsx'
 
@@ -243,11 +244,12 @@ export default function ProductsListSurface({
   const desktopColGroup = (
     <colgroup>
       <col style={{ width: selectColWidth }} />
-      <col style={{ width: IMAGE_COL_WIDTH }} />
+      <col className="beside:hidden" style={{ width: IMAGE_COL_WIDTH }} />
       {/* Name is the one auto column: it receives exactly the remaining
           width after the bounded data columns (productTableColumns). */}
       <col />
-      {sizedColumns.map((column) => <col key={column.key} style={{ width: `${column.widthRem}rem` }} />)}
+      {sizedColumns.map((column) => <col key={column.key} className={besideClass(column.key)} style={{ width: `${column.widthRem}rem` }} />)}
+      <HiddenColumns count={1 + sizedColumns.filter((column) => besideClass(column.key) === 'beside:hidden').length} />
     </colgroup>
   )
 
@@ -269,7 +271,7 @@ export default function ProductsListSurface({
             />
           ) : null}
         </th>
-        <th className={`${PINNED_HEAD} truncate whitespace-nowrap px-2 py-3 text-left font-semibold text-gray-600 dark:text-gray-400`} style={{ left: pinnedLeft('image', selectionModeActive) }}>{t('receipt_image_short') || t('image') || 'Image'}</th>
+        <th className={`beside:hidden ${PINNED_HEAD} truncate whitespace-nowrap px-2 py-3 text-left font-semibold text-gray-600 dark:text-gray-400`} style={{ left: pinnedLeft('image', selectionModeActive) }}>{t('receipt_image_short') || t('image') || 'Image'}</th>
         <th className={`${PINNED_HEAD} min-w-[140px] ${ROW_TEXT_GUTTER} py-3 text-left font-semibold text-gray-600 dark:text-gray-400`} style={{ left: pinnedLeft('name', selectionModeActive) }}>
           {chooserHost === 'name' ? (
             <span className="flex items-center justify-between gap-1"><span className="truncate">{t('product')}</span>{columnChooser}</span>
@@ -280,7 +282,7 @@ export default function ProductsListSurface({
           const tone = COLUMN_TONE[column.key] || 'text-gray-600 dark:text-gray-400'
           const align = column.align === 'right' ? 'text-right' : 'text-left'
           return (
-            <th key={column.key} title={label} aria-label={label} data-column={column.key}data-tone={HEADING_TONE[column.key]} className={`relative truncate whitespace-nowrap px-3 py-3 ${align} font-semibold ${tone}`}>
+            <th key={column.key} title={label} aria-label={label} data-column={column.key}data-tone={HEADING_TONE[column.key]} className={`${besideClass(column.key)} relative truncate whitespace-nowrap px-3 py-3 ${align} font-semibold ${tone}`}>
               {/* Name takes the spare width, so a data column is sized at its left edge and that edge follows the mouse. */}
               <ColumnResizeHandle label={`${tr('column_width', 'Column width')}: ${label}`} edge="left" onResize={(rem) => changeWidth(column.key, rem)} onReset={() => changeWidth(column.key, null)} />
               {column.key === chooserHost ? (
@@ -351,7 +353,7 @@ export default function ProductsListSurface({
           stays visible while scrolling" behavior, just anchored one level up. */}
       <div className="card hidden min-w-0 max-w-full overflow-hidden xl:flex xl:flex-col">
         <div className="relative overflow-x-auto">
-          <table className="w-full table-fixed text-sm table-bordered" style={{ minWidth: `${productTableMinWidthRem(sizedColumns)}rem` }}>
+          <table className="beside-table w-full table-fixed text-sm table-bordered" style={{ minWidth: `${productTableMinWidthRem(sizedColumns)}rem` }}>
             {desktopColGroup}
             {renderDesktopTableHead()}
             <tbody className={showDesktopLoadingOverlay ? 'invisible' : ''}>
@@ -443,7 +445,7 @@ export default function ProductsListSurface({
                                     />
                                   ) : null}
                                 </td>
-                                <td className={`px-2 py-2.5 ${PINNED_CELL} ${PINNED_BG}`} style={{ left: pinnedLeft('image', selectionModeActive) }}>
+                                <td className={`beside:hidden px-2 py-2.5 ${PINNED_CELL} ${PINNED_BG}`} style={{ left: pinnedLeft('image', selectionModeActive) }}>
                                   <span className="flex items-center justify-center">{renderGroupThumbnail ? renderGroupThumbnail(group) : null}</span>
                                 </td>
                                 <td colSpan={spans.group} className={`${ROW_TEXT_GUTTER} py-2.5`}>

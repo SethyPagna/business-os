@@ -617,16 +617,16 @@ export default function PromotionsPage() {
             ) : (
               <>
                 <div className="list-frame hidden overflow-x-auto md:block">
-                  <table className="list-table w-full min-w-[760px] text-xs">
+                  <table className="beside-table list-table w-full min-w-[760px] text-xs">
                     <thead className="text-left">
                       <tr>
-                        <th className="px-3 py-2 font-semibold">{t('ref_column') || 'Ref'}</th>
+                        <th className="beside:hidden px-3 py-2 font-semibold">{t('ref_column') || 'Ref'}</th>
                         <th className="px-3 py-2 font-semibold">{t('promotions') || 'Promotion'}</th>
                         <th className="px-3 py-2 font-semibold">{t('type') || 'Type'}</th>
-                        <th className="px-3 py-2 font-semibold">{t('scope') || 'Scope'}</th>
-                        <th className="px-3 py-2 font-semibold">{t('date') || 'Schedule'}</th>
+                        <th className="beside:hidden px-3 py-2 font-semibold">{t('scope') || 'Scope'}</th>
+                        <th className="beside:hidden px-3 py-2 font-semibold">{t('date') || 'Schedule'}</th>
                         <th className="px-3 py-2 font-semibold">{t('status') || 'Status'}</th>
-                        <th className="px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th>
+                        <th className="beside:hidden px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -634,14 +634,14 @@ export default function PromotionsPage() {
                         const rule = row.normalized
                         const schedule = [rule?.starts_at ? fmtDate(rule.starts_at) : '', rule?.ends_at ? fmtDate(rule.ends_at) : ''].filter(Boolean).join(' – ')
                         return (
-                          <tr key={`desktop-${row.id}`} className={`${canManagePromotions ? 'cursor-pointer' : ''} hover:bg-slate-50 dark:hover:bg-slate-800/50`} onClick={() => { if (canManagePromotions) openEditRule(row) }}>
-                            <td className="max-w-[7rem] px-3 py-1.5 font-mono font-semibold text-blue-600 dark:text-blue-400" title={`PR-${row.id}`}><span className="detail-scroll-text">PR-{row.id}</span></td>
+                          <tr key={`desktop-${row.id}`} aria-current={draft?.id === row.id ? 'true' : undefined} className={`${canManagePromotions ? 'cursor-pointer' : ''} hover:bg-slate-50 dark:hover:bg-slate-800/50`} onClick={() => { if (canManagePromotions) openEditRule(row) }}>
+                            <td className="beside:hidden max-w-[7rem] px-3 py-1.5 font-mono font-semibold text-blue-600 dark:text-blue-400" title={`PR-${row.id}`}><span className="detail-scroll-text">PR-{row.id}</span></td>
                             <td className="max-w-[15rem] px-3 py-1.5"><div className="detail-scroll-text font-semibold text-slate-800 dark:text-slate-100" title={rule?.title || `#${row.id}`}>{rule?.title || `#${row.id}`}</div><div className="detail-scroll-text text-[11px] text-slate-400">{ruleSummary(row)}</div></td>
                             <td className="whitespace-nowrap px-3 py-1.5 text-slate-600 dark:text-slate-300">{String(rule?.rule_type || '').replaceAll('_', ' ')}</td>
-                            <td className="max-w-[12rem] px-3 py-1.5 text-slate-600 dark:text-slate-300" title={ruleScopeSummary(row, t)}><span className="detail-scroll-text">{ruleScopeSummary(row, t)}</span></td>
-                            <td className="whitespace-nowrap px-3 py-1.5 text-[11px] text-slate-500">{schedule || '—'}</td>
+                            <td className="beside:hidden max-w-[12rem] px-3 py-1.5 text-slate-600 dark:text-slate-300" title={ruleScopeSummary(row, t)}><span className="detail-scroll-text">{ruleScopeSummary(row, t)}</span></td>
+                            <td className="beside:hidden whitespace-nowrap px-3 py-1.5 text-[11px] text-slate-500">{schedule || '—'}</td>
                             <td className="px-3 py-1.5"><StatusPill status={status} /></td>
-                            <td className="px-2 py-1.5" onClick={(event) => event.stopPropagation()}><div className="flex flex-nowrap justify-end gap-0.5">{canManagePromotions ? <><button type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800" onClick={() => openEditRule(row)} aria-label={t('edit') || 'Edit'} title={t('edit') || 'Edit'}><Eye className="h-3.5 w-3.5" /></button><button type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950" onClick={() => removeRule(row)} aria-label={t('delete') || 'Delete'} title={t('delete') || 'Delete'}><Trash2 className="h-3.5 w-3.5" /></button></> : <span className="text-slate-300">—</span>}</div></td>
+                            <td className="beside:hidden px-2 py-1.5" onClick={(event) => event.stopPropagation()}><div className="flex flex-nowrap justify-end gap-0.5">{canManagePromotions ? <><button type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800" onClick={() => openEditRule(row)} aria-label={t('edit') || 'Edit'} title={t('edit') || 'Edit'}><Eye className="h-3.5 w-3.5" /></button><button type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950" onClick={() => removeRule(row)} aria-label={t('delete') || 'Delete'} title={t('delete') || 'Delete'}><Trash2 className="h-3.5 w-3.5" /></button></> : <span className="text-slate-300">—</span>}</div></td>
                           </tr>
                         )
                       })}
@@ -752,20 +752,20 @@ export default function PromotionsPage() {
             ) : (
               <>
                 <div className="list-frame hidden overflow-x-auto md:block">
-                  <table className="list-table w-full min-w-[680px] text-xs">
+                  <table className="beside-table list-table w-full min-w-[680px] text-xs">
                     <thead className="text-left">
-                      <tr><th className="px-3 py-2 font-semibold">{t('ref_column') || 'Ref'}</th><th className="px-3 py-2 font-semibold">{t('product') || 'Product'}</th><th className="px-3 py-2 font-semibold">{t('price') || 'Price'}</th><th className="px-3 py-2 font-semibold">{t('promo_until') || 'Until'}</th><th className="px-3 py-2 font-semibold">{t('status') || 'Status'}</th><th className="px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th></tr>
+                      <tr><th className="beside:hidden px-3 py-2 font-semibold">{t('ref_column') || 'Ref'}</th><th className="px-3 py-2 font-semibold">{t('product') || 'Product'}</th><th className="px-3 py-2 font-semibold">{t('price') || 'Price'}</th><th className="beside:hidden px-3 py-2 font-semibold">{t('promo_until') || 'Until'}</th><th className="px-3 py-2 font-semibold">{t('status') || 'Status'}</th><th className="beside:hidden px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th></tr>
                     </thead>
                     <tbody>
                       {discountViews.map(({ product, promo, live }) => {
                         const status: PromoStatusKey = computePromoStatus(Boolean(product.discount_enabled), live, product.discount_ends_at)
-                        return <tr key={`desktop-${String(product.id)}`} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50" onClick={() => openDiscountEditor(product)}>
-                          <td className="max-w-[7rem] px-3 py-1.5 font-mono font-semibold text-blue-600 dark:text-blue-400" title={`PD-${product.id}`}><span className="detail-scroll-text">PD-{String(product.id)}</span></td>
+                        return <tr key={`desktop-${String(product.id)}`} aria-current={discountDraft?.product.id === product.id ? 'true' : undefined} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50" onClick={() => openDiscountEditor(product)}>
+                          <td className="beside:hidden max-w-[7rem] px-3 py-1.5 font-mono font-semibold text-blue-600 dark:text-blue-400" title={`PD-${product.id}`}><span className="detail-scroll-text">PD-{String(product.id)}</span></td>
                           <td className="max-w-[16rem] px-3 py-1.5 font-semibold text-slate-800 dark:text-slate-100" title={String(product.name || `#${product.id}`)}><span className="detail-scroll-text">{String(product.name || `#${product.id}`)}</span></td>
                           <td className="whitespace-nowrap px-3 py-1.5"><span className="text-slate-400 line-through">{priceText(fmtUSD, Number(product.selling_price_usd) || 0)}</span>{promo.active ? <span className="ml-1.5 font-semibold text-emerald-600 dark:text-emerald-400">{priceText(fmtUSD, promo.applied_price_usd)}</span> : null}</td>
-                          <td className="whitespace-nowrap px-3 py-1.5 text-[11px] text-slate-500">{product.discount_ends_at ? fmtDate(String(product.discount_ends_at)) : '—'}</td>
+                          <td className="beside:hidden whitespace-nowrap px-3 py-1.5 text-[11px] text-slate-500">{product.discount_ends_at ? fmtDate(String(product.discount_ends_at)) : '—'}</td>
                           <td className="px-3 py-1.5"><StatusPill status={status} /></td>
-                          <td className="px-2 py-1.5 text-right" onClick={(event) => event.stopPropagation()}><button type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800" onClick={() => openDiscountEditor(product)} aria-label={t('edit') || 'Edit'} title={t('edit') || 'Edit'}><Pencil className="h-3.5 w-3.5" /></button></td>
+                          <td className="beside:hidden px-2 py-1.5 text-right" onClick={(event) => event.stopPropagation()}><button type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800" onClick={() => openDiscountEditor(product)} aria-label={t('edit') || 'Edit'} title={t('edit') || 'Edit'}><Pencil className="h-3.5 w-3.5" /></button></td>
                         </tr>
                       })}
                     </tbody>

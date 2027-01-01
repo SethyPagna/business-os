@@ -50,6 +50,8 @@ export type InventoryCheckRowsProps = {
   sheetHeader?: 'inline' | 'external'
   t: InventoryCheckTranslator
   onOpenProduct: (product: InventoryCheckProduct) => void
+  /** The product whose details are open. */
+  openProductId?: InventoryCheckId
   onSave: (productId: InventoryCheckId, patch: InventoryCheckPatch, expectedRevision: number) => void | Promise<void>
   onEditingChange?: (productId: InventoryCheckId, editing: boolean) => void
 }
@@ -80,7 +82,7 @@ export function sheetColumns(flags: SheetFlags): SheetColumns {
 }
 
 const CELL_BOX: Record<SheetField, string> = {
-  now: 'lg:order-2 lg:w-24', start: 'lg:order-3 lg:w-[5.5rem]', count: 'lg:order-5 lg:w-[4.5rem]',
+  now: 'lg:order-2 lg:w-24', start: 'beside:!hidden lg:order-3 lg:w-[5.5rem]', count: 'lg:order-5 lg:w-[4.5rem]',
 }
 const PRODUCT_BOX = 'lg:order-1 lg:min-w-0 lg:flex-1'
 /** Text read beside its figure on a phone; from 1024px the column header carries it and only screen readers keep it. */
@@ -123,8 +125,9 @@ function expiryBadge(date: string | null | undefined, alertDays?: unknown): { te
   return { text: `${match[2]}/${match[1]}`, tone: info.status === 'expiring' ? 'soon' : info.status, full: fmtDateOnly(match[0]) }
 }
 
-function CheckRow({ product, observation, pending, error, header, adornment, frozenAttempt, copy, columns, reasonSuggestions, scanHit, onAdvance, canCheck, locked = false, canViewStock = true, canViewCounts = canCheck || canViewStock, t, onOpenProduct, onSave, onEditingChange, onCommitted }: {
+function CheckRow({ product, open, observation, pending, error, header, adornment, frozenAttempt, copy, columns, reasonSuggestions, scanHit, onAdvance, canCheck, locked = false, canViewStock = true, canViewCounts = canCheck || canViewStock, t, onOpenProduct, onSave, onEditingChange, onCommitted }: {
   product: InventoryCheckProduct
+  open: boolean
   observation?: InventoryCheckObservation
   pending: boolean
   error?: string | null
@@ -350,7 +353,7 @@ function CheckRow({ product, observation, pending, error, header, adornment, fro
   }
 
   return <li data-inventory-check-row={String(product.id)} data-check-state={shownState ?? 'unstarted'} data-scan-hit={scanHit ? '' : undefined}
-    tabIndex={0} onClick={draft ? undefined : event => rowClickOpens(event, openDetail)} onKeyDown={onRowKeyDown} aria-label={rowOpenLabel}
+    aria-current={open ? 'true' : undefined} tabIndex={0} onClick={draft ? undefined : event => rowClickOpens(event, openDetail)} onKeyDown={onRowKeyDown} aria-label={rowOpenLabel}
     className={`min-w-0 max-w-full cursor-pointer border-b border-l-2 border-b-gray-100 py-2 pl-2 last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:border-b-gray-800 ${edge} ${busy ? 'lg:opacity-70' : ''} ${scanHit ? 'rounded-sm ring-2 ring-primary-400 dark:ring-primary-300' : ''}`} aria-busy={busy}>
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 lg:flex lg:items-center" data-inventory-check-main>
       <div className={`flex min-w-0 items-start gap-2 ${PRODUCT_BOX}`}>
@@ -417,7 +420,7 @@ function CheckRow({ product, observation, pending, error, header, adornment, fro
   </li>
 }
 
-export default function InventoryCheckRows({ products, observations, pending = {}, errors = {}, adornments = {}, frozen = {}, reasonSuggestions = [], focusRequest, sheetHeader = 'inline', inSession, ...props }: InventoryCheckRowsProps) {
+export default function InventoryCheckRows({ products, observations, pending = {}, errors = {}, adornments = {}, frozen = {}, reasonSuggestions = [], focusRequest, sheetHeader = 'inline', inSession, openProductId, ...props }: InventoryCheckRowsProps) {
   const observationOf = (product: InventoryCheckProduct) => String(observations[String(product.id)]?.product_id) === String(product.id) ? observations[String(product.id)] : undefined
   const parentsWithMembers = new Set(products.flatMap(product => product.parent_id == null ? [] : [String(product.parent_id)]))
   const canViewStock = props.canViewStock ?? true
@@ -466,7 +469,7 @@ export default function InventoryCheckRows({ products, observations, pending = {
   return <div className="min-w-0 max-w-full">
     {sheetHeader === 'inline' && products.length > 1 ? <InventoryCheckSheetHeader {...flags} t={props.t} /> : null}
     <ul ref={listRef} className="min-w-0 max-w-full" aria-label={label && label !== 'inventory_check_products' ? label : 'Inventory checks'}>
-      {products.map(product => <CheckRow key={product.id} product={product} observation={observationOf(product)}
+      {products.map(product => <CheckRow key={product.id} product={product} open={openProductId === product.id} observation={observationOf(product)}
         pending={pending[String(product.id)] === true} error={errors[String(product.id)]}
         adornment={adornments[String(product.id)]} frozenAttempt={frozen[String(product.id)]} copy={copy}
         columns={columns} reasonSuggestions={reasonSuggestions} scanHit={hitId === String(product.id)} onAdvance={onAdvance}

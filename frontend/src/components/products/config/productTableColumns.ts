@@ -41,6 +41,9 @@ export const PRODUCT_COLUMNS: readonly ProductColumn[] = [
   { key: 'updated', label: 'updated_at', widthRem: 6.5, align: 'right', defaultVisible: false },
 ]
 
+/** Beside an open product the list keeps the name, the stock and the price (styles/main.css, body[data-beside]). */
+export const besideClass = (key: string): string => key === 'stock' || key === 'price' ? 'beside:!w-[6.25rem]' : 'beside:hidden'
+
 // Pinned leading columns, in table order after the select checkbox. Width of
 // Name is auto (min NAME_MIN_REM); Image is the surface's IMAGE_COL_WIDTH.
 const SELECT_REM = 2

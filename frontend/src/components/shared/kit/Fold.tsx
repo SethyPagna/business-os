@@ -1,6 +1,7 @@
 import X from 'lucide-react/dist/esm/icons/x.js'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import BesideDivider from '../BesideDivider.tsx'
 import KeyboardRoom from '../KeyboardRoom.tsx'
 import { listOwnsEscape } from '../useDialogKeyboard.ts'
 import { useVisualViewportInset } from '../../../utils/useVisualViewportInset.ts'
@@ -46,7 +47,7 @@ export type FoldProps = {
 
 const MOBILE_BREAKPOINT = 768
 // From here on the details of a row stand beside the list instead of on it (owner, 30 Dec 2026: "so many empty spaces to utilize,
-// no need to blur or darken, and not blocked"). The page makes room: styles/main.css, body[data-fold-docked].
+// no need to blur or darken, and not blocked"). The page makes room: styles/main.css, body[data-beside].
 const DOCK_BREAKPOINT = 1024
 const DOCK_GAP = 8
 type Place = 'sheet' | 'under' | 'side'
@@ -163,8 +164,8 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
   // Only the details of a row (they carry its key) stand beside the list; a menu stays under its button.
   const isDetail = anchorKey !== undefined
   const docked = open && isDetail && place === 'side'
-  // Docked: as wide as "Membership discounts" needs beside an amount. main.css leaves the same room.
-  const panelWidth = docked ? (size === 'lg' ? 384 : 352) : size === 'lg' ? 448 : 320
+  // Docked, the border beside the list gives the width (besideSplit.ts).
+  const panelWidth = size === 'lg' ? 448 : 320
   const anchorKeyRef = useRef(anchorKey)
   anchorKeyRef.current = anchorKey
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
@@ -232,7 +233,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
     const isOutside = (target: EventTarget | null): boolean => {
       if (!(target instanceof Node)) return false
       // A select's or a "..." list opened from this panel is portalled to <body>. The phone sheet's backdrop closes on its own click (below), never at the first touch.
-      if (target instanceof Element && target.closest('[data-app-select-menu], [data-portal-menu-content], [data-fold-backdrop]')) return false
+      if (target instanceof Element && target.closest('[data-app-select-menu], [data-portal-menu-content], [data-fold-backdrop], .beside-divider')) return false
       return !panelRef.current?.contains(target) && !anchorRef?.current?.contains(target)
     }
     const closeIfOutside = (event: MouseEvent | TouchEvent) => { if (isOutside(event.target)) onCloseRef.current() }
@@ -387,7 +388,7 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
       aria-label={typeof title === 'string' ? title : undefined}
       tabIndex={-1}
       // The second shadow dims the page a row's details lie on; a shadow takes no press.
-      style={{ ...panelStyle, width: panelWidth, boxShadow: isDetail && !docked ? 'var(--ui-shadow-3), 0 0 0 100vmax var(--ui-backdrop-soft)' : 'var(--ui-shadow-3)' }}
+      style={{ ...panelStyle, width: docked ? 'var(--beside-width)' : panelWidth, boxShadow: isDetail && !docked ? 'var(--ui-shadow-3), 0 0 0 100vmax var(--ui-backdrop-soft)' : 'var(--ui-shadow-3)' }}
       className={['max-h-[70vh] flex flex-col rounded-[var(--ui-radius-lg)] border border-[var(--ui-line-2)] bg-[var(--ui-surface)]', className].join(' ').trim()}
     >
       <div className="flex min-w-0 items-center gap-2 border-b border-[var(--ui-line)] px-3 py-2">
@@ -397,9 +398,9 @@ export default function Fold({ open, onClose, title, actions, children, anchorRe
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5">{children}</div>
+      <div className={`min-h-0 flex-1 overflow-y-auto px-3 py-2.5${docked ? ' beside-body' : ''}`}>{children}</div>
     </div>
   )
 
-  return createPortal(node, document.body)
+  return createPortal(docked ? <>{node}<BesideDivider /></> : node, document.body)
 }

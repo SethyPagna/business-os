@@ -1309,6 +1309,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, onLinkTaken, ac
           return (
             <tr
               key={customerRow.id}
+              aria-current={modal === 'detail' && selected?.id === customerRow.id ? 'true' : undefined}
               className={`table-row cursor-pointer select-none hover:bg-gray-50 dark:hover:bg-gray-700/30 ${selectedIds.has(Number(customerRow.id)) ? 'bg-blue-50 dark:bg-blue-900/20' : ''}`}
               {...(canBulkContacts && !selectionModeActive ? rowLongPress : {})}
               onClickCapture={(event) => {
@@ -1340,15 +1341,15 @@ function CustomersTab({ t, notify, active = true, initialSearch, onLinkTaken, ac
               </td>
               <td className="max-w-[10rem] cursor-pointer px-3 py-1.5 font-mono text-[11px] text-blue-600 dark:text-blue-400" title={customerRow.membership_number || undefined} onClick={() => handleContactCellClick(customerRow)}><span className="detail-scroll-text">{customerRow.membership_number || '--'}</span></td>
               {pointsOn ? (
-                <td className="cursor-pointer px-3 py-1.5 font-semibold text-blue-600 dark:text-blue-300" onClick={() => handleContactCellClick(customerRow)}>
+                <td className="beside:hidden cursor-pointer px-3 py-1.5 font-semibold text-blue-600 dark:text-blue-300" onClick={() => handleContactCellClick(customerRow)}>
                   {formatPoints(customerRow.points_balance)}
                 </td>
               ) : null}
               <td className="cursor-pointer whitespace-nowrap px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(customerRow)}>{primaryOption.phone || customerRow.phone || '-'}</td>
-              <td className="max-w-[12rem] cursor-pointer px-3 py-1.5 text-[11px] text-gray-500" onClick={() => handleContactCellClick(customerRow)}><span className="detail-scroll-text">{primaryOption.email || customerRow.email || '-'}</span></td>
-              <td className="cursor-pointer px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(customerRow)}>{customerRow.gender ? tr(t, customerRow.gender, customerRow.gender) : tr(t, 'unspecified', 'Unspecified')}</td>
-              <td className="cursor-pointer whitespace-nowrap px-3 py-1.5 text-[11px] text-gray-500" onClick={() => handleContactCellClick(customerRow)}>{fmtDateTime24(customerRow.created_at)}</td>
-              <td className="cursor-pointer px-3 py-1.5" onClick={() => handleContactCellClick(customerRow)}>
+              <td className="beside:hidden max-w-[12rem] cursor-pointer px-3 py-1.5 text-[11px] text-gray-500" onClick={() => handleContactCellClick(customerRow)}><span className="detail-scroll-text">{primaryOption.email || customerRow.email || '-'}</span></td>
+              <td className="beside:hidden cursor-pointer px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(customerRow)}>{customerRow.gender ? tr(t, customerRow.gender, customerRow.gender) : tr(t, 'unspecified', 'Unspecified')}</td>
+              <td className="beside:hidden cursor-pointer whitespace-nowrap px-3 py-1.5 text-[11px] text-gray-500" onClick={() => handleContactCellClick(customerRow)}>{fmtDateTime24(customerRow.created_at)}</td>
+              <td className="beside:hidden cursor-pointer px-3 py-1.5" onClick={() => handleContactCellClick(customerRow)}>
                 {options.length === 0 ? (
                   <span className="text-xs text-gray-400">-</span>
                 ) : (
@@ -1360,7 +1361,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, onLinkTaken, ac
                   </div>
                 )}
               </td>
-              <td className="px-2 py-1.5 text-right" onClick={(event) => event.stopPropagation()}>
+              <td className="beside:hidden px-2 py-1.5 text-right" onClick={(event) => event.stopPropagation()}>
                 <ThreeDotMenu onDetails={() => { setSelected(customerRow); setModal('detail') }} onEdit={canEditContact ? () => { setSelected(customerRow); setModal('form') } : undefined} onDelete={canDeleteContact && !customerRowShowsHistory(customerRow) ? () => handleDelete(customerRow) : undefined} />
               </td>
             </tr>

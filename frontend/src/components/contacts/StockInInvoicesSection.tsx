@@ -22,6 +22,9 @@ import { stockInInvoiceBranchNames, stockInReportBranchOptions } from '../../uti
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { LotSupplierBar, mayAttributeLots, supplierMissing, useLotSupplier } from './StockInSupplierSet.tsx'
 
+/** What tells two invoices apart beside open details. */
+const LEAD_COLUMNS: ReadonlySet<string> = new Set(['date', 'supplier', 'units', 'cost'])
+
 type TranslateFn = (key: string) => string | undefined
 
 // D1b: the Stock-In Invoice report — purchases grouped supplier → invoice
@@ -52,7 +55,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
   const tr = (key: string, fallback: string): string => t(key) || fallback
   const sizing = useContactColumns('contacts_stock_in')
   const head = (key: string, label: string, align = '') => (
-    <th data-column={key} style={sizing.style(key)} className={`relative px-3 py-2 ${align}`}>{label}{sizing.grip(key, label)}</th>
+    <th data-column={key} style={sizing.style(key)} className={`${LEAD_COLUMNS.has(key) ? '' : 'beside:hidden '}relative px-3 py-2 ${align}`}>{label}{sizing.grip(key, label)}</th>
   )
   // Several of each; an empty list is All.
   const [branchPicks, setBranchPicks] = useState<string[]>([])
@@ -239,7 +242,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                 the same chip switcher) already uses. Matching that sibling's
                 exact table/card split rather than inventing a third shape. */}
             <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-              <table className={`list-table w-full min-w-[860px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
+              <table className={`beside-table list-table w-full min-w-[860px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
                 <thead>
                   <tr ref={sizing.rowRef}>
                     {head('date', tr('received_date', 'Received date'))}
@@ -248,7 +251,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                     {head('lines', tr('invoice_lines', 'Lines'), 'text-right')}
                     {head('units', tr('units_received', 'Units received'), 'text-right')}
                     {canViewCosts ? head('cost', tr('purchase_cost', 'Purchase cost'), 'text-right') : null}
-                    <th data-column="credit" className="px-3 py-2">{tr('on_credit', 'Not Yet Paid')}</th>
+                    <th data-column="credit" className="beside:hidden px-3 py-2">{tr('on_credit', 'Not Yet Paid')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -258,6 +261,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                     return (
                       <tr
                         key={key}
+                        aria-current={detailGroup && groupKeyOf(detailGroup) === key ? 'true' : undefined}
                         className="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40"
                         onClick={() => openGroup(group)}
                         aria-haspopup="dialog"
@@ -266,11 +270,11 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                           {group.received_day ? <time dateTime={group.received_day}>{fmtDateOnly(group.received_day)}</time> : tr('no_date_recorded', 'No date recorded')}
                         </td>
                         <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierLabel(group)}{setSupplierMark(group, 'ml-2')}</td>
-                        <td className="px-3 py-2 text-gray-500">{branchNames || tr('not_recorded', 'Not recorded')}</td>
-                        <td className="px-3 py-2 text-right text-gray-500">{group.line_count}</td>
+                        <td className="beside:hidden px-3 py-2 text-gray-500">{branchNames || tr('not_recorded', 'Not recorded')}</td>
+                        <td className="beside:hidden px-3 py-2 text-right text-gray-500">{group.line_count}</td>
                         <td className="px-3 py-2 text-right text-gray-500">{qty(group.units_received)}</td>
                         {canViewCosts ? <td className="px-3 py-2 text-right font-medium text-gray-800 dark:text-gray-100">{groupCost(group)}</td> : null}
-                        <td className="px-3 py-2">
+                        <td className="beside:hidden px-3 py-2">
                           {group.credit_lines > 0 ? (
                             <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">{group.credit_lines}</span>
                           ) : <span className="text-[11px] text-gray-400">--</span>}

@@ -5,7 +5,7 @@ import Play from 'lucide-react/dist/esm/icons/play.js'
 import { toImageVariantPath } from '../../utils/imageVariantUrl.ts'
 import { resolvePublicAssetUrl } from '../../utils/publicAssetUrls.ts'
 
-export const FILE_GRID_CLASS = 'grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 min-[1440px]:grid-cols-7'
+export const FILE_GRID_CLASS = 'grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 min-[1440px]:grid-cols-7 beside:!grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))]'
 
 /** The 40 px press area of a picture corner, and the small box drawn inside it. */
 export const TILE_CORNER_CLASS = 'flex h-10 w-10 items-center justify-center'
@@ -52,12 +52,14 @@ function Picture({ asset, name }: { asset: TileAsset; name: string }) {
   return <span className="flex h-full w-full items-center justify-center break-all px-2 text-center text-xs text-slate-500">{asset.mime_type || 'File'}</span>
 }
 
-export default function FileTile({ asset, name, size, onOpen, openLabel, selected = false, tick, menu, badge, nameField }: {
+export default function FileTile({ asset, name, size, onOpen, openLabel, open = false, selected = false, tick, menu, badge, nameField }: {
   asset: TileAsset
   name: string
   size: number | string | null | undefined
   onOpen: () => void
   openLabel: string
+  /** Its details are open. */
+  open?: boolean
   selected?: boolean
   /** Controls laid over the picture's two upper corners, each at least 40 px. */
   tick?: ReactNode
@@ -67,7 +69,7 @@ export default function FileTile({ asset, name, size, onOpen, openLabel, selecte
   nameField?: ReactNode
 }) {
   return (
-    <div data-file-tile="" className={`min-w-0 overflow-hidden rounded-lg border bg-white dark:bg-slate-900 ${selected ? 'border-blue-500 ring-2 ring-blue-400' : 'border-slate-200 dark:border-slate-700'}`}>
+    <div data-file-tile="" aria-current={open ? 'true' : undefined} className={`min-w-0 overflow-hidden rounded-lg border bg-white dark:bg-slate-900 ${open ? 'outline outline-2 outline-primary-600 ' : ''}${selected ? 'border-blue-500 ring-2 ring-blue-400' : 'border-slate-200 dark:border-slate-700'}`}>
       <div className="relative aspect-square w-full bg-slate-100 dark:bg-slate-800">
         <button type="button" data-file-open="" className="absolute inset-0 block h-full w-full overflow-hidden" onClick={onOpen} aria-label={openLabel}>
           <Picture asset={asset} name={name} />

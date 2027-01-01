@@ -1331,6 +1331,7 @@ function DeliveryTab({ t, notify, active = true, initialSearch, onLinkTaken, act
           return (
           <tr
             key={contact.id}
+            aria-current={modal === 'detail' && selected?.id === contact.id ? 'true' : undefined}
             className={`table-row cursor-pointer select-none hover:bg-gray-50 dark:hover:bg-gray-700/30 ${selectedIds.has(Number(contact.id)) ? 'bg-blue-50 dark:bg-blue-900/20' : ''}`}
             {...(canBulkContacts && !selectionModeActive ? rowLongPress : {})}
             onClickCapture={(event) => {
@@ -1352,9 +1353,9 @@ function DeliveryTab({ t, notify, active = true, initialSearch, onLinkTaken, act
             <td className="max-w-[13rem] cursor-pointer px-3 py-1.5 font-medium text-gray-900 dark:text-white" onClick={() => handleContactCellClick(contact)}><span className="detail-scroll-text">{contact.name}</span></td>
             <td className="cursor-pointer whitespace-nowrap px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(contact)}>{primaryOption.phone || contact.phone || '-'}</td>
             <td className="max-w-[12rem] cursor-pointer px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(contact)}><span className="detail-scroll-text">{primaryOption.area || contact.area || '-'}</span></td>
-            <td className="cursor-pointer px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(contact)}>{contact.gender ? tr(contact.gender, contact.gender) : tr('unspecified', 'Unspecified')}</td>
-            <td className="cursor-pointer whitespace-nowrap px-3 py-1.5 text-[11px] text-gray-500" onClick={() => handleContactCellClick(contact)}>{fmtDateTime24(contact.created_at)}</td>
-            <td className="px-2 py-1.5 text-right" onClick={e => e.stopPropagation()}>
+            <td className="beside:hidden cursor-pointer px-3 py-1.5 text-gray-500" onClick={() => handleContactCellClick(contact)}>{contact.gender ? tr(contact.gender, contact.gender) : tr('unspecified', 'Unspecified')}</td>
+            <td className="beside:hidden cursor-pointer whitespace-nowrap px-3 py-1.5 text-[11px] text-gray-500" onClick={() => handleContactCellClick(contact)}>{fmtDateTime24(contact.created_at)}</td>
+            <td className="beside:hidden px-2 py-1.5 text-right" onClick={e => e.stopPropagation()}>
               <ThreeDotMenu onDetails={() => { setSelected(contact); setModal('detail') }} onEdit={canEditContact ? () => { setSelected(contact); setModal('form') } : undefined} onDelete={canDeleteContact ? () => handleDelete(contact) : undefined} />
             </td>
           </tr>

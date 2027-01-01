@@ -278,6 +278,15 @@
   }
 }
 
+/* Beside its list a report's row has two halves, from the width other details have them. */
+@container beside (min-width: 36rem) {
+  .reports-fold-panel [data-receipt-layout='cards'] > .report-receipt-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .reports-fold-panel [data-receipt-layout='cards'] > .report-receipt-body > * { max-width: none; margin-top: 0; }
+}
+@container beside (max-width: 36rem) {
+  .reports-fold-panel .report-receipt-body > * { max-width: none; }
+}
+
 /* Every tier is a multiple of the SAME per-card width (20rem), which is what
    makes the ladder monotonic in window width. 64rem here was not: the hub is
    capped at 74rem and its gutter grows with the window, so the sheet is
@@ -617,6 +626,9 @@
   padding-inline: 12px;
   overflow: visible;
 }
+/* Beside open details there is room for the list only. */
+body[data-beside~='short'] [data-reports-hub][data-reports-wide] { grid-template-columns: minmax(0, 1fr); }
+body[data-beside~='short'] .reports-side { display: none; }
 .reports-side {
   position: sticky;
   top: 8px;
