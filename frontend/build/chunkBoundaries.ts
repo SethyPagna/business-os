@@ -58,6 +58,8 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   // The export window draws the date rows too. It loads when somebody exports; only the text of a range is read by the pages themselves.
   ['/src/components/shared/ExportStepsDialog.tsx', 'export-steps'],
   ['/src/utils/exportSteps.ts', 'staff-rows'],
+  // The pages and the export window both read it. Unpinned it follows whichever Rollup meets first, and in 'export-steps' it closes a cycle with app-shared.
+  ['/src/utils/exportOptions.ts', 'app-shared'],
   // The storefront reads the shop's day too. Unpinned it could follow exportSteps.ts, and the public site would load the staff chunk.
   ['/src/utils/dateHelpers.ts', 'catalog-account-core'],
   ['/src/components/shared/HubSectionNav.tsx', 'staff-rows'],

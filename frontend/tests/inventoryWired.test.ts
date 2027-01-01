@@ -267,7 +267,7 @@ const CANON = canonicalProductsQuery(wire({}))!
   const fresh = await readWiredRows([2], 1, { ...d, readList: async () => ({ ...listOf([2]), tagged_lots: [] }),
     readOverlay: async p => { log.overlays.push(p); return { items: [overlayEntry(2)], summary: figures } } }, FULL, undefined, { summary: true })
   assert.equal('summary' in log.overlays.at(-1)!, false, 'the overlay of that one id is asked for the figures too')
-  assert.equal(wiredResult(mergeWiredRows(load.raw, fresh)).summary?.waiting, 1, 'the cards take the figures of the server')
+  assert.equal((wiredResult(mergeWiredRows(load.raw, fresh)).summary as { waiting?: number } | undefined)?.waiting, 1, 'the cards take the figures of the server')
   assert.match(inventorySource, /refreshChanged\(attempt\.lines\.map\(line => line\.productId\), \{ summary: true \}\) \}\r?\n\s*else reloadAll\(\)/, 'Submit from the list reads the counted rows only')
 }
 
