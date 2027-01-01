@@ -66,7 +66,7 @@ runTest('a failed line keeps the float open on Items with everything typed', () 
 runTest('a line already saved is never sent again', () => {
   const body = performCommitBody()
   assert.match(body, /const pending = lines\.filter\(\(line\) => line\.status !== 'saved'\)/)
-  assert.match(body, /const toCommit = lines\.filter\(\(line\) => line\.status !== 'saved'\)/)
+  assert.match(body, /const toCommit = lines\.filter\(\(line\) => line\.status !== 'saved' && !\(line\.quantityOnly && line\.needsRemoval\)\)/)
   assert.match(body, /\/\/ Only lines no round has answered: a line already saved must stay saved\./)
 })
 
