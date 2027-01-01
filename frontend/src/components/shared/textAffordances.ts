@@ -165,6 +165,13 @@ export function deferCopySurfaceAction(element: object, action: () => void): voi
   deferredCopySurfaceActions.set(element, timer)
 }
 
+/** What a press on a row or a card does. On a copy field it waits for the second click of a double-click, which copies instead. */
+export function surfacePress(target: EventTarget | null, action: () => void): void {
+  const copyField = (target as Element | null)?.closest?.(COPY_SELECTOR)
+  if (copyField) deferCopySurfaceAction(copyField, action)
+  else action()
+}
+
 export interface TriggerRect { left: number; top: number; bottom: number }
 export interface FloatViewport { innerWidth: number; innerHeight: number }
 export interface FloatPlacement {

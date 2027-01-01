@@ -10,7 +10,7 @@ import { SALES_COLUMNS_SURFACE_KEY, SALES_OPTIONAL_COLUMNS } from './salesListCo
 import { useApp as useAppHook } from '../../AppContext.tsx'
 import type OriginalEntityLink from '../shared/EntityLink.tsx'
 import CopyableId from '../shared/CopyableId.tsx'
-import { ensureTextAffordances } from '../shared/textAffordances.ts'
+import { ensureTextAffordances, surfacePress } from '../shared/textAffordances.ts'
 
 function copyText(node: ReactNode): string {
   return Children.toArray(node).map((child) => typeof child === 'string' || typeof child === 'number'
@@ -220,7 +220,7 @@ export default function SalesListSurface({
     <>
       <div className="card hidden overflow-hidden md:block">
         <div className="overflow-x-auto">
-          <table className="beside-table list-table w-full text-xs" style={{ minWidth: 760 }}>
+          <table className="list-table w-full text-xs beside-table" style={{ minWidth: 760 }}>
             <thead>
               <tr>
                 <th className={`${selectionModeActive ? 'w-10' : 'w-0'} ${selectCellPad} py-3`}>
@@ -337,7 +337,7 @@ export default function SalesListSurface({
                           const longPress = createLongPressHandlers(rowLongPressState, {
                             disabled: selectionModeActive,
                             onLongPress: () => toggleSelected(sale.id),
-                            onClick: () => setDetailSale(sale),
+                            onClick: (target) => surfacePress(target, () => setDetailSale(sale)),
                           })
                           const handleRowClick = () => {
                             if (consumeLongPressClick(rowLongPressState)) return
@@ -347,6 +347,7 @@ export default function SalesListSurface({
                             <Fragment key={sale.id}>
                             <tr
                               aria-current={openSaleId === sale.id ? 'true' : undefined}
+                              data-clickable="true"
                               className={`table-row cursor-pointer select-none hover:bg-blue-50 dark:hover:bg-blue-900/10 ${rowSelected ? 'bg-blue-50 dark:bg-blue-900/20' : ''} ${status === 'cancelled' ? 'opacity-60' : ''}`}
                               onClick={selectionModeActive ? handleRowClick : undefined}
                               {...(selectionModeActive ? {} : longPress)}
@@ -507,7 +508,7 @@ export default function SalesListSurface({
                     const cardLongPress = createLongPressHandlers(cardLongPressState, {
                       disabled: selectionModeActive,
                       onLongPress: () => toggleSelected(sale.id),
-                      onClick: () => setDetailSale(sale),
+                      onClick: (target) => surfacePress(target, () => setDetailSale(sale)),
                     })
                     const handleCardClick = () => {
                       if (consumeLongPressClick(cardLongPressState)) return
@@ -516,6 +517,7 @@ export default function SalesListSurface({
                     return (
                       <div
                         key={sale.id}
+                        data-clickable="true"
                         className={`card cursor-pointer select-none p-3 active:bg-blue-50 dark:active:bg-blue-900/10 ${cardSelected ? 'ring-1 ring-blue-300 bg-blue-50/60 dark:ring-blue-700 dark:bg-blue-900/20' : ''}`}
                         onClick={selectionModeActive ? handleCardClick : undefined}
                         {...(selectionModeActive ? {} : cardLongPress)}

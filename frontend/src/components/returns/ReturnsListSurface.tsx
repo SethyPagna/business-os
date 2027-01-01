@@ -1,3 +1,4 @@
+import { surfacePress } from '../shared/textAffordances.ts'
 import HiddenColumns from '../shared/HiddenColumns.tsx'
 import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
@@ -245,7 +246,7 @@ export default function ReturnsListSurface({
       {!isMobileViewport ? (
       <div className="desktop-dense-only dense-data-shell">
         <div className="overflow-x-auto">
-          <table className="beside-table dense-data-table min-w-[720px]">
+          <table className="dense-data-table min-w-[720px] beside-table">
             {/* Only beside open details: the columns that stay, then those that are hidden. */}
             <colgroup className="hidden beside:table-column-group"><col className={selectionModeActive ? 'w-10' : '!w-0'} /><col className="w-[7rem]" /><col />{cols.isVisible('status') ? <col className="w-[5.5rem]" /> : null}<col className="w-[5.5rem]" /><HiddenColumns count={columnCount - (cols.isVisible('status') ? 5 : 4)} /></colgroup>
             <thead className="sticky top-0 z-10">
@@ -342,7 +343,7 @@ export default function ReturnsListSurface({
                           const longPress = createLongPressHandlers(rowLongPressState, {
                             disabled: !selectionEnabled || selectionModeActive,
                             onLongPress: () => toggleSelected(ret.id),
-                            onClick: () => setDetailRet(ret),
+                            onClick: (target) => surfacePress(target, () => setDetailRet(ret)),
                           })
                           const handleRowClick = () => {
                             if (consumeLongPressClick(rowLongPressState)) return
@@ -503,7 +504,7 @@ export default function ReturnsListSurface({
                     const cardLongPress = createLongPressHandlers(cardLongPressState, {
                       disabled: !selectionEnabled || selectionModeActive,
                       onLongPress: () => toggleSelected(ret.id),
-                      onClick: () => setDetailRet(ret),
+                      onClick: (target) => surfacePress(target, () => setDetailRet(ret)),
                     })
                     const handleCardClick = () => {
                       if (consumeLongPressClick(cardLongPressState)) return
@@ -512,6 +513,7 @@ export default function ReturnsListSurface({
                     return (
                       <div
                         key={ret.id}
+                        data-clickable="true"
                         className={`card cursor-pointer select-none p-3 ${cardSelected ? 'ring-1 ring-orange-300 bg-orange-50/60 dark:ring-orange-700 dark:bg-orange-900/20' : ''}`}
                         style={index >= 8 ? deferredMobileCardStyle : undefined}
                         onClick={selectionModeActive ? handleCardClick : undefined}

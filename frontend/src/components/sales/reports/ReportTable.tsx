@@ -290,6 +290,7 @@ function ReportTableOfColumns<Row>({
               <tr
                 key={key}
                 aria-current={selected ? 'true' : undefined}
+                data-clickable={onRowClick ? 'true' : undefined}
                 className={[onRowClick ? 'cursor-pointer hover:!bg-[var(--ui-accent-soft)]' : '', selected ? '!bg-[var(--ui-accent-soft)]' : ''].join(' ').trim()}
                 onClick={onRowClick ? (e) => onRowClick(row, e.currentTarget) : undefined}
               >
