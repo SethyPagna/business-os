@@ -38,6 +38,8 @@ async function mount(lang: string, held: Held, restore: () => Promise<unknown>, 
 const buttons = (surface: MountedSurface, name: string): MemoryNode[] => surface.findAll((node) => node.tagName === 'BUTTON' && accessibleText(node) === name)
 const sentences = (text: string) => text.split(/(?<=[.។])\s+/).filter(Boolean)
 const REFUSED = ['restore_too_large', 'restore_newer_version', 'restore_unreadable', 'restore_not_found', 'restore_parts_missing', 'restore_rows_refused', 'restore_data_changed', 'restore_import_open']
+// Said only by the load into an empty database, never to this page (test-restore-refusals-agree-pure.cjs, ONLY_THE_LOAD).
+const ONLY_THE_LOAD = ['restore_marks_differ']
 const says = (surface: MountedSurface, text: string) => sentences(text).every((sentence) => surface.text().includes(sentence))
 const done = async () => ({ job_id: 'job', item: { id: 'job', status: 'completed', progress: 100, result: {} } })
 const refusedWith = (code: string) => async () => { throw Object.assign(new Error(packs.en[code]), { status: 409, code }) }
@@ -177,7 +179,7 @@ try {
   await check('the Worker sends the codes this page translates, with the English of the pack', async () => {
     const lib = readFileSync(new URL('../../cloudflare/src/lib/backup.ts', import.meta.url), 'utf8')
     const route = readFileSync(new URL('../../cloudflare/src/routes/backups.ts', import.meta.url), 'utf8')
-    const sent = [...lib.matchAll(/RESTORE_(\w+)_CODE = '(\w+)'/g)].map((match) => [match[1], match[2]])
+    const sent = [...lib.matchAll(/RESTORE_(\w+)_CODE = '(\w+)'/g)].map((match) => [match[1], match[2]]).filter(([, code]) => !ONLY_THE_LOAD.includes(code))
     assert.deepEqual(sent.map(([, code]) => code).sort(), [...REFUSED, 'restore_backup_failed'].sort(), 'every refusal the Worker has is said by this page')
     for (const [name, code] of sent) {
       assert.ok(lib.includes(`RESTORE_${name}_CODE = '${code}'`) && lib.includes(`RESTORE_${name}_TEXT = '${packs.en[code]}'`), code)
