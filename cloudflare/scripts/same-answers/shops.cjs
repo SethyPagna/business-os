@@ -8,6 +8,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { createExactWorld } = require('../harness/exact-world.cjs')
 const { createExactShop } = require('../harness/exact-shop.cjs')
+const { LIST, routesOf, allRoutes } = require('../harness/exact-routes.cjs')
 const { makeWalk, makeConditions, runWalk, random } = require('../harness/exact-walk.cjs')
 const { matchRoute } = require('../read-budget/routes.cjs')
 const { seedSql, seedContext, ADMIN } = require('../read-budget/seed.cjs')
@@ -22,17 +23,12 @@ const ASKS_FIRST = { products: 'review', inventory: 'review', contacts: 'review'
 const OUTSIDE = new Set(['/api/auth/oauth/callback', '/api/system/drive-sync/oauth/callback'])
 const REFUSES = ['governor', 'call_counting'] // these two count and refuse requests; they answer nothing themselves
 
-/** The Worker's own list of addresses: all on the app, or, for a Worker that loads a file with the first request for it (`late`), on the app and in those files. */
-const LIST = [/(app\d*)\.route\("\/api\/sync", createSyncRoute\(\)\);|late\d*\("\/api\/sync", .*\);/, (whole, app, _place, text) => (app ? `${whole} globalThis.__sameAnswers.routes = ${app}.routes;`
-  : `${whole} globalThis.__sameAnswers.files = ${/(files\d*)\.push\(\{ at,/.exec(text)[1]}; globalThis.__sameAnswers.routes = ${/(app\d*)\.use\("\/api\/portal\/telegram\/webhook"/.exec(text)[1]}.routes;`)]
 const listed = async (world) => {
-  await world.send('GET', '/api/no-such-address', undefined, { as: null }) // the app itself may also be loaded with the first request
-  const { routes, files = [] } = globalThis.__sameAnswers, all = [...routes], seen = new Map()
-  for (const file of files) for (const r of (await file.load()).routes) all.push({ method: r.method, path: `${file.at}${r.path === '/' ? '' : r.path}` })
-  for (const r of all) if (r.method !== 'ALL' && r.method !== 'HEAD') seen.set(`${r.method} ${r.path}`, { method: r.method, route: r.path })
+  const seen = new Map()
+  for (const r of allRoutes(await routesOf(world))) if (r.method !== 'ALL' && r.method !== 'HEAD') seen.set(`${r.method} ${r.path}`, { method: r.method, route: r.path })
   return [...seen.values()]
 }
-/** The same, and the names of the parameters a request reads while it is answered. */
+/** The list of addresses, and the names of the parameters a request reads while it is answered. */
 const PROBE = [
   LIST,
   [/return (getQueryParam\(this\.url, (key\d*)\));/, (whole, call, key) => `return globalThis.__sameAnswers.read(${call}, ${key});`],
@@ -44,7 +40,7 @@ function probe() {
     if (key !== undefined) { names.add(key); return value }
     return new Proxy(value ?? {}, { get(target, name) { if (typeof name === 'string') names.add(name); return target[name] }, has(target, name) { if (typeof name === 'string') names.add(name); return name in target } })
   }
-  globalThis.__sameAnswers = { read, routes: [] }
+  globalThis.__sameAnswers = { read }
   return { names }
 }
 /** The read switches that are on in the shop (28 December 2026). When one is turned on or off there, change it here. */
