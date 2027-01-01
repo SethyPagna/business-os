@@ -95,7 +95,7 @@ function SessionRowCells({ item, t }: { item: InventoryCheckSession; t: Translat
     {pickup ? <ListTodo className="h-4 w-4 shrink-0 text-gray-500" role="img" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} /> : null}
     <span className="font-semibold">{fmtDateTime24(item.started_at)}</span>
     {item.branch_name ? <span className="detail-scroll-text min-w-0 leading-relaxed">{item.branch_name}</span> : null}
-    {item.creator_name ? <span className="text-gray-500" title={label(t, 'inventory_check_created_by', 'Created by')}>@{item.creator_name}</span> : null}
+    {item.creator_name ? <span className="text-gray-500" title={label(t, 'inventory_check_created_by', 'Created by')}>{item.creator_name}</span> : null}
     {item.task ? <TaskNoChip task={item.task} /> : null}
     {task ? <span className="inline-flex items-center gap-1" data-task-progress><ProgressRing figure={false} progress={{ total: task.total, done: task.done, issue: 0, unstarted: Math.max(0, task.total - task.done) }} t={t} /><span className="tabular-nums">{progressOrAllText(t, task)}</span></span>
       : item.progress ? <><ProgressRing progress={item.progress} t={t} /><SessionCounts progress={item.progress} t={t} /></> : null}

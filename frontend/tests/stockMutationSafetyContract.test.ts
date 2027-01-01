@@ -85,7 +85,7 @@ runTest('every direct stock receipt and batch mutation confirms before writing a
   assert.ok(goNext.indexOf("setStep('review')") < goNext.indexOf('performCommit()'), 'Payment leads to Review, not to a write')
   assert.equal((fastStockIn.match(/performCommit\(\)/g) || []).length, 1, 'nothing else commits')
   assert.match(fastStockIn, /const footerPrimary = currentStep === 'review'\s*\? tr\('complete_session', 'Complete Session'\)/)
-  assert.match(fastStockIn, /stock_session_completed/)
+  assert.match(fastStockIn, /notify\(stockSessionDoneText\(/)
   assert.match(batches, /confirm_update_batch_details/)
   assert.match(batches, /confirm_deactivate_batch_details/)
   assert.match(batches, /notify\(tr\('batch_updated'/)

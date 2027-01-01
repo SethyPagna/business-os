@@ -82,7 +82,7 @@ const cases: Array<[string, () => Promise<void>]> = [
       assert.ok(!/Differs|Checked OK|Waiting/.test(rowText(s, id) + (row(s, id).getAttribute('aria-label') ?? '') + (cell(s, id, 'count-input')!.querySelectorAll('input')[0].getAttribute('aria-label') ?? '')), `row ${id}: no status word anywhere in the row or its labels`)
     }
     assert.equal(words(s, 5, 'before'), 'Before 10')
-    assert.ok(words(s, 5, 'last').includes('@dara'))
+    assert.ok(words(s, 5, 'last').includes('dara'))
   }],
   ['one count control: the box itself, named by the product; no button and no icon beside it', async () => {
     const s = await mount([WAIT_DIFF, CHECKED], { drafts: { 5: { selected: true, count: '3', checked: false, note: '' } } })
@@ -99,7 +99,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.ok(cell(s, 3, 'count-input') && cell(s, 3, 'last'), 'the Count and Last checked cells stay')
     for (const field of ['before', 'now', 'counted']) assert.equal(cell(s, 3, field), undefined, `no ${field} cell`)
     assert.equal(s.findAll(node => node.getAttribute('data-check-waiting') !== null && row(s, 3).contains(node)).length, 1, 'the pill shows to every viewer')
-    assert.ok(words(s, 3, 'last').includes('@dara'))
+    assert.ok(words(s, 3, 'last').includes('dara'))
   }],
   ['13: a viewer who may not count has no Count cell and no count box; the header columns are Before | Now | Counted | Last checked', async () => {
     const s = await mount([WAIT_MATCH], { selecting: false })

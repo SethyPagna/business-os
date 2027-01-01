@@ -2,6 +2,7 @@ import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { useEffect, useState } from 'react'
 import { ReturnPartyLink, ReturnReceiptLink } from './ReturnLinks.tsx'
 import { returnTypeName } from './returnNames.ts'
+import { returnReasonWords } from './helpers/returnReasonPresets.ts'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Repeat from 'lucide-react/dist/esm/icons/repeat.js'
 import { useApp as useAppHook } from '../../AppContext.tsx'
@@ -259,7 +260,7 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
             </DetailRow>
             <DetailRow label={tr('branch', 'Branch')} value={ret.branch_name || '-'} />
             <DetailRow label={tr('cashier', 'Cashier')} value={ret.cashier_name || '-'} />
-            <DetailRow label={tr('reason', 'Reason')} value={ret.reason || '-'} />
+            <DetailRow label={tr('reason', 'Reason')} value={returnReasonWords(ret.reason || '-', tr)} />
             <DetailRow label={tr('notes', 'Notes')} value={ret.notes} />
           </DetailRowGroup>
         </div>

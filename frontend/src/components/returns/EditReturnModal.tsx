@@ -16,7 +16,7 @@ import { getLoaderErrorMessage, withLoaderTimeout } from '../../utils/loaders.ts
 import { normalizeStockAction, stockActionOptions, wentBackToDamagedStock, type ReturnStockAction, type DamagedDisposition } from './helpers/returnOptions.ts'
 import StockConditionTagRow from '../inventory/StockConditionTagRow.tsx'
 import { DEFAULT_STOCK_CONDITION_TAG } from '../../utils/stockCondition.ts'
-import { normalizeReturnReasonList } from './helpers/returnReasonPresets.ts'
+import { normalizeReturnReasonList, returnReasonWords } from './helpers/returnReasonPresets.ts'
 import { useReturnReasonPresets } from './helpers/useReturnReasonPresets.ts'
 import { returnRefusalText } from './helpers/returnRefusalError.ts'
 import { returnEditLock } from './helpers/returnEditLock.ts'
@@ -331,7 +331,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
         RETURN_UPDATE_TIMEOUT_MS,
       )
       if (!clearPendingRequest()) return
-      notify(T('success','Return updated successfully'))
+      notify(T('record_kind_return_updated', 'Return edited'))
       window.dispatchEvent(new CustomEvent('sync:update', { detail: { channel: 'returns' } }))
       window.dispatchEvent(new CustomEvent('sync:update', { detail: { channel: 'inventory' } }))
       window.dispatchEvent(new CustomEvent('sync:update', { detail: { channel: 'sales' } }))
@@ -541,7 +541,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
               buttonClassName="h-10 w-full text-sm"
               menuClassName="min-w-[14rem]"
               optionClassName="text-sm"
-              options={RETURN_REASONS.map((returnReason) => ({ value: returnReason, label: returnReason }))}
+              options={RETURN_REASONS.map((returnReason) => ({ value: returnReason, label: returnReasonWords(returnReason, T) }))}
             />
             {reasonValue === OTHER_LABEL && (
               <input id="edit-return-reason" className={`input text-sm ${reasonRefused && !finalReason.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(reasonRefused && !finalReason.trim()) || undefined}

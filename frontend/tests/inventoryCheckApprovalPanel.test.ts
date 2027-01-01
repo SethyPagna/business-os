@@ -157,13 +157,13 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(panel.find(node => node.getAttribute('data-approval-status') !== null, 'chip').getAttribute('data-approval-status'), 'replaced', 'a claimed approval that ended replaced carries closed_json, and still reads Replaced')
     await panel.render({ ...base, approval: { ...pending, status: 'rejected', decided_at: '2026-11-02T03:00:00Z', decided_by_name: 'boss', decision_note: 'Recount' } })
     assert.equal(panel.find(node => node.getAttribute('data-approval-status') !== null, 'chip').getAttribute('data-approval-status'), 'rejected', 'a rejection by a person is unchanged')
-    assert.match(text(panel.find(node => node.getAttribute('data-approval-decided') !== null, 'who')), /@boss/)
+    assert.match(text(panel.find(node => node.getAttribute('data-approval-decided') !== null, 'who')), /boss/)
   }],
   ['approved and rejected counts say so, who decided and when, and keep their lines', async () => {
     const approved = await mount({ approval: { ...pending, status: 'approved', applied: 2, decided_at: '2026-11-02T03:00:00Z', decided_by_name: 'boss',
       applied_lines: { 1: { before: 5, target: 10, after: 10, at: 'x' }, 2: { before: 1, target: 0, after: 0, at: 'x', clamped: true, wanted: -4 } } } })
     assert.equal(approved.find(node => node.getAttribute('data-approval-status') !== null, 'chip').getAttribute('data-approval-status'), 'approved')
-    assert.match(text(approved.find(node => node.getAttribute('data-approval-decided') !== null, 'who and when')), /@boss/)
+    assert.match(text(approved.find(node => node.getAttribute('data-approval-decided') !== null, 'who and when')), /boss/)
     assert.match(text(lineOf(approved, 1)), /Set to 10/)
     assert.doesNotMatch(text(lineOf(approved, 1)), /short by/, 'a line the stock took fully carries no note')
     assert.match(text(lineOf(approved, 2)), /Stock ran out, short by 4/, 'a decided line says what the stock could not take'); assert.match(text(lineOf(approved, 2)), /Set to 0/)
@@ -228,7 +228,7 @@ const cases: Array<[string, () => Promise<void>]> = [
       2: { decision: 'modify' as const, counted: 4, at: '2026-11-02T02:30:00Z', by_name: 'boss' } } }
     const panel = await mount({ approval: decided, canClose: true, onReopen: (id: number) => { got.push(id) } })
     const chip = (id: number) => panel.find(node => node.getAttribute('data-approval-decision') === String(id), `chip ${id}`)
-    assert.equal(chip(1).getAttribute('data-decision'), 'reject'); assert.match(text(chip(1)), /Rejected/); assert.match(text(chip(1)), /@boss/); assert.match(text(chip(1)), /2026/, 'and when')
+    assert.equal(chip(1).getAttribute('data-decision'), 'reject'); assert.match(text(chip(1)), /Rejected/); assert.match(text(chip(1)), /boss/); assert.match(text(chip(1)), /2026/, 'and when')
     assert.equal(panel.findAll(node => node.getAttribute('data-approval-target') === '1').length, 0, 'a rejected line is never set to anything')
     assert.equal(chip(2).getAttribute('data-decision'), 'modify'); assert.match(text(chip(2)), /Modified to 4/)
     assert.match(text(lineOf(panel, 2)), /Counted 3/, 'what the counter typed stays on the line'); assert.equal(text(panel.find(node => node.getAttribute('data-approval-target') === '2', 'target')), 'Set to 3', 'now 4 + modified 4 - seen 5')

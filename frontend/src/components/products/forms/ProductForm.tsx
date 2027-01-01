@@ -2190,7 +2190,7 @@ function ProductFormContent({
               {openingStockLocked ? (
                 <p id="product-stock-quantity-lock" className="mt-1 text-xs text-gray-500 dark:text-gray-400">{openingStockLockTip}</p>
               ) : null}
-              {isEditMode ? (
+              {isEditMode && canSetOpeningStock(user) ? (
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                   <Sentences text={tr(
                     'product_stock_quantity_locked_hint',
@@ -2315,9 +2315,11 @@ function ProductFormContent({
                   )
                 })}
               </div>
-              <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                {tr('adjust_stock_separate_hint', 'To change quantity, use the separate Adjust stock action.', 'ដើម្បីផ្លាស់ប្តូរចំនួន សូមប្រើសកម្មភាព លៃតម្រូវស្តុក ដាច់ដោយឡែក។')}
-              </p>
+              {canSetOpeningStock(user) ? (
+                <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                  {tr('adjust_stock_separate_hint', 'To change quantity, use the separate Adjust stock action.', 'ដើម្បីផ្លាស់ប្តូរចំនួន សូមប្រើសកម្មភាព លៃតម្រូវស្តុក ដាច់ដោយឡែក។')}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </div>

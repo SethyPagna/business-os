@@ -64,13 +64,13 @@ export function removedText(t: Translator, count: number): string {
 /** The Worker's `reopened` note on a board row (absent from a Worker that does not send it, and `by` for a viewer who may not see staff identity). */
 export type TaskReopened = { at: string; reason: string; note?: string; by?: string }
 
-/** "Reopened: why · when · @who": the one line under a task that is open again (a count was taken back, or it was handed back for a recount, with the reason given). */
+/** "Reopened: why · when · who": the one line under a task that is open again (a count was taken back, or it was handed back for a recount, with the reason given). */
 export function reopenedText(t: Translator, reopened: TaskReopened): string {
   const why = reopened.reason === 'count_reopened' ? label(t, 'inventory_check_task_reopened_count', 'Reopened: a count was taken back')
     : reopened.reason === 'set_undone' ? label(t, 'inventory_check_task_reopened_set', 'Reopened: a stock Set was undone')
       : reopened.reason === 'recount' ? [label(t, 'inventory_check_task_reopened_recount', 'Handed back for a recount'), reopened.note].filter(Boolean).join(': ')
         : label(t, 'inventory_check_task_reopened', 'Reopened')
-  return [why, fmtDateTime24(reopened.at), typeof reopened.by === 'string' && reopened.by ? `@${reopened.by}` : ''].filter(Boolean).join(' · ')
+  return [why, fmtDateTime24(reopened.at), typeof reopened.by === 'string' ? reopened.by : ''].filter(Boolean).join(' · ')
 }
 
 /** "Stock changed: 3 products": how many products of a waiting count had stock moves since they were counted. */
@@ -79,7 +79,7 @@ export function stockChangedText(t: Translator, count: number): string {
 }
 
 export function pickerText(t: Translator, name: string): string {
-  return label(t, 'inventory_check_task_picked_up_by', 'Picked up by {name}').replace('{name}', `@${name}`)
+  return label(t, 'inventory_check_task_picked_up_by', 'Picked up by {name}').replace('{name}', name)
 }
 
 /** "{open} open tasks here (limit {limit}). Close one first." */

@@ -299,6 +299,7 @@ await runTest('4. without permission to add returns the box is disabled, not hid
   const locked = renderList({ items: [choiceItem(toggleCancel(defaultAnswer(info(10)), true), true)] })
   assert.equal((locked.match(/disabled=""/g) || []).length, 3, 'the box and both lines are fixed once the units are back')
   assert.match(locked, /already returned/)
+  assert.doesNotMatch(renderList({ items: [choiceItem(toggleCancel(defaultAnswer(info(10)), true), true)], disabled: true }), /Apply again/, 'while the cancel is still being sent nobody is told to apply again')
   assert.equal((renderList({ disabled: true }).match(/disabled=""/g) || []).length, 1, 'saving freezes the box')
 })
 

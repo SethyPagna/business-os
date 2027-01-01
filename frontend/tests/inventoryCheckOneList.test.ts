@@ -99,7 +99,7 @@ const newViewer = (id: number) => { world.user = { ...viewerUser('admin'), id } 
   await surface.click(action(countRow(surface, 'c-wait'), 'more')!)
   const sheet = () => surface.find(node => node.getAttribute('data-count-details') === 'c-wait', 'the sheet')
   assert.deepEqual(sheet().querySelectorAll('[data-task-action]').map(node => node.getAttribute('data-task-action')), ['approve', 'details', 'history'])
-  assert.ok(sheet().textContent.includes('Main') && sheet().textContent.includes('@sok'), 'branch and who counted')
+  assert.ok(sheet().textContent.includes('Main') && sheet().textContent.includes('sok'), 'branch and who counted')
   await surface.click(action(sheet(), 'history')!)
   assert.deepEqual(world.ofRoute('history').map(call => call.params.id), ['c-wait'], 'its own history, not of an open count')
   await surface.click(surface.button(words.close))

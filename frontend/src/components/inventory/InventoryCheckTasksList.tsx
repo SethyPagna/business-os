@@ -89,7 +89,7 @@ export function TaskPicker({ name, mine, t, className = '' }: { name: string; mi
   const sentence = pickerText(t, name)
   return <span data-task-picker title={sentence} className={`inline-flex min-w-0 items-center gap-1 ${mine ? 'font-semibold text-emerald-700 dark:text-emerald-300' : ''} ${className}`}>
     <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-    <span aria-hidden="true" className="min-w-0 truncate">@{name}</span>
+    <span aria-hidden="true" className="min-w-0 truncate">{name}</span>
     <span className="sr-only">{sentence}</span>
   </span>
 }

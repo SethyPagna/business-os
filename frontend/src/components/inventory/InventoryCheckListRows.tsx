@@ -240,7 +240,7 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
   }
   let last: ReactNode = null
   if (wants('last')) {
-    const who = product.check_by ? `@${product.check_by}` : ''
+    const who = product.check_by || ''
     const when = product.check_at ? fmtDateTime24(product.check_at) : ''
     last = who || when ? <span title={[who, when].filter(Boolean).join(' · ')}><span className="sr-only">{tr('inventory_check_last_checked', 'Last checked')} </span>{[who, when].filter(Boolean).join('\u00a0· ')}</span> : null
   }

@@ -221,7 +221,7 @@ try {
   assert.ok(!surface.text().includes('913.27') && !surface.text().includes('Sold') && !surface.text().includes('Cust'), 'no cost, price or sales figure on the list, though the role still stores those grants and the answer carries them')
   assert.equal(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent.trim() === 'Today').length, 0, 'the list has no sales date range')
   await openSession(surface)
-  assert.ok(surface.text().includes('19/10/2026 09:30') && surface.text().includes('Test branch') && surface.text().includes('@alice'), 'the session bar names the session by start, branch and creator')
+  assert.ok(surface.text().includes('19/10/2026 09:30') && surface.text().includes('Test branch') && surface.text().includes('alice'), 'the session bar names the session by start, branch and creator')
   await surface.click(surface.button('Report difference'))
   await surface.type(surface.field('inventory-check-count-12'), '0')
   await surface.type(surface.field('inventory-check-reason-12'), 'Shelf differs')
@@ -238,7 +238,7 @@ try {
   assert.ok(surface.text().includes('Shelf differs'))
   readRevision = '2'
   await surface.render({})
-  assert.ok(surface.text().includes('@alice') && surface.text().includes('Shelf differs'), 'ordinary own-write channel invalidation preserves the selected session')
+  assert.ok(surface.text().includes('alice') && surface.text().includes('Shelf differs'), 'ordinary own-write channel invalidation preserves the selected session')
   await surface.click(surface.button('Test variant'))
   const detailText = surface.find(node => node.getAttribute('data-inventory-check-detail') !== null, 'detail list').textContent
   // 17 Nov: the detail is Products' own modal (name as the title, brand and barcode in its header, stock with its unit, expiry) with Inventory's check facts in its slot
@@ -266,7 +266,7 @@ try {
   assert.ok(surface.text().includes('History reason'), 'session immutable action history is read through the dedicated endpoint')
   assert.ok(surface.text().includes('20/10/2026 01:05'), 'SQLite UTC history timestamps use dd/mm/yyyy and 24-hour business time across midnight')
   const historyText = surface.find(node => node.getAttribute('data-inventory-check-history') === '1', 'observe event').textContent
-  assert.equal(historyText, '20/10/2026 01:05 · @alice · Test variant · Not started → Differs · History reason', 'a history row reads date · user · product · state change · reason, with no ids')
+  assert.equal(historyText, '20/10/2026 01:05 · alice · Test variant · Not started → Differs · History reason', 'a history row reads date · user · product · state change · reason, with no ids')
   assert.ok(surface.find(node => node.getAttribute('data-inventory-check-history') === '2', 'create event').textContent.endsWith('Session created'), 'a session-level event names its action')
   const allHistory = surface.findAll(node => node.getAttribute('data-inventory-check-history') !== null).map(node => node.textContent).join('|')
   assert.ok(!allHistory.includes('inventory_check_') && !allHistory.split(/[^a-z_]+/i).some(word => ['observe', 'create', 'close', 'resume', 'unstarted'].includes(word)) && !allHistory.includes('#'), 'no raw action key or product id reaches the screen: ' + allHistory)
@@ -527,8 +527,8 @@ try {
   ]
   const listed = await mount()
   const rowText = (id: number) => listed.find(node => node.getAttribute('data-inventory-check-row') === String(id), `row ${id}`).textContent
-  assert.ok(!rowText(12).includes('Checked OK') && !rowText(12).includes('Counted') && rowText(12).replace(/\u00a0/g, ' ').includes(`@amy · ${fmtDateTime24('2026-10-30 08:15:00')}`), 'a checked product shows who checked it when, and no status word or Counted: ' + rowText(12))
-  assert.ok(rowText(13).includes('Attention!') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('@ben') && !rowText(13).includes('Differs'), 'a waiting count shows Counted and its note: ' + rowText(13))
+  assert.ok(!rowText(12).includes('Checked OK') && !rowText(12).includes('Counted') && rowText(12).replace(/\u00a0/g, ' ').includes(`amy · ${fmtDateTime24('2026-10-30 08:15:00')}`), 'a checked product shows who checked it when, and no status word or Counted: ' + rowText(12))
+  assert.ok(rowText(13).includes('Attention!') && rowText(13).includes('Counted 3') && rowText(13).includes('Two boxes crushed') && rowText(13).includes('ben') && !rowText(13).includes('Differs'), 'a waiting count shows Counted and its note: ' + rowText(13))
   assert.ok(!rowText(14).includes('Counted') && !rowText(14).includes('@'), 'a product nobody checked has no count and no checker: ' + rowText(14))
   assert.ok(listed.text().includes('Last checked') && listed.text().includes('Counted') && !listed.text().includes('Status'), 'the pinned header names the columns, with no Status column')
   await listed.unmount()

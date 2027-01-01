@@ -16,7 +16,7 @@ const FIRST_FRAME = ['date', 'products', 'counted', 'picked_up', 'created_by']
   const rows = detailRows(t, provisionalDetails(base))
   assert.deepEqual(rows.map(row => row.id), FIRST_FRAME)
   assert.equal(value(provisionalDetails(base), 'products'), '5'); assert.equal(value(provisionalDetails(base), 'counted'), '5/5')
-  assert.equal(value(provisionalDetails(base), 'created_by'), '@boss'); assert.match(value(provisionalDetails(base), 'picked_up') ?? '', /^@dara · /)
+  assert.equal(value(provisionalDetails(base), 'created_by'), 'boss'); assert.match(value(provisionalDetails(base), 'picked_up') ?? '', /^dara · /)
 }
 assert.equal(value(detailsOf({}, { picked_up_by: null, picked_up_at: null }), 'picked_up'), 'Nobody yet')
 // the state is the sheet's chip and, with its time, a history line: not a fact row of its own
@@ -24,17 +24,17 @@ assert.deepEqual(detailRows(t, detailsOf({}, { approval_state: 'waiting', waitin
 assert.equal(detailRows(t, provisionalDetails(base), 2).find(row => row.id === 'differences')?.value, '2')
 { // approved: who and when
   const approved = detailsOf({ closed: { at: '2026-12-03T04:00:00Z', how: 'approval', by: 'boss' }, approval: { state: 'approved', waiting_at: null, approved_by: 'boss', approved_at: '2026-12-03T04:00:00Z' } }, { status: 'closed', approval_state: 'approved', closed_at: '2026-12-03T04:00:00Z' })
-  assert.match(value(approved, 'closed') ?? '', /^Approved by @boss · /)
+  assert.match(value(approved, 'closed') ?? '', /^Approved by boss · /)
 }
 { // closed by hand while waiting: NOT an approval, and said so with who and when
   const unapproved = detailsOf({ closed: { at: '2026-12-03T05:00:00Z', how: 'unapproved', by: 'sok' }, approval: { state: null, waiting_at: null, approved_by: null, approved_at: null } }, { status: 'closed', approval_state: null, closed_at: '2026-12-03T05:00:00Z' })
-  assert.match(value(unapproved, 'closed') ?? '', /^Closed without approval · @sok · /)
+  assert.match(value(unapproved, 'closed') ?? '', /^Closed without approval · sok · /)
   assert.doesNotMatch(value(unapproved, 'closed') ?? '', /Approved by/)
 }
-assert.match(closedHowText(t, { at: '2026-12-03T05:00:00Z', how: 'hand', by: 'boss' }, { state: null, waiting_at: null, approved_by: null, approved_at: null }), /^Closed by hand · @boss/)
+assert.match(closedHowText(t, { at: '2026-12-03T05:00:00Z', how: 'hand', by: 'boss' }, { state: null, waiting_at: null, approved_by: null, approved_at: null }), /^Closed by hand · boss/)
 assert.match(closedHowText(t, { at: '2026-12-03T05:00:00Z', how: 'auto', by: null }, { state: null, waiting_at: null, approved_by: null, approved_at: null }), /^Closed automatically/)
 for (const [code, text] of [['issued', 'Issued'], ['picked_up', 'Picked up'], ['handed_back', 'Handed back'], ['waiting_for_approval', 'Attention!'], ['approved', 'Approved'], ['closed', 'Closed'], ['closed_without_approval', 'Closed without approval']] as const) {
-  assert.match(eventText(t, { at: '2026-12-02T03:00:00Z', code, by: 'dara' }), new RegExp(`^${text} · @dara · `), code)
+  assert.match(eventText(t, { at: '2026-12-02T03:00:00Z', code, by: 'dara' }), new RegExp(`^${text} · dara · `), code)
 }
 assert.match(eventText(t, { at: '2026-12-02T03:00:00Z', code: 'reopened', by: null, reason: 'count_reopened' }), /^Reopened: a count was taken back · /)
 assert.match(eventText(t, { at: '2026-12-02T03:00:00Z', code: 'brand_new' as never, by: null }), /^brand_new · /, 'a code this screen does not know is shown, never dropped')
@@ -54,14 +54,14 @@ assert.match(page, /onDetails=\{task => openSheet\('task', task\.id\)\}/, 'the b
   ] as InventoryCheckTaskDetails['events']
   const lines = historyLines(t, events)
   assert.deepEqual(lines.map(line => line.code), ['approved', 'issued'])
-  assert.match(lines[0].text, /^Counted and approved by @boss · /)
+  assert.match(lines[0].text, /^Counted and approved by boss · /)
   const two = historyLines(t, events.map(event => event.code === 'waiting_for_approval' ? { ...event, by: 'dara' } : event))
   assert.deepEqual(two.map(line => line.code), ['approved', 'waiting_for_approval', 'issued'], 'two people keep two lines')
   const reopened = historyLines(t, [events[0], { at: '2026-12-03T03:30:00Z', code: 'reopened', by: 'boss' }, events[1]])
   assert.equal(reopened.length, 3, 'a count before a reopening is not the approved one')
   const closedAt = { closed: { at: '2026-12-03T04:00:00Z', how: 'approval' as const, by: 'boss' }, approval: { state: 'approved' as const, waiting_at: null, approved_by: 'boss', approved_at: '2026-12-03T04:00:00Z' } }
-  assert.match(value(detailsOf({ ...closedAt, events }), 'closed') ?? '', /^Counted and approved by @boss · /)
-  assert.match(value(detailsOf(closedAt), 'closed') ?? '', /^Approved by @boss · /, 'without the history nothing is claimed about the count')
+  assert.match(value(detailsOf({ ...closedAt, events }), 'closed') ?? '', /^Counted and approved by boss · /)
+  assert.match(value(detailsOf(closedAt), 'closed') ?? '', /^Approved by boss · /, 'without the history nothing is claimed about the count')
 }
 { // an answer without its fields must not reach the sheet (it threw and took the page down)
   assert.equal(completeDetails({}), false)

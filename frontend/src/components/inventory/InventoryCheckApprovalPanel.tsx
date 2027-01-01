@@ -109,14 +109,14 @@ export default function InventoryCheckApprovalPanel({ approval, items, branchId,
     return asked.ids.includes(id) && lineHasGap(item, approval, choices[id]) ? asked.times : 0
   }
   const trDefault = (key: string, fallback: string) => label(t, key, fallback)
-  const who = approval.decided_by_name ? `@${approval.decided_by_name}` : ''
+  const who = approval.decided_by_name || ''
   const when = approval.decided_at ? fmtDateTime24(approval.decided_at) : ''
   const approve = label(t, 'inventory_check_approve', 'Approve'), approveAll = label(t, 'inventory_check_approve_all', 'Approve all'), reject = label(t, 'inventory_check_reject', 'Reject'), close = label(t, 'inventory_check_close', 'Close')
   const claimedByAnother = pending && approval.applying === true && !approval.applying_request_id
   const closable = pending && (approval.applying === true || approval.applied > 0)
   // A line a newer count of the same product replaced is never applied: it is not part of what is left to decide.
   const replaced = approval.superseded ?? {}, toApply = approval.lines - Object.keys(replaced).length
-  const withBy = (text: string, by: string | undefined, at: string) => [text, by ? label(t, 'inventory_check_line_decided_by', 'by {name}').replace('{name}', `@${by}`) : '', fmtDateTime24(at)].filter(Boolean).join(' · ')
+  const withBy = (text: string, by: string | undefined, at: string) => [text, by ? label(t, 'inventory_check_line_decided_by', 'by {name}').replace('{name}', by) : '', fmtDateTime24(at)].filter(Boolean).join(' · ')
 
   function startEdit(item: InventoryCheckSessionItem) {
     const id = String(item.product_id), shape = lineShapeOf(item)

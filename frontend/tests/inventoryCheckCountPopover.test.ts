@@ -224,7 +224,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     const fold = s.find(node => node.getAttribute('data-detail-fold') !== null, 'fold'), arrow = s.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-controls') === fold.getAttribute('id'), 'arrow')
     const shut = () => fold.getAttribute('hidden') !== null
     assert.ok(shut() && arrow.getAttribute('aria-expanded') === 'false', 'shut until pressed')
-    assert.ok(fold.textContent.includes('@amy') && !popover(s).textContent.includes('@amy'), 'who and when is in the fold, above stock and count')
+    assert.ok(fold.textContent.includes('amy') && !popover(s).textContent.includes('amy'), 'who and when is in the fold, above stock and count')
     await s.click(arrow)
     assert.ok(!shut() && arrow.getAttribute('aria-expanded') === 'true')
     assert.ok(!popover(s).contains(action(s, 'close')))

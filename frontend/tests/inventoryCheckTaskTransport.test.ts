@@ -71,8 +71,8 @@ assert.equal(taskRefusalSentence(tKm, atLeast), fill(km.inventory_check_task_too
 // 3. Pick up: who holds the task, and whether it is the caller (mine drives the page's own-pickup branch and hides the "picked up by" line).
 const theirs = await refusal('pickup', 409, bodyOf('inventory_check_task_picked_up', { pickedUpBy: 'dara', mine: false }))
 assert.equal(theirs.pickedUpBy, 'dara'); assert.equal(theirs.mine, false, 'mine: false survives the transport as false, not as missing')
-assert.equal(taskRefusalSentence(tEn, theirs), 'Picked up by @dara')
-assert.equal(taskRefusalSentence(tKm, theirs), km.inventory_check_task_picked_up_by.replace('{name}', '@dara'))
+assert.equal(taskRefusalSentence(tEn, theirs), 'Picked up by dara')
+assert.equal(taskRefusalSentence(tKm, theirs), km.inventory_check_task_picked_up_by.replace('{name}', 'dara'))
 assert.ok(taskRefusalSentence(tEn, theirs)?.includes('dara'), 'the name reaches the sentence')
 assert.ok(taskRefusalSentence(tKm, theirs)?.includes('dara') && !taskRefusalSentence(tKm, theirs)?.includes('{'), 'the name reaches the Khmer sentence')
 const mine = await refusal('pickup', 409, bodyOf('inventory_check_task_picked_up', { pickedUpBy: 'dara', mine: true }))

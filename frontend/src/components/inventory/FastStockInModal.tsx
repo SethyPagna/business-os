@@ -73,6 +73,7 @@ import {
   sessionLotChoices,
   sessionSteps,
   setLineFreeQuantity,
+  stockSessionDoneText,
   STOCK_SESSION_FAILURE_KEYS,
   type LineEntryRefusal,
   type LotChoice,
@@ -1277,7 +1278,7 @@ export default function FastStockInModal({
     }
     setSaving(false)
     const saved = pending.length - failed
-    if (saved > 0) notify(tr('stock_session_completed', 'Received {count} stock-in line(s) successfully.').replace('{count}', String(saved)))
+    if (saved > 0) notify(stockSessionDoneText(lines.filter((line) => line.status === 'saved' && pending.some((sent) => sent.key === line.key)), tr))
     if (failed) {
       onDone()
       // The first line the server asked something of opens with that field marked.

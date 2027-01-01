@@ -96,7 +96,7 @@ export default function ReplacementChoiceList({ items, loading, failed, canTakeB
             {answer.cancel && !ready ? (
               <p role="alert" className="ui-error-field">{tr('return_cancel_replacement_pick_one', 'Tick at least one replacement item, or untick the box to keep them all.', 'សូមធីកទំនិញជំនួសយ៉ាងហោចណាស់មួយ ឬដោះធីកប្រអប់ដើម្បីទុកទាំងអស់។')}</p>
             ) : null}
-            {locked ? (
+            {locked && !disabled ? (
               <p className="text-xs text-emerald-800 dark:text-emerald-200"><Sentences text={tr('return_cancel_replacement_taken', 'These items are already returned. Apply again to finish the cancel.', 'ទំនិញទាំងនេះបានប្រគល់មកវិញរួចហើយ។ អនុវត្តម្ដងទៀតដើម្បីបញ្ចប់ការបោះបង់។')} /></p>
             ) : null}
           </div>

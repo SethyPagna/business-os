@@ -22,7 +22,7 @@ const foreground = async (surface: Surface) => { await act(async () => { documen
 // ---- the bar shows the board's progress; the list is the task's, with no ids and no summary; counts submit part-way WITH the task ----
 reset()
 let surface = await openView()
-assert.ok(bar(surface).textContent.includes('1/4 counted') && bar(surface).textContent.includes('Picked up by @sok'), 'the bar shows the progress and the picker from the board')
+assert.ok(bar(surface).textContent.includes('1/4 counted') && bar(surface).textContent.includes('Picked up by sok'), 'the bar shows the progress and the picker from the board')
 const list = world.ofRoute('list').at(-1)!.params
 assert.equal(list.taskId, 't1'); assert.equal(list.summary, 0); assert.equal('ids' in list, false); assert.equal(world.count('products-old'), 0)
 assert.deepEqual(surface.findAll(node => node.getAttribute('data-inventory-check-row') !== null).map(node => node.getAttribute('data-inventory-check-row')), ['2', '4', '6', '8'], 'exactly the task\'s products')

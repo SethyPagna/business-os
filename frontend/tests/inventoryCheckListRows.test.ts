@@ -89,7 +89,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(flat(cell(waitingRow, 520, 'counted')), 'Counted 3')
     assert.equal(flat(cell(waitingRow, 521, 'counted')), 'Counted 0', 'a counted zero is a count, not an empty cell')
     assert.equal(cell(s, 503, 'counted').textContent, '', 'no count, no figure')
-    assert.equal(flat(cell(s, 501, 'last')), `Last checked @amy · ${fmtDateTime24(at)}`, 'who, and the date AND the time')
+    assert.equal(flat(cell(s, 501, 'last')), `Last checked amy · ${fmtDateTime24(at)}`, 'who, and the date AND the time')
     assert.ok(!cell(s, 501, 'last').children.some(child => child.className.includes('not-sr-only')), 'the words "Last checked" are read by screen readers only, even on a phone')
     assert.ok(fmtDateTime24(at).includes(':'), 'the time is part of it')
     assert.equal(cell(s, 504, 'last').textContent, '', 'a product nobody checked has no checker')
@@ -335,7 +335,7 @@ const cases: Array<[string, () => Promise<void>]> = [
     assert.equal(items.length, 2, 'Now, Counted')
     for (const item of items) for (const word of ['relative', 'pl-3', "before:content-['·']", 'before:absolute', 'before:left-0', 'before:w-3', 'lg:before:hidden', 'lg:contents']) assert.ok(item.className.split(/\s+/).includes(word), `every item, the first one too, carries its own dot (${word})`)
     assert.ok(!meta.textContent.replace(/ /g, '#').includes(' ·'), 'no dot can start a line inside an item either: who and date are joined so a break falls after the dot')
-    assert.ok(/@amy\s·\s\d/.test(cell(s, 501, 'last').textContent), 'who · date')
+    assert.ok(/amy\s·\s\d/.test(cell(s, 501, 'last').textContent), 'who · date')
   }],
   ['the badges on a row are small rectangles', async () => {
     const soon = { ...listed[1], check_approval: 'waiting', next_expiry_date: offsetDate(5), selling_price_usd: 12.5, discount_enabled: 1, discount_type: 'percent', discount_percent: 10 } as unknown as InventoryCheckProduct

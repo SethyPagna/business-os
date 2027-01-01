@@ -1314,7 +1314,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const progress = session?.progress ?? { total: items.length, done: items.filter(item => item.state === 'done').length, issue: items.filter(item => item.state === 'issue').length, unstarted: items.filter(item => item.state === 'unstarted').length }
   const ownSession = !!session && Number(session.created_by) === Number(user?.id)
   const creatorName = session?.creator_name ?? selection.creatorName ?? (ownSession ? String(user?.username || '') : '')
-  const sessionDetails = session ? [fmtDateTime24(session.started_at), branchName, creatorName && `@${creatorName}`].filter(Boolean).join(' · ') : ''
+  const sessionDetails = session ? [fmtDateTime24(session.started_at), branchName, creatorName].filter(Boolean).join(' · ') : ''
 
   // Count: why it is unavailable is the answer to "why can't I press it". A search still waiting for its pause is not the list on screen yet.
   const countBlocked = busy || rowEditing ? tr('inventory_check_count_blocked_busy', 'Finish or cancel the open check first.')

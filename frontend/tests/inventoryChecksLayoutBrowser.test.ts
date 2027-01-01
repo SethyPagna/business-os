@@ -106,7 +106,7 @@ await browser.run('PASS Inventory page layout: Products, Sessions and an open se
     assert.ok(bar.height <= 48, `${lang} ${width}: the session bar is at most 48px tall (${bar.height})`)
     assert.ok(bar.spread < 3, `${lang} ${width}: every part of the session bar sits on one line (centres differ by ${bar.spread})`)
     assert.ok(bar.ringBox.left >= bar.middle.left - 1 && bar.countsBox.right <= bar.middle.right + 1, `${lang} ${width}: the ring and both counts are in view without scrolling the bar`)
-    assert.match(bar.details, /^19\/10\/2026 09:30 · .+ · @alice$/, `${lang} ${width}: the details read date, branch, creator`)
+    assert.match(bar.details, /^19\/10\/2026 09:30 · .+ · alice$/, `${lang} ${width}: the details read date, branch, creator`)
     assert.equal(bar.detailsShown, width >= 640, `${lang} ${width}: the details text shows inline from 640px`)
     assert.equal(bar.hint, width < 640, `${lang} ${width}: below 640px the same text sits behind the details hint`)
     if (width >= 1024) {

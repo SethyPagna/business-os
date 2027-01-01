@@ -12,6 +12,7 @@ import RecordReportExport, { useRecordReportExporter } from './RecordReportExpor
 import { getBusinessSummaryReturnsPage } from '../../../api/reportsTransport.ts'
 import { getReturnsReport } from '../../../api/returnsReadTransport.ts'
 import { downloadCSV } from '../../../utils/csv.ts'
+import { returnReasonWords } from '../../returns/helpers/returnReasonPresets.ts'
 import { openPrintExport } from '../../../utils/exportOptions.ts'
 import { fmtDateOnly, fmtDateTime24 } from '../../../utils/formatters.ts'
 import { Button, Fold } from '../../shared/kit'
@@ -127,7 +128,7 @@ export default function ReturnsReport(p: ReportViewProps) {
   const anchorRef = useRef<HTMLElement | null>(null)
 
   const days = useMemo<DayRow[]>(() => (state.data?.days || []).map((d) => ({ ...money(d), date: String(d.date || '') })).filter((d) => matches(fmtDateOnly(d.date), search)), [state.data, search])
-  const reasons = useMemo<ReasonRow[]>(() => (state.data?.by_reason || []).map((d) => ({ ...money(d), reason: String(d.reason || '') })).filter((d) => matches(d.reason, search)), [state.data, search])
+  const reasons = useMemo<ReasonRow[]>(() => (state.data?.by_reason || []).map((d) => ({ ...money(d), reason: String(d.reason || '') })).filter((d) => matches(returnReasonWords(d.reason, tr), search)), [state.data, search])
   const types = useMemo<TypeRow[]>(() => (state.data?.by_type || []).map((d) => ({ ...money(d), return_type: String(d.return_type || '') })).filter((d) => matches(humanize(d.return_type), search)), [state.data, search])
   const each = useMemo(() => paged.rows.filter((r) => matches(`${r.return_number} ${r.sale_receipt_number} ${r.party} ${r.reason} ${humanize(r.type)}`, search)), [paged.rows, search])
 
@@ -147,7 +148,7 @@ export default function ReturnsReport(p: ReportViewProps) {
     ...moneyColumns<DayRow>(tr, totals.refund_usd),
   ]
   const reasonColumns: Array<ReportColumn<ReasonRow>> = [
-    { key: 'reason', label: tr('reason', 'Reason'), primary: true, value: (r) => r.reason || '—' },
+    { key: 'reason', label: tr('reason', 'Reason'), primary: true, value: (r) => returnReasonWords(r.reason, tr) || '—' },
     ...moneyColumns<ReasonRow>(tr, totals.refund_usd),
   ]
   const typeColumns: Array<ReportColumn<TypeRow>> = [
@@ -162,7 +163,7 @@ export default function ReturnsReport(p: ReportViewProps) {
     { key: 'sale_receipt_number', label: tr('receipt', 'Receipt'), value: (r) => r.sale_receipt_number, linked: true, render: (r) => <ReceiptLink saleId={r.sale_id} receipt={r.sale_receipt_number} /> },
     { key: 'party', label: tr('customer', 'Customer'), value: (r) => r.party || tr('walk_in', 'General') },
     { key: 'type', label: tr('type', 'Type'), value: (r) => humanize(r.type) },
-    { key: 'reason', label: tr('reason', 'Reason'), value: (r) => r.reason },
+    { key: 'reason', label: tr('reason', 'Reason'), value: (r) => returnReasonWords(r.reason, tr) },
     { key: 'status', label: tr('status', 'Status'), value: (r) => humanize(r.status), defaultVisible: false },
     refundColumn<ReturnRow>(tr),
   ]
@@ -253,7 +254,7 @@ export default function ReturnsReport(p: ReportViewProps) {
                   { label: tr('receipt', 'Receipt'), value: <ReceiptLink saleId={openRow.sale_id} receipt={openRow.sale_receipt_number} />, kind: 'info' },
                   { label: tr('customer', 'Customer'), value: openRow.party || tr('walk_in', 'General'), kind: 'info' },
                   { label: tr('type', 'Type'), value: humanize(openRow.type), kind: 'info' },
-                  { label: tr('reason', 'Reason'), value: openRow.reason || '—', kind: 'info' },
+                  { label: tr('reason', 'Reason'), value: returnReasonWords(openRow.reason, tr) || '—', kind: 'info' },
                   { label: tr('status', 'Status'), value: openRow.sale_cancelled ? `${humanize(openRow.status)} · ${tr('record_kind_cancelled', 'Sale cancelled')}` : humanize(openRow.status), kind: 'info' },
                   { label: tr('refunds', 'Refunds'), value: fmtMoney(openRow.refund_usd), kind: 'total' },
                 ],

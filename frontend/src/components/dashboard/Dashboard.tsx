@@ -1771,6 +1771,8 @@ ${translateOr('profit_margin', 'Margin')} = ${translateOr('gross_profit', 'Profi
       info: hint,
       color: aLosses.usd > 0 ? 'text-amber-600' : 'text-gray-500',
       ...card,
+      // A $0.00 here may stand for pieces nobody put a cost on: the face says so, not only the details.
+      sub: aRemovalUnvalued > 0 ? `${withoutCostText(aRemovalUnvalued, translateOr)} | ${card.sub}` : card.sub,
     })) : []),
     {
       id: 'transactions',

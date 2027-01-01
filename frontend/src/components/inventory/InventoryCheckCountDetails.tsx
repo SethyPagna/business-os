@@ -30,11 +30,11 @@ export default function InventoryCheckCountDetailsSheet({ count, t, compact, bus
   const progress = count.progress
   const rows = [
     { id: 'branch', label: label(t, 'branch', 'Branch'), value: count.branch_name ?? '' },
-    { id: 'by', label: label(t, 'inventory_check_created_by', 'Created by'), value: count.creator_name ? `@${count.creator_name}` : '' },
+    { id: 'by', label: label(t, 'inventory_check_created_by', 'Created by'), value: count.creator_name || '' },
     { id: 'started', label: label(t, 'inventory_check_started', 'Started'), value: fmtDateTime24(count.started_at) },
     { id: 'checked', label: label(t, 'inventory_check_progress', 'Checked'), value: progress ? `${Math.min(progress.total, progress.done + progress.issue)}/${progress.total}` : '' },
     { id: 'differs', label: label(t, 'inventory_check_issue', 'Differs'), value: progress && progress.issue > 0 ? String(progress.issue) : '' },
-    { id: 'approved', label: label(t, 'inventory_check_approval_approved', 'Approved'), value: count.review?.state === 'approved' ? [count.review.approved_by_name ? `@${count.review.approved_by_name}` : '', count.review.approved_at ? fmtDateTime24(count.review.approved_at) : ''].filter(Boolean).join(' · ') : '' },
+    { id: 'approved', label: label(t, 'inventory_check_approval_approved', 'Approved'), value: count.review?.state === 'approved' ? [count.review.approved_by_name || '',count.review.approved_at ? fmtDateTime24(count.review.approved_at) : ''].filter(Boolean).join(' · ') : '' },
     { id: 'closed', label: label(t, 'shift_status_closed', 'Closed'), value: count.closed_at ? fmtDateTime24(count.closed_at) : '' },
   ].filter(row => row.value)
   const button = (action: string, text: string, icon: ReactNode, press: () => void, primary = false) =>
