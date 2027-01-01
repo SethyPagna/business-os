@@ -433,7 +433,6 @@ const FORMS: ModalForm[] = [
     // The second currency field: the dirty check lists all five (CancelSaleFields.tsx:32), this proves it for the riel fee.
     second: { name: 'the lost-fee riel amount', field: (root) => root.locator('input[aria-label="KHR"]'), value: '4100' },
     known: {
-      escape: 'Escape also reaches the Sale detail sheet behind the dialog (SaleDetailModal.tsx:1431 keeps its own document keydown handler): the sheet closes and the Cancel dialog, with its typed text, gets no discard prompt',
       back: K.noRegistry('sales/CancelSaleModal.tsx:77'),
     },
   },

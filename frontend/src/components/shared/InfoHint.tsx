@@ -107,6 +107,7 @@ export default function InfoHint({ text, label, className, children, triggerClas
       <button
         ref={buttonRef}
         type="button"
+        data-info-hint="true"
         aria-label={label}
         aria-expanded={open}
         aria-describedby={open ? panelId : undefined}
