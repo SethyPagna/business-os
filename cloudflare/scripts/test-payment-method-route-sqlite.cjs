@@ -143,6 +143,7 @@ const auditRows = captureAuditBaseline(db)
     summary_matches: 2,
     split_summary_sales: 2,
     malformed_sales: 0,
+    refunds: 0,
   })
 
   const renamed = await request('/payment-methods/replace', 'POST', {

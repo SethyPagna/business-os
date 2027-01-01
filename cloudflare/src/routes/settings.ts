@@ -484,6 +484,15 @@ const PAYMENT_METHOD_MALFORMED_RELEVANT_SQL = `(
   )
 )`
 
+// The refunds that name the method (returns.refund_payments). Whether a part was cash is stored in the part, so a rename moves no money between drawer and bank.
+const refundPartNamedSql = (names: string) => `lower(trim(COALESCE(json_extract(part.value,'$.method'),''))) IN (${names})`
+const REFUND_RENAME_WHERE = `r.refund_payments IS NOT NULL AND EXISTS(SELECT 1 FROM json_each(r.refund_payments) part
+  WHERE ${refundPartNamedSql('lower(@from)')} AND trim(json_extract(part.value,'$.method'))<>@target)`
+const REFUND_RENAME_COUNT_SQL = `(SELECT COUNT(*) FROM returns r WHERE ${REFUND_RENAME_WHERE})`
+const REFUND_RENAME_SQL = `UPDATE returns AS r SET refund_payments=(
+    SELECT json_group_array(json(CASE WHEN ${refundPartNamedSql('lower(@from),lower(@target)')} THEN json_set(part.value,'$.method',@target) ELSE part.value END)) FROM json_each(r.refund_payments) part
+  ),updated_at=@stamp WHERE ${REFUND_RENAME_WHERE}`
+
 function validMethodName(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const method = value.trim()
@@ -725,6 +734,7 @@ app.get('/payment-methods/impact', async (c) => {
   if (impact.variantLimitExceeded) {
     return c.json({ error: 'Too many distinct historical spellings match this payment method. Repair the labels before renaming it.', code: 'payment_method_variant_limit' }, 409)
   }
+  const refunds = Number((await getDb(c.env).prepare(`SELECT ${REFUND_RENAME_COUNT_SQL} AS refunds`).get<{ refunds: number }>({ from, target: to }))?.refunds || 0)
   const sourceKey = paymentMethodKey(from)
   const targetKey = paymentMethodKey(to)
   return c.json({
@@ -740,9 +750,10 @@ app.get('/payment-methods/impact', async (c) => {
       summary_matches: impact.summaryMatches,
       split_summary_sales: impact.splitSummarySales,
       malformed_sales: impact.malformedSales,
+      refunds,
     },
     malformed_sale_ids: impact.malformedSaleIds,
-    linked_records: impact.linkedSales + impact.linkedDetails,
+    linked_records: impact.linkedSales + impact.linkedDetails + refunds,
     historical_snapshots_preserved: ['audit_logs', 'action history payloads'],
   })
 })
@@ -871,13 +882,13 @@ app.post('/payment-methods/replace', async (c) => {
     {
       sql: `INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,old_value,new_value,device_name,device_tz,created_at)
             SELECT @userId,@userName,'replace','payment_method',@operationId,
-              json_set(@details,'$.linkedSales',${scope === 'linked' ? `(SELECT COUNT(*) FROM sales s WHERE ${PAYMENT_METHOD_RENAME_WHERE})` : '0'},
+              json_set(@details,'$.linkedRefunds',${scope === 'linked' ? REFUND_RENAME_COUNT_SQL : '0'},'$.linkedSales',${scope === 'linked' ? `(SELECT COUNT(*) FROM sales s WHERE ${PAYMENT_METHOD_RENAME_WHERE})` : '0'},
                 '$.linkedDetails',${scope === 'linked' ? `(SELECT COUNT(*) FROM sales s,json_each(CASE WHEN json_valid(s.payment_details) AND json_type(s.payment_details)='array' THEN s.payment_details ELSE '[]' END) detail WHERE trim(COALESCE(json_extract(detail.value,'$.method'),'')) IN (SELECT CAST(value AS TEXT) FROM json_each(@sourceVariants)) ${REFUND_CREDIT_UNTOUCHED_SQL})` : '0'}),
               'payment_method',@operationId,@old_value,@new_value,
               ${requestDeviceColumnSql('@userId', 'device_name', '(SELECT device_name FROM user_sessions WHERE user_id=@userId AND revoked_at IS NULL ORDER BY last_seen_at DESC,id DESC LIMIT 1)')},
               ${requestDeviceColumnSql('@userId', 'device_tz', '(SELECT device_tz FROM user_sessions WHERE user_id=@userId AND revoked_at IS NULL ORDER BY last_seen_at DESC,id DESC LIMIT 1)')},
               @stamp`,
-      params: { userId: user?.id ?? null, userName: actorSnapshot(user), operationId, details: JSON.stringify(auditDetails), sourceVariants, identityVariants, renameCredits, stamp, ...paymentMethodChange, ...requestDeviceParams() },
+      params: { userId: user?.id ?? null, userName: actorSnapshot(user), operationId, details: JSON.stringify(auditDetails), sourceVariants, identityVariants, renameCredits, from, target: to, stamp, ...paymentMethodChange, ...requestDeviceParams() },
     },
     {
       sql: `INSERT INTO settings(key,value,updated_at) VALUES('pos_payment_methods',@value,@stamp)
@@ -894,7 +905,7 @@ app.post('/payment-methods/replace', async (c) => {
               updated_at=@stamp
             WHERE ${PAYMENT_METHOD_RENAME_WHERE}`,
       params: { sourceVariants, identityVariants, renameCredits, target: to, stamp },
-    })
+    }, { sql: REFUND_RENAME_SQL, params: { from, target: to, stamp } })
   }
   statements.push({ sql: 'DELETE FROM sale_mutation_guards', params: {} })
   try {
@@ -906,12 +917,12 @@ app.post('/payment-methods/replace', async (c) => {
     throw error
   }
   const auditRow = await db.prepare('SELECT details FROM audit_logs WHERE entity_id=@operationId AND entity=\'payment_method\'').get<{ details: string }>({ operationId })
-  let committedCounts = { linkedSales: scope === 'linked' ? impact.linkedSales : 0, linkedDetails: scope === 'linked' ? impact.linkedDetails : 0 }
+  let committedCounts = { linkedSales: scope === 'linked' ? impact.linkedSales : 0, linkedDetails: scope === 'linked' ? impact.linkedDetails : 0, linkedRefunds: 0 }
   try {
-    const parsed = JSON.parse(auditRow?.details || '{}') as { linkedSales?: number; linkedDetails?: number }
-    committedCounts = { linkedSales: Number(parsed.linkedSales || 0), linkedDetails: Number(parsed.linkedDetails || 0) }
+    const parsed = JSON.parse(auditRow?.details || '{}') as { linkedSales?: number; linkedDetails?: number; linkedRefunds?: number }
+    committedCounts = { linkedSales: Number(parsed.linkedSales || 0), linkedDetails: Number(parsed.linkedDetails || 0), linkedRefunds: Number(parsed.linkedRefunds || 0) }
   } catch { /* the committed audit row remains the authoritative evidence */ }
-  await bumpVersions(c.env, ['settings', 'sales'])
+  await bumpVersions(c.env, ['settings', 'sales', 'returns'])
   c.executionCtx.waitUntil(broadcast(c.env, 'settings', { action: 'payment_method_replace', from, to, scope }))
   return c.json({ success: true, methods: next, scope, ...committedCounts, settings_updated_at: stamp })
 })
