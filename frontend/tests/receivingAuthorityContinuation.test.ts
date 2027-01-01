@@ -5,7 +5,7 @@ import * as actor from '../src/api/actorReadScope.ts'
 import { __resetApiHealthForTests, apiFetch, pingServerHealth, setSyncServerUrl } from '../src/api/http.ts'
 import { permissionRefreshIntent } from '../src/utils/permissionRefreshAccumulator.ts'
 import { ACTOR_GUARD_KEYS } from '../src/api/branchRefusalLanguage.ts'
-import { STOCK_SESSION_FAILURE_KEYS } from '../src/utils/stockSessionDraft.ts'
+import { STOCK_SESSION_FAILURE_KEYS, stockSessionDoneText } from '../src/utils/stockSessionDraft.ts'
 import { stockFailureText } from '../src/utils/stockAdjustOutcome.ts'
 import * as workDrafts from '../src/utils/workDrafts.ts'
 import { appStorageResets } from './appPermissionRefresh.ts'
@@ -365,7 +365,7 @@ function modalFixture(boundary: string, change: () => void | Promise<void>) {
       if (boundary === 'fallback-between' && !switched && lines.some(line => line.status === 'saved')) { switched = true; void change() }
     },
     setCreatedProductIds: () => effect('created-ids'),
-    setStep: () => effect('step'), notify: () => effect('notify'), tr,
+    setStep: () => effect('step'), notify: () => effect('notify'), tr, stockSessionDoneText,
     finishSession: () => effect('finish'), onDone: () => effect('done'),
     persistSessionDraft: (lines: any[] = []) => { drafts.push({ current: actor.isActorWriteIdentityCurrent(receivingIdentity), lines: structuredClone(lines) }); effect('draft') },
     persistSubmissionDraft: () => effect('submission'),
