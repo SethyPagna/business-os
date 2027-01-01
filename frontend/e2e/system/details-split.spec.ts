@@ -284,8 +284,8 @@ test('beside open details a product still shows that a change of it waits for ap
   await go(page, '/products')
   const main = page.locator('main')
   const row = main.locator('tbody tr').filter({ hasText: seed.products[1].name, visible: true }).first(), mark = row.locator('[role="img"]').first()
-  // A cell of the row may lie over it: what a person sees at its place has to be the mark.
-  const seen = () => mark.evaluate((node) => { const box = node.getBoundingClientRect(); return document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2).find((at) => getComputedStyle(at).pointerEvents !== 'none')?.closest('td') === node.closest('td') })
+  // A cell of the row may lie over it, so look at what is on top at its place. The mark itself takes no presses; for this look it does.
+  const seen = () => mark.evaluate((node: HTMLElement) => { node.style.pointerEvents = 'auto'; const box = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) })
   await expect(mark).toBeVisible({ timeout: 60_000 })
   expect(await seen(), 'alone').toBe(true)
   await main.getByText(seed.products[0].name).filter({ visible: true }).first().click()
