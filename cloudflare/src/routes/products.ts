@@ -793,7 +793,7 @@ async function loadImageOnlyFacets(
   const fields = ([['brands', 'brand', imageOnly.facets.brand], ['categories', 'category', imageOnly.facets.category]] as const)
     .filter(([, , granted]) => granted)
   if (!fields.length) return {}
-  const withoutSearch = { ...query, query: '', q: '', search: '' }
+  const withoutSearch = { ...query, query: '', q: '', search: '', rankIds: '', rankTiers: '' }
   const statements = fields.map(([, field]) => {
     const filters = buildSearchFilters({ ...withoutSearch, [field]: '' }, lowStock)
     pushReceivedWindow(filters.where, filters.params, imageOnly.received)

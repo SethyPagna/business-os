@@ -36,7 +36,7 @@ async function shop(edits) {
   const add = raw.prepare('INSERT INTO products(id,name,brand,category,barcode,sku,is_active,cost_price_usd,supplier) VALUES(?,?,?,?,?,?,1,7.77,\'Secret Supplier\')')
   for (const row of ROWS) add.run(...row)
   const org = raw.prepare('SELECT id FROM organizations ORDER BY id LIMIT 1').get().id
-  Object.entries({ admin: '{"all":true}', till: '{"pos":true}', products: '{"products":true}', stock: '{"inventory":true}', sales: '{"sales":true}', guest: '{}', pictures: '{"pos":true,"products_image_only":true}' }).forEach(([name, permissions], i) => {
+  Object.entries({ admin: '{"all":true}', till: '{"pos":true}', products: '{"products":true}', stock: '{"inventory":true}', sales: '{"sales":true}', guest: '{}', pictures: '{"pos":true,"products_image_only":true,"products_image_only_show_brand":true}' }).forEach(([name, permissions], i) => {
     raw.prepare('INSERT INTO roles(id,name,code,permissions,is_system) VALUES(?,?,?,?,0)').run(901 + i, `Role ${name}`, name === 'admin' ? 'admin' : `role_${name}`, permissions)
     raw.prepare("INSERT INTO users(id,username,name,password,role_id,permissions,is_active,organization_id,must_change_password) VALUES(?,?,?,'x',?,'{}',1,?,0)").run(901 + i, name, name, 901 + i, org)
     raw.prepare("INSERT INTO user_sessions(user_id,token_hash,device_name,device_tz,expires_at,last_seen_at) VALUES(?,?,'Test','Asia/Phnom_Penh','2099-01-01T00:00:00.000Z',datetime('now'))").run(901 + i, createHash('sha256').update(name).digest('hex'))
@@ -65,12 +65,15 @@ async function check(edits) {
     assert.equal(found.status, 200, `${who}${surface}: ${found.text.slice(0, 200)}`)
     assert.deepEqual(JSON.parse(found.text).items.map((item) => item.id), [3, 1], `${who}${surface}: the finds, and no others`)
   }
+  const choices = async (search) => JSON.parse((await ask('pictures', `/api/products/search?page=1&pageSize=20${search}`)).text).facets
+  assert.deepEqual(await choices('&rankIds=3,1&rankTiers=23'), await choices(''), 'the choices of brands are those of the whole list, as with a typed text')
   assert.match(admin.type, /^application\/json/)
   assert.match(admin.cache, /private, no-store/)
   assert.equal((await ask('guest', LIST)).status, 403, 'an account that may not search products gets no list')
 }
 
 const FAULTS = {
+  'the choices shrink to the finds': { 'routes/products.ts': [["search: '', rankIds: '', rankTiers: '' }", "search: '' }"]] },
   'a reader of pictures may not ask by id': { 'lib/productImageOnlyQuery.ts': [['...PLAIN_KEYS, ...RANKED_KEYS, ...gated', '...PLAIN_KEYS, ...gated']] },
   'the list goes through the cost wall': { 'routes/products.ts': [["return c.body(JSON.stringify(payload), 200, { 'Content-Type': 'application/json' })\n})\n\napp.get('/',", "return c.json(payload)\n})\n\napp.get('/',"]] },
   'the emptied list keeps its hash': { 'routes/products.ts': [['${SEARCH_INDEX_FORMAT}:all:${page}', '${SEARCH_INDEX_FORMAT}:${page}']] },
