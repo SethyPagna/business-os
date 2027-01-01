@@ -51,10 +51,10 @@ import { paidItemsTotal, supplierTotalMatches } from '../lib/stockSessionMath'
 // answered 'deferred' without being touched, and the client re-sends only
 // those (frontend/src/api/inventoryWriteTransport.ts commitFastStockIn).
 //
-// Quota: each reused kernel asks for its own version raise, and the KV write is
-// counted where it is made (lib/cache.ts): once per line, or once per namespace
-// for lines that run together (oneBump). This route does not call consumeQuota
-// itself -- that would count a write twice.
+// Quota: each reused kernel writes its own audit() row and asks for its own
+// version raise, and the KV write is counted where it is made (lib/cache.ts):
+// once per line, or once per namespace for lines that run together (oneBump).
+// This route does not call consumeQuota itself -- that would count a write twice.
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
 app.use('*', requireAuth)
 app.use('*', acquisitionCostResponses)
