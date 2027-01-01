@@ -1160,7 +1160,7 @@ export default function Login() {
                     className="shrink-0 text-[11px] font-semibold text-primary-700 hover:text-primary-800 dark:text-primary-300"
                     onClick={() => setOrganizationExpanded(true)}
                   >
-                    {tr('change', 'Change')}
+                    {tr('transfer_change_product', 'Change')}
                   </button>
                 ) : null}
               </div>

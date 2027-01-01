@@ -4,6 +4,7 @@ import { createHarness, propsOf } from './mountedComponentHarness.ts'
 import { STORAGE_KEYS } from '../src/constants.ts'
 
 const english = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
+const khmer = JSON.parse(readFileSync(new URL('../src/lang/km.json', import.meta.url), 'utf8')) as Record<string, string>
 const remembered = { name: 'Previous Company', slug: 'previous', public_id: 'previous-public' }
 const current = { name: 'Current Company', slug: 'current', public_id: 'current-public' }
 const harness = await createHarness({})
@@ -41,6 +42,8 @@ try {
   assert.equal(bootstrapCalls, 1)
   assert.ok(known.text().includes(remembered.name), 'the shop of the last sign-in is filled in')
   assert.ok(!known.text().includes(english.connection_failed), 'nothing is missing, so nothing warns')
+  assert.ok(known.button(english.transfer_change_product), 'another shop can be chosen')
+  assert.notEqual(khmer.transfer_change_product, khmer.change, 'the word "change" alone is the money given back')
   await known.type(known.field('username'), 'fixture-user')
   await known.type(known.field('password'), 'fixture-password')
   await known.call(known.find((node) => node.tagName === 'FORM', 'sign-in form'), 'onSubmit', [{ preventDefault() {} }])
