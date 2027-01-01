@@ -434,7 +434,7 @@ export default function PaginationControls({
                 inputMode="numeric"
                 aria-label={pageLabel}
                 style={{ width: `max(2.25rem, calc(${compactDigits}ch + 0.5rem))` }}
-                className={`h-7 min-w-9 border-0 bg-transparent px-0 text-center ${textSize} font-semibold text-slate-700 outline-none dark:text-slate-100`}
+                className={`h-7 min-w-9 border-0 bg-transparent px-0 text-center ${textSize} font-semibold text-slate-700 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:text-slate-100`}
                 value={compactDraft}
                 onChange={(event) => {
                   setPageDraft(boundedDraft(event.target.value))
@@ -494,7 +494,7 @@ export default function PaginationControls({
               type="text"
               inputMode="numeric"
               aria-label={pageLabel}
-              className="h-5 w-8 border-0 sm:w-10 bg-transparent p-0 text-center text-xs font-semibold text-slate-700 outline-none dark:text-slate-100"
+              className="h-5 w-8 border-0 sm:w-10 bg-transparent p-0 text-center text-xs font-semibold text-slate-700 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:text-slate-100"
               value={pageDraft}
               onChange={(event) => setPageDraft(event.target.value.replace(/[^\d]/g, '') || '')}
               onBlur={(event) => commitPageDraft(event.currentTarget.value)}
