@@ -26,8 +26,8 @@ const line = (over: Partial<StockSessionLine>): StockSessionLine => ({
 })
 
 runTest('1: Remove and Set do not answer "Received"', () => {
-  assert.equal(stockSessionDoneText([line({ mode: 'remove' })], tr), 'Removed: 1')
-  assert.equal(stockSessionDoneText([line({ mode: 'set' }), line({ mode: 'set', key: 'k2' })], tr), 'Set: 2')
+  assert.equal(stockSessionDoneText([line({ mode: 'remove' })], tr), 'Removed · Lines: 1')
+  assert.equal(stockSessionDoneText([line({ mode: 'set' }), line({ mode: 'remove', key: 'k2' })], tr), 'Removed · Lines: 1 | Set · Lines: 1')
   assert.equal(stockSessionDoneText([line({})], tr), en.stock_session_completed.replace('{count}', '1'))
 })
 

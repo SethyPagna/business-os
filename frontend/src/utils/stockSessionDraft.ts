@@ -797,8 +797,8 @@ export function stockSessionDoneText(saved: Pick<StockSessionLine, 'mode'>[], tr
   return (['add', 'remove', 'set'] as const)
     .map((mode) => ({ mode, count: saved.filter((line) => line.mode === mode).length }))
     .filter((part) => part.count > 0)
-    .map((part) => `${words[part.mode]}: ${part.count}`)
-    .join(' · ')
+    .map((part) => `${words[part.mode]} · ${tr('lines', 'Lines')}: ${part.count}`)
+    .join(' | ')
 }
 
 // ---- review (before -> after) ----
