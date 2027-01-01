@@ -45,12 +45,12 @@
    "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sale_items si WHERE si.sale_id IN (SELECT s.id FROM sales s WHE"
   ],
   [
-   "660f1bd3c59e",
-   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_di"
+   "899fd6c598ba",
+   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,NULLIF(si.pro"
   ],
   [
-   "660f1bd3c59e",
-   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_di"
+   "899fd6c598ba",
+   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,NULLIF(si.pro"
   ],
   [
    "25aedf85ea16",
@@ -77,12 +77,12 @@
    "SELECT MIN(si.id) AS lo, MAX(si.id) AS hi FROM sale_items si WHERE si.sale_id IN (SELECT s.id FROM sales s WHE"
   ],
   [
-   "660f1bd3c59e",
-   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_di"
+   "899fd6c598ba",
+   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,NULLIF(si.pro"
   ],
   [
-   "660f1bd3c59e",
-   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,si.product_di"
+   "899fd6c598ba",
+   "SELECT si.id,si.sale_id,si.product_id,si.product_name,si.quantity,si.total_usd,si.cost_price_usd,NULLIF(si.pro"
   ],
   [
    "25aedf85ea16",

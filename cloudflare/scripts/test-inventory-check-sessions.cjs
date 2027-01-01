@@ -165,7 +165,7 @@ async function main() {
     const patch={state:'done',expectedRevision:0,expectedSessionRevision:0,requestId:'race-edit-01'}
     assert.equal((await request('PATCH',`/sessions/${id}/items/900001`,patch)).status,200)
     assert.equal((await request('PATCH',`/sessions/${id}/items/900001`,{...patch,requestId:'stale-edit-01'})).status,409)
-    beforeCommit=()=>db.exec(`UPDATE inventory_check_sessions SET status='closed',revision=revision+1 WHERE id='${id}'`)
+    beforeCommit=()=>db.exec(`UPDATE inventory_check_sessions SET status='closed',closed_at=CURRENT_TIMESTAMP,revision=revision+1 WHERE id='${id}'`)
     assert.equal((await request('PATCH',`/sessions/${id}/items/900001`,{...patch,expectedRevision:1,requestId:'late-close-01'})).status,409)
     const reopened=await request('PATCH',`/sessions/${id}`,{action:'resume',expectedRevision:1,requestId:'resume-request-01'})
     assert.equal(reopened.status,200)
