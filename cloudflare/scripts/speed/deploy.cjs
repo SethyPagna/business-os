@@ -134,6 +134,19 @@ function configOf(template, side, kvId, d1) {
   return `${own}\n[[d1_databases]]\nbinding = "${side === 'd1' ? 'DB' : 'DB_COPY_TARGET'}"\ndatabase_name = "${d1.name}"\ndatabase_id = "${d1.id}"\n`
 }
 
+const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+/** wrangler asks about a new Worker right after the upload, and Cloudflare may not know it yet (10007): then once more. */
+function onceMore(publish, rest = () => pause(10_000)) {
+  try {
+    return publish()
+  } catch (error) {
+    if (!/\[code: 10007\]/.test(error.message)) throw error
+    console.log('publish: Cloudflare did not know the new Worker yet, once more')
+    rest()
+    return publish()
+  }
+}
+
 /** The publish names Turso; no config file of this repository does. */
 const publishArgs = (side) => ['deploy', '-c', CONFIGS[side], ...(side === 'd1' ? [] : ['--var', 'DB_BACKEND:libsql'])]
 
@@ -152,7 +165,7 @@ function deploy() {
   const secrets = { turso: onTurso, d1: key, free: onTurso }
   if (Object.values(onTurso).some((value) => !value)) throw new Error('a secret of this run is missing')
   const publish = (side, variable) => {
-    const url = found('publish', must('publish', publishArgs(side)), new RegExp(`(https://${WORKERS[side]}\\.[a-z0-9-]+\\.workers\\.dev)`, 'i'))
+    const url = found('publish', onceMore(() => must('publish', publishArgs(side))), new RegExp(`(https://${WORKERS[side]}\\.[a-z0-9-]+\\.workers\\.dev)`, 'i'))
     console.log(`::add-mask::${url}`)
     // From standard input: no secret is ever a file or an argument.
     must('secrets', ['secret', 'bulk', '-c', CONFIGS[side]], JSON.stringify(secrets[side]))
@@ -226,7 +239,7 @@ async function remove() {
   console.log('nothing of this run is left')
 }
 
-module.exports = { configOf, publishArgs, wrangler, leftovers, makeD1, deleteD1, shopDatabases, masked, reasonOf, NAME, NAMES, WORKERS, MADE_D1 }
+module.exports = { configOf, publishArgs, onceMore, wrangler, leftovers, makeD1, deleteD1, shopDatabases, masked, reasonOf, NAME, NAMES, WORKERS, MADE_D1 }
 
 if (require.main === module) {
   const run = { make, deploy, remove }[process.argv[2]]

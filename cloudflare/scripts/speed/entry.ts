@@ -5,6 +5,8 @@ import app from '../../src/index'
 import { getDb, guardEnvDatabases } from '../../src/lib/db'
 import { COPY_REQUEST_MS, copyEnds, copySummary, createCopyJob, readCopyJob, runCopyStep, type CopyEnv } from '../../src/lib/dbCopy'
 import { withReadTrips } from '../../src/lib/sql/coalesce'
+import type { SqlDriver, Stmt } from '../../src/lib/sql/driver'
+import { SqlError } from '../../src/lib/sql/errors'
 
 export { SyncUploadSession, BroadcastHub } from '../../src/index'
 
@@ -185,6 +187,24 @@ const JOB = 'speed-to-d1'
 const PERMIT = "INSERT OR REPLACE INTO system_flags(key, value) VALUES ('stock_transaction_permit', 'legacy-separate-pool-v1')"
 const PERMIT_ENDS = "DELETE FROM system_flags WHERE key = 'stock_transaction_permit'"
 
+/** A database whose last refusal is kept in its own words. The copy records only a fixed code; this shop is made up, so its words may be said. */
+function listened(side: string, driver: SqlDriver, heard: { said?: string }): SqlDriver {
+  const hear = (error: unknown, stmts: Stmt[]) => {
+    if (error instanceof SqlError) heard.said = `${side} said: ${error.raw}; at: ${shortSql(stmts[error.stepIndex ?? 0]?.sql ?? '')} (${stmts.length} in this call)`
+  }
+  return {
+    kind: driver.kind,
+    independent: async (stmts, options) => {
+      const answers = await driver.independent(stmts, options)
+      answers.forEach((answer, at) => hear(answer, [stmts[at]]))
+      return answers
+    },
+    atomic: async (stmts, options) => {
+      try { return await driver.atomic(stmts, options) } catch (error) { hear(error, stmts); throw error }
+    },
+  }
+}
+
 /** The filled shop from Turso to the empty D1 of this run, by the app's own way back (lib/dbCopy.ts), one step a request. */
 async function copy(env: SpeedEnv, action: string): Promise<Response> {
   const ends = copyEnds(env, 'to-d1', undefined, COPY_REQUEST_MS)
@@ -196,7 +216,11 @@ async function copy(env: SpeedEnv, action: string): Promise<Response> {
     await createCopyJob(ends, { jobId: JOB, pageRows: 200, searchTerms: ['product', 'speed'] })
     return Response.json({ ok: true })
   }
-  if (action === 'step') return Response.json({ outcome: await runCopyStep(ends, JOB, 200) })
+  if (action === 'step') {
+    const heard: { said?: string } = {}
+    const outcome = await runCopyStep({ ...ends, source: listened('Turso', ends.source, heard), target: listened('D1', ends.target, heard) }, JOB, 200)
+    return Response.json({ outcome, ...(outcome === 'failed' ? heard : {}) })
+  }
   if (action === 'job') return Response.json(copySummary((await readCopyJob(ends.target, JOB))!.job))
   // action 'open': both databases can sell again.
   await both("DELETE FROM system_flags WHERE key = 'maintenance'")

@@ -10,7 +10,7 @@ const { Miniflare, Log, LogLevel, Response: MiniflareResponse, WebSocketPair } =
 const { createFakeHranaServer } = require('./harness/fake_hrana_server.cjs')
 const { loadAll } = require('./harness/load_migrations.cjs')
 const { shopStatements, products } = require('./speed/shop.cjs')
-const { measure, copyToD1, started, answerOf } = require('./speed/measure.cjs')
+const { measure, copyToD1, copyResult, started, answerOf } = require('./speed/measure.cjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const PASSWORD = 'made-up-speed-password'
@@ -54,7 +54,9 @@ async function main() {
     durableObjects: { SYNC_UPLOADS: { className: 'SyncUploadSession', useSQLite: true }, BROADCAST_HUB: { className: 'BroadcastHub', useSQLite: true } } }
   const bindings = { PLAN_TIER: 'paid', SPEED_KEY: KEY, BUSINESS_OS_ORGANIZATION_SLUG: 'business-os', BUSINESS_OS_ORGANIZATION_NAME: 'Business OS' }
   // As scripts/speed/deploy.cjs publishes them: the D1 is the target of the first one's copy and the database of the second.
+  // `refused` is not published: its own D1 gets a shop that a D1 does not take.
   const mf = new Miniflare({ log: new Log(LogLevel.ERROR), workers: [
+    { name: 'refused', routes: ['refused.example.workers.dev/*'], ...common, d1Databases: { DB_COPY_TARGET: 'refused-d1' }, bindings: { ...bindings, DB_BACKEND: 'libsql', TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token }, outboundService: outbound(() => { toTurso += 1 }) },
     { name: 'turso', routes: ['turso.example.workers.dev/*'], ...common, d1Databases: { DB_COPY_TARGET: 'speed-d1' }, bindings: { ...bindings, DB_BACKEND: 'libsql', TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token }, outboundService: outbound(() => { toTurso += 1 }) },
     { name: 'd1', routes: ['d1.example.workers.dev/*'], ...common, d1Databases: { DB: 'speed-d1' }, bindings, outboundService: outbound(() => { fromD1Side += 1 }) },
     { name: 'free', routes: ['free.example.workers.dev/*'], ...common, bindings: { ...bindings, PLAN_TIER: 'free', DB_BACKEND: 'libsql', TURSO_DB_URL: TURSO.url, TURSO_AUTH_TOKEN: TURSO.token }, outboundService: outbound(() => { toTurso += 1 }) },
@@ -82,6 +84,15 @@ async function main() {
 
     assert.notEqual((await sides[1].send('POST', '/__speed/copy/create')).status, 200, 'the Worker on D1 knows no Turso and copies nothing')
     await assert.rejects(copyToD1(sides[0].send, { readCap: 0 }), /its row cap is reached/)
+    // A D1 takes at most five SELECTs in one; the app has no code of its own for that refusal.
+    server.db.exec(`CREATE VIEW six_in_one AS ${Array.from({ length: 6 }, (_, i) => `SELECT ${i} AS n`).join(' UNION ALL ')}`)
+    const { failed, read } = await copyResult(side('Turso', 'refused').send)
+    assert.match(failed, /^the copy to D1 ended as failed: unknown, phase \w+, table [\w ]+, page \d+\. D1 said: .*too many terms in compound SELECT.*; at: /)
+    assert.ok(read > 0, 'the rows of a copy that failed count too')
+    assert.equal(server.db.prepare("SELECT count(*) AS n FROM system_flags WHERE key = 'maintenance'").get().n, 0, 'the shop on Turso sells again')
+    server.db.exec('DROP VIEW six_in_one')
+    console.log('PASS a copy that fails says what the database said and leaves the shop open')
+
     const job = await copyToD1(sides[0].send)
     assert.ok(job.figures.length > 100 && job.figures.every((figure) => figure.same))
     assert.equal(job.tables.find((table) => table.name === 'products').rows, products().length)

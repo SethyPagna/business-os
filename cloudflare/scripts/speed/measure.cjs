@@ -19,6 +19,8 @@ const COUNTS = { ping: 100, chain: 20, sale: 100, rounds: 25, search: 100, stock
 const CAPS = { read: 1_900_000, written: 250_000 }
 /** Turso rows the copy to the D1 may read of these. */
 const COPY_READ_CAP = 400_000
+/** No step of the copy begins after this; the workflow gives it 20 minutes. */
+const COPY_MS = 14 * 60_000
 /** Turso is left alone this long after the shop was filled in, and before each request "after a rest". */
 const SETTLE_MS = 20 * 60_000
 const REST_MS = 5 * 60_000
@@ -333,25 +335,47 @@ async function answerOf(response) {
 }
 
 /** The filled shop to the D1, step by step; the Worker on Turso does it with the app's own way back. */
-async function copyToD1(send, { say = console.log, tries = 400, readCap = COPY_READ_CAP } = {}) {
+async function copyToD1(send, { say = console.log, tries = 400, readCap = COPY_READ_CAP, forMs = COPY_MS } = {}) {
   const rows = { read: 0, written: 0 }
-  const ask = async (action) => {
-    if (rows.read >= readCap) throw new Error(`the copy to D1 stopped at ${action}: its row cap is reached`)
+  const counted = async (action) => {
     const answer = await send('POST', `/__speed/copy/${action}`)
     rows.read += answer.speed[1]
     rows.written += answer.speed[2]
+    return answer
+  }
+  const ask = async (action) => {
+    if (rows.read >= readCap) throw new Error(`the copy to D1 stopped at ${action}: its row cap is reached`)
+    const answer = await counted(action)
     if (answer.status !== 200) throw new Error(`the copy to D1 stopped at ${action}: ${answer.status} ${codeText(answer.json?.code)}`)
     return answer.json
   }
   const began = Date.now()
-  await ask('create')
-  let outcome = 'more'
-  for (let i = 0; i < tries && outcome === 'more'; i += 1) ({ outcome } = await ask('step'))
-  const job = await ask('job')
-  if (outcome !== 'verified') throw new Error(`the copy to D1 ended as ${codeText(outcome)}: ${codeText(job.failure?.code)}`)
+  let job
+  try {
+    await ask('create')
+    let outcome = 'more', said
+    for (let i = 0; i < tries && outcome === 'more' && Date.now() - began < forMs; i += 1) ({ outcome, said } = await ask('step'))
+    job = await ask('job')
+    const { code, phase, table, page } = job.failure ?? {}
+    if (outcome !== 'verified') throw Object.assign(new Error(`the copy to D1 ended as ${codeText(outcome)}: ${codeText(code)}, phase ${codeText(phase ?? job.phase)}, table ${codeText(table)}, page ${Number(page) || 0}`), { said })
+  } catch (error) {
+    // The shop on Turso is closed for the copy; it must sell again to be measured alone.
+    await counted('open').catch(() => null)
+    throw Object.assign(error, { rows })
+  }
   await ask('open')
   say(`the shop is on D1: ${job.tables.length} tables, ${job.tables.reduce((sum, table) => sum + table.rows, 0)} rows, ${job.figures.filter((figure) => figure.same).length} of ${job.figures.length} figures equal, ${Math.round((Date.now() - began) / 1000)} s; ${rows.read} rows read and ${rows.written} written on Turso`)
   return { ...job, rows }
+}
+
+/** The rows of the copy, and why it failed if it did: Turso is then measured without the D1. */
+async function copyResult(send, options) {
+  try {
+    return (await copyToD1(send, options)).rows
+  } catch (error) {
+    const why = [String(error.message).replace(/\w+:\/\/\S+/g, '[address]'), error.said && masked(String(error.said))].filter(Boolean).join('. ').replace(/\s+/g, ' ')
+    return { ...error.rows, failed: why.slice(0, 600) }
+  }
 }
 
 async function main() {
@@ -371,7 +395,11 @@ async function main() {
     return
   }
   const copied = path.join(folder, 'speed-copy.json')
-  if (process.argv[2] === 'copy') return fs.writeFileSync(copied, JSON.stringify((await copyToD1(sides[0].send)).rows))
+  if (process.argv[2] === 'copy') {
+    const done = await copyResult(turso.send)
+    if (done.failed) console.log(`::warning::${done.failed}; ${done.read} rows read and ${done.written} written on Turso`)
+    return fs.writeFileSync(copied, JSON.stringify(done))
+  }
   const filledAt = fs.statSync(process.env.SPEED_FILLED).mtimeMs
   // The run's caps cover filling the test database and the copy too: what those read and wrote is taken off.
   const copyRows = JSON.parse(fs.readFileSync(copied, 'utf8'))
@@ -379,13 +407,18 @@ async function main() {
   const caps = { read: CAPS.read - filled.rowsRead - filled.chargedRead - copyRows.read, written: CAPS.written - filled.rowsWritten - filled.chargedWritten - copyRows.written }
   console.log(`waiting ${Math.max(0, Math.round((filledAt + SETTLE_MS - Date.now()) / 1000))} s, until Turso has been left alone for 20 minutes`)
   await wait(filledAt + SETTLE_MS - Date.now())
-  const result = await measure({ sides, free, password, caps })
+  const result = await measure({ sides: copyRows.failed ? [turso] : sides, free, password, caps })
+  if (copyRows.failed) {
+    // The figures of Turso are kept, and the run still ends red.
+    result.notMeasured.push(`the D1, because ${copyRows.failed}`)
+    process.exitCode = 1
+  }
   fs.writeFileSync(path.join(folder, 'speed.json'), JSON.stringify(result))
   fs.writeFileSync(path.join(folder, 'speed.txt'), `${textOf(result)}\n`)
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${textOf(result)}\n\`\`\`\n`)
 }
 
-module.exports = { measure, copyToD1, started, answerOf, COUNTS, CAPS }
+module.exports = { measure, copyToD1, copyResult, started, answerOf, COUNTS, CAPS }
 
 // A message of fetch could carry the address, so only the message of our own checks is printed.
 if (require.main === module) main().catch((error) => { console.log(`stopped: ${String(error.message).split('\n')[0].replace(/https?:\/\/\S+/g, '[address]').slice(0, 200)}`); process.exitCode = 1 })

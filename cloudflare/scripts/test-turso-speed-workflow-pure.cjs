@@ -6,8 +6,8 @@ const assert = require('node:assert/strict')
 const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
-const { configOf, publishArgs, wrangler, leftovers, makeD1, deleteD1, shopDatabases, reasonOf, NAME, NAMES, WORKERS, MADE_D1 } = require('./speed/deploy.cjs')
-const { started } = require('./speed/measure.cjs')
+const { configOf, publishArgs, onceMore, wrangler, leftovers, makeD1, deleteD1, shopDatabases, reasonOf, NAME, NAMES, WORKERS, MADE_D1 } = require('./speed/deploy.cjs')
+const { started, copyResult } = require('./speed/measure.cjs')
 
 const ROOT = path.join(__dirname, '../..')
 const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8').replace(/\r\n/g, '\n')
@@ -225,6 +225,30 @@ checkLater('a D1 is deleted by its id alone, and looked for afterwards', async (
   const tool = read('cloudflare', 'scripts', 'speed', 'deploy.cjs')
   assert.equal(tool.split("'DELETE'").length, 2, 'one place deletes a D1')
   assert.doesNotMatch(tool, /'d1', '(?:delete|execute|create)'/)
+})
+
+checkLater('a publish is sent once more only when Cloudflare does not know the new Worker yet', async () => {
+  const publishing = (...answers) => { const left = [...answers]; let rests = 0; return { run: () => onceMore(() => { const next = left.shift(); if (next instanceof Error) throw next; return next }, () => { rests += 1 }), rests: () => rests } }
+  const notYet = new Error('publish failed: This Worker does not exist on your account. [code: 10007]')
+  const second = publishing(notYet, 'published')
+  await quiet(() => assert.equal(second.run(), 'published'))
+  assert.equal(second.rests(), 1)
+  await quiet(() => assert.throws(publishing(notYet, notYet, 'published').run, /10007/))
+  const other = publishing(new Error('publish failed: limits refused [code: 10021]'), 'published')
+  assert.throws(other.run, /10021/)
+  assert.equal(other.rests(), 0)
+})
+
+checkLater('a copy that fails says where and why, opens the shop again and keeps its rows; Turso is measured without the D1', async () => {
+  const asked = []
+  const answers = { create: [{ ok: true }], step: [{ outcome: 'more' }, { outcome: 'failed', said: 'D1 said: no at https://a.turso.io/x for someone@shop.test; at: SELECT 1' }],
+    job: [{ phase: 'verify', failure: { code: 'unknown', phase: 'verify', table: 'sales', page: 3 } }], open: [{ ok: true }] }
+  const send = async (_method, url) => { const action = url.split('/').pop(); asked.push(action); return { status: 200, speed: [1, 10, 1, 0, 1], json: answers[action].shift() } }
+  assert.deepEqual(await copyResult(send), { read: 50, written: 5, failed: 'the copy to D1 ended as failed: unknown, phase verify, table sales, page 3. D1 said: no at [address] for [mail] at: SELECT 1' })
+  assert.deepEqual(asked, ['create', 'step', 'step', 'job', 'open'])
+  const tool = read('cloudflare', 'scripts', 'speed', 'measure.cjs')
+  assert.match(tool, /measure\(\{ sides: copyRows\.failed \? \[turso\] : sides,/)
+  assert.match(tool, /result\.notMeasured\.push\(`the D1, because \$\{copyRows\.failed\}`\)\n    process\.exitCode = 1/)
 })
 
 /** started() waits, so it is checked after the others. */
