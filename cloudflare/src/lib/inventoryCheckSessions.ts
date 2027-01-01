@@ -487,7 +487,7 @@ function outsideCountStatements(showsApprovals: boolean, severalBranches: boolea
     AND (@mine=0 OR s.created_by=@actorId) AND (@startDate IS NULL OR ${localDateExpr('s.started_at')}>=@startDate) AND (@endDate IS NULL OR ${localDateExpr('s.started_at')}<=@endDate)
     AND NOT EXISTS(SELECT 1 FROM inventory_check_sessions o WHERE o.id=json_extract(s.scope_json,'$.task') AND o.organization_id IS @organization AND o.status='open')`
   // A handed back count (recountInventoryCheckCount) is closed with no closed_at: its task stands for it.
-  const done = `${outside} AND s.status='closed' AND s.closed_at IS NOT NULL AND NOT (${waiting})`
+  const done = `${outside} AND s.closed_at IS NOT NULL AND s.status='closed' AND NOT (${waiting})`
   // With pending approvals as the waiting rule, both kinds of active row are found by an index, so this statement does not grow with the history.
   const active = showsApprovals
     ? `s.id IN (SELECT o.id FROM inventory_check_sessions o INDEXED BY inventory_check_sessions_open_task WHERE o.organization_id IS @organization AND o.status='open'
