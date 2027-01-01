@@ -169,15 +169,116 @@ check('the Worker asks for the proof: no try or no connected bot, no switching o
   assert.equal(seen.includes(TRIED), false, 'the settings screen never loads it, so its Save never sends it back')
 })
 
-check('another bot has to be tried again; the same bot does not', async (w) => {
+check('before a number is shared the bot says which browser it signs in, and whose button it must have been', async (w) => {
+  for (const [locale, says] of [
+    ['en', /^This signs in the browser that opened this link\. .*pressed Continue with Telegram on the Example Shop website a moment ago/],
+    ['km', /«បន្តជាមួយ Telegram» នៅលើគេហទំព័រ Example Shop/],
+  ]) {
+    const who = person(locale === 'en' ? 5550001 : 5550002)
+    const browser = w.browser()
+    const { token } = await browser.start({ locale })
+    const asked = await reply(w, who.presses(token))
+    assert.match(asked.text, says)
+    assert.ok([...asked.text].length <= 200, String([...asked.text].length))
+    assert.equal(asked.reply_markup.keyboard[0][0].request_contact, true, 'no extra step')
+  }
+}, { switchValue: 'true' })
+
+check('another bot puts the sign-in off until it is tried again; the same bot keeps it on', async (w) => {
   const admin = w.staff('owner', { all: true })
+  const connect = async () => assert.equal((await admin.post('/api/portal-telegram/connect', {})).json.state, 'connected')
+  const otherBot = () => w.raw.prepare('UPDATE settings SET value = ? WHERE key = ?').run('654321:other_bot', BOT_KEY)
   w.raw.prepare("INSERT INTO settings (key, value) VALUES (?, '2026-12-31T00:00:00.000Z')").run(TRIED)
-  assert.equal((await admin.post('/api/portal-telegram/connect', {})).json.state, 'connected')
-  assert.ok(setting(w, TRIED), 'the same bot')
+  await connect()
+  assert.deepEqual([setting(w, SWITCH), Boolean(setting(w, TRIED))], ['true', true], 'the same bot')
+  otherBot()
+  await connect()
+  assert.deepEqual([setting(w, SWITCH), setting(w, TRIED)], ['try_again', null])
+  assert.equal('telegramSignin' in (await w.browser().get('/api/portal/config')).json, false)
+  const run = await startTry(w)
+  await w.telegram(run.who.presses(run.token))
+  await w.telegram(marked(run.who))
+  otherBot()
+  await connect()
+  assert.equal(setting(w, TRY), null, 'a running try of the old bot ends with it')
+  const again = await startTry(w)
+  await w.telegram(again.who.presses(again.token))
+  await w.telegram(marked(again.who))
+  assert.equal((await reply(w, unmarked(again.who))).text, 'Sign-in with Telegram is on.')
+  assert.equal(setting(w, SWITCH), 'true')
+}, { ...OFF, switchValue: 'true' })
+
+check('another bot leaves a switch turned off by hand as it is', async (w) => {
   w.raw.prepare('UPDATE settings SET value = ? WHERE key = ?').run('654321:other_bot', BOT_KEY)
-  assert.equal((await admin.post('/api/portal-telegram/connect', {})).json.state, 'connected')
-  assert.equal(setting(w, TRIED), null)
+  assert.equal((await w.staff('owner', { all: true }).post('/api/portal-telegram/connect', {})).json.state, 'connected')
+  assert.equal(setting(w, SWITCH), 'false')
+}, { ...OFF, switchValue: 'false' })
+
+check('the first card delivered twice does not fail the try', async (w) => {
+  const run = await startTry(w)
+  await w.telegram(run.who.presses(run.token))
+  const card = marked(run.who)
+  await w.telegram(card)
+  assert.match((await reply(w, card)).text, /Hide sender/)
+  assert.equal((await run.state()).step, 'forward')
+  assert.equal((await reply(w, unmarked(run.who))).text, 'Sign-in with Telegram is on.')
 })
+
+check('the try takes no forwarded card as the button, and no other person\'s card as the old one', async (w) => {
+  const run = await startTry(w)
+  await w.telegram(run.who.presses(run.token))
+  const forwarded = marked(run.who)
+  forwarded.message.forward_date = 1
+  assert.match((await reply(w, forwarded)).text, /Share my phone number button/)
+  assert.equal((await run.state()).step, 'share')
+  await w.telegram(marked(run.who))
+  assert.match((await reply(w, run.who.shares(PHONE, 666001, null))).text, /Hide sender/)
+  assert.deepEqual([(await run.state()).step, setting(w, SWITCH), setting(w, TRIED)], ['forward', null, null])
+})
+
+check('two messages at the same moment: only one of them moves the try', async (w) => {
+  const run = await startTry(w)
+  await w.telegram(run.who.presses(run.token))
+  w.beforeNext = ['UPDATE settings SET value', () => w.telegram(marked(run.who))]
+  assert.equal((await reply(w, unmarked(run.who))).text, 'Telegram sign-in is not available right now.')
+  assert.equal((await run.state()).step, 'forward')
+})
+
+check('a try replaced by a newer one while it finishes leaves no proof', async (w) => {
+  const run = await startTry(w)
+  await w.telegram(run.who.presses(run.token))
+  await w.telegram(marked(run.who))
+  w.beforeNext = ['UPDATE settings SET value', () => run.admin.post('/api/portal-telegram/try', {})]
+  assert.equal((await reply(w, unmarked(run.who))).text, 'Telegram sign-in is not available right now.')
+  assert.deepEqual([setting(w, SWITCH), setting(w, TRIED)], [null, null])
+})
+
+check('a refusal is noted once in ten minutes, with no number, token or Telegram id', async (w) => {
+  const notes = () => w.rows("SELECT user_id, details FROM audit_logs WHERE action = 'step_up_refused'")
+  const sokha = person(5550001)
+  const browser = w.browser()
+  const { token } = await browser.start()
+  await w.telegram(sokha.presses(token))
+  await w.telegram(unmarked(sokha))
+  await w.telegram(unmarked(sokha))
+  await w.telegram(sokha.shares(PHONE, 666001))
+  await w.telegram(sokha.presses('A'.repeat(51)))
+  assert.deepEqual(notes().map((row) => JSON.parse(row.details).reason).sort(), ['foreign_card', 'no_mark', 'old_link'])
+  const text = JSON.stringify(notes())
+  assert.doesNotMatch(text, DIGITS)
+  for (const secret of [token, '5550001', '666001']) assert.equal(text.includes(secret), false, secret)
+}, { switchValue: 'true' })
+
+// One planted fault each: the named check has to turn red with it.
+const GATE = 'lib/portalTelegramGate.ts'
+const THIRD = 'the try takes no forwarded card as the button, and no other person\'s card as the old one'
+const FAULTS = [
+  ['step 3 takes another person\'s card', THIRD, { [GATE]: [['if (!own || update.messageId === current.card)', 'if (update.messageId === current.card)']] }],
+  ['step 2 takes a forwarded card', THIRD, { [GATE]: [['if (!own || update.forwarded)', 'if (!own)']] }],
+  ['two messages both save', 'two messages at the same moment: only one of them moves the try', { [GATE]: [['WHERE key = @key AND value = @previous', 'WHERE key = @key AND @previous IS NOT NULL']] }],
+  ['the proof is written for a replaced try', 'a try replaced by a newer one while it finishes leaves no proof', { [GATE]: [["'WHERE EXISTS (SELECT 1 FROM settings WHERE key = @key AND value = @next)'", "'WHERE @next IS NOT NULL'"]] }],
+  ['another bot leaves the running try', 'another bot puts the sign-in off until it is tried again; the same bot keeps it on', { 'routes/portalTelegramSetup.ts': [['key IN (@tried_key, @try_key)', 'key IN (@tried_key, @tried_key)']] }],
+]
 
 async function main() {
   const world = await createSigninWorld({}, SOURCE_ROOT)
@@ -192,6 +293,12 @@ async function main() {
     }
   }
   console.log(`${Object.keys(checks).length - failed} of ${Object.keys(checks).length} passed`)
+  for (const [fault, name, edits] of SOURCE_ROOT ? [] : FAULTS) {
+    const broken = await createSigninWorld(edits)
+    const caught = await broken.run(checks[name], options[name]).then(() => false, () => true)
+    if (!caught) failed += 1
+    console.log(`${caught ? 'ok  caught' : 'FAIL not caught'}: ${fault}`)
+  }
   process.exitCode = failed ? 1 : 0
 }
 

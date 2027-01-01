@@ -171,7 +171,7 @@ checks['an old link: refused at every step, nothing written'] = async (w) => {
     assert.deepEqual(await browser.poll(), { status: 'restart' })
     assert.deepEqual(await late.browser.poll(), { status: 'restart' }, 'confirmed in time, collected too late')
   })
-  assert.equal(old.written, 0)
+  assert.equal(old.written, 1, 'one note that an old link was refused, however often it is tried')
   assert.deepEqual(counts(w), before)
 }
 
@@ -296,7 +296,7 @@ checks['a forwarded contact card proves no number, not even the own card: it can
     Object.assign(card.message, fields)
     const { value, written } = await w.measure(() => w.telegram(card))
     says(value, /Use the Share my phone number button/)
-    assert.equal(written, 0, Object.keys(fields).join())
+    assert.equal(written, fields === marks ? 1 : 0, `${Object.keys(fields).join()}: nothing but the one note of the first refusal`)
   }
   assert.deepEqual(counts(w), before)
   says(await w.telegram(former.shares(PHONE)), /Done/)
@@ -311,7 +311,8 @@ checks['thousands of starts: no row; five tries for a person; thirty new members
   for (let i = 0; i < 5; i += 1) says(await w.telegram(pest.presses(token)), /share your phone number/)
   const sixth = await w.measure(() => w.telegram(pest.presses(token)))
   says(sixth.value, /Too many tries/)
-  assert.equal(sixth.written, 0)
+  assert.equal(sixth.written, 1, 'the one note of the refusal')
+  assert.equal((await w.measure(() => w.telegram(pest.presses(token)))).written, 0, 'no second note however often')
   assert.equal(count(w, 'portal_telegram_pending'), 1, 'one row for one person, however often')
   for (let i = 0; i < 30; i += 1) await join(w, person(888000 + i), `+855 12 100 ${String(100 + i)}`)
   const late = person(889000)

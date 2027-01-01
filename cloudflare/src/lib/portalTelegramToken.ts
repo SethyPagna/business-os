@@ -326,7 +326,7 @@ export type ClassifiedUpdate =
   | { kind: 'ignore' }
   | { kind: 'start'; fromId: number; token: string; languageCode: string | null }
   // userId is null unless the card is the answer to our bot's button; cardUserId, forwarded and marked are what the message itself says.
-  | { kind: 'contact'; fromId: number; languageCode: string | null; cardUserId: unknown; forwarded: boolean; marked: boolean; contact: { userId: unknown; phoneNumber: unknown; firstName: string | null; lastName: string | null } }
+  | { kind: 'contact'; fromId: number; languageCode: string | null; messageId: unknown; cardUserId: unknown; forwarded: boolean; marked: boolean; contact: { userId: unknown; phoneNumber: unknown; firstName: string | null; lastName: string | null } }
   | { kind: 'help'; fromId: number; languageCode: string | null }
   | { kind: 'callback'; callbackId: string; fromId: number; token: string; choice: 0 | 1 | 2; languageCode: string | null }
   | { kind: 'stale'; callbackId: string }
@@ -361,8 +361,9 @@ export function classifyUpdate(body: unknown, botId: string | null): ClassifiedU
 const isForwarded = (message: Record<string, unknown>) =>
   message.forward_origin !== undefined || message.forward_date !== undefined || message.forward_from !== undefined
 
-// A card forwarded with the sender's name hidden can carry none of those marks, so the card also has to be an answer to our own bot, which is
-// what pressing the button sends. Without that answer mark it is refused.
+// A card forwarded with the sender's name hidden can carry none of those marks, so the card also has to be an answer to our own bot: Telegram
+// documents that the button sends one, and a forward cannot be one. Anybody can answer the bot with a card by hand, so the real protection is
+// that the card's user_id is the sender's (contactVerdict).
 const answersBot = (message: Record<string, unknown>, botId: string | null) => {
   const asked = message.reply_to_message
   return botId !== null && isRecord(asked) && isRecord(asked.from) && asked.from.id === Number(botId)
@@ -376,7 +377,7 @@ function classifyMessage(message: unknown, botId: string | null): ClassifiedUpda
   if (isRecord(message.contact)) {
     const forwarded = isForwarded(message)
     const marked = answersBot(message, botId)
-    return { kind: 'contact', fromId: from.id, languageCode, cardUserId: message.contact.user_id, forwarded, marked, contact: { userId: forwarded || !marked ? null : message.contact.user_id, phoneNumber: message.contact.phone_number, firstName: rawName(from.first_name), lastName: rawName(from.last_name) } }
+    return { kind: 'contact', fromId: from.id, languageCode, messageId: message.message_id, cardUserId: message.contact.user_id, forwarded, marked, contact: { userId: forwarded || !marked ? null : message.contact.user_id, phoneNumber: message.contact.phone_number, firstName: rawName(from.first_name), lastName: rawName(from.last_name) } }
   }
   const start = typeof message.text === 'string' ? /^\/start ([A-Za-z0-9_-]{51})$/.exec(message.text) : null
   if (start) return { kind: 'start', fromId: from.id, token: start[1], languageCode }

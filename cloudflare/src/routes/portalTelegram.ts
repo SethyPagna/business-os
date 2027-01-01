@@ -15,7 +15,7 @@ import {
   setPortalCookie,
   type PortalAccount,
 } from '../lib/portalSession'
-import { audit } from '../lib/audit'
+import { audit, auditRefusalOnce } from '../lib/audit'
 import { bumpVersions } from '../lib/cache'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { advanceTelegramTry, readPortalTelegramGate, resetPortalTelegramGateMemo, telegramBotId, telegramBotName, telegramSigninConfigured, telegramSigninPaused, TELEGRAM_SIGNIN_SWITCH_KEY, type PortalTelegramGate, type TelegramSigninEnv } from '../lib/portalTelegramGate'
@@ -224,6 +224,15 @@ type BotReply = PortalTelegramTextParams & { id: PortalTelegramReplyId; lang: Po
 
 const languageOf = (update: AnsweredUpdate) => replyLanguage(null, update.kind === 'stale' ? null : update.languageCode)
 
+// A refusal is noted as every other refusal is (lib/audit.ts): once per reason in ten minutes, with no number, token or Telegram id.
+const REFUSALS: Partial<Record<PortalTelegramReplyId, string>> = {
+  'R-OWN-NUMBER': 'foreign_card', 'R-STALE': 'old_link', 'R-TOO-MANY': 'too_many_tries', 'R-CAP': 'too_many_tries', 'R-BUSY': 'too_many_tries',
+  'R-TRY-NO-MARK': 'no_mark', 'R-TRY-CARD': 'old_card_passes',
+}
+const refusalOf = (update: AnsweredUpdate, reply: BotReply) => (
+  reply.id === 'R-OWN-NUMBER' && update.kind === 'contact' && !update.marked && !update.forwarded && update.cardUserId === update.fromId ? 'no_mark' : REFUSALS[reply.id]
+)
+
 function keyboardFor(reply: BotReply): Record<string, unknown> | null {
   if (reply.buttons) return { inline_keyboard: [reply.buttons.map((button) => ({ text: button.text, callback_data: button.data }))] }
   const ask = portalTelegramButtonText(reply.id, reply.lang)
@@ -277,7 +286,7 @@ async function replyTo(c: PortalContext, env: TelegramSigninEnv, update: Answere
       const ticket = await ticketValue(env, verified)
       if (!ticket) return { id: 'R-STALE', lang: outcome.lang }
       const { reply } = await recordPendingStart(db, env, { tg: update.fromId, ticket, flags: verified.flags, expirySeconds: verified.expiry })
-      return { id: reply, lang: outcome.lang, startedHm: phnomPenhHm(verified.startedAtSeconds) }
+      return { id: reply, lang: outcome.lang, startedHm: phnomPenhHm(verified.startedAtSeconds), shopName: gate.shopName }
     }
   }
 }
@@ -291,7 +300,10 @@ app.post('/telegram/webhook', async (c, next) => {
   if (update.kind === 'ignore') return c.body(null, 200)
   // Telegram sends an update again until it hears 200, so a failure is a reply too.
   try {
-    return c.json(botMethod(update, await replyTo(c, signinEnv(c), update)))
+    const reply = await replyTo(c, signinEnv(c), update)
+    const refused = refusalOf(update, reply)
+    if (refused) c.executionCtx.waitUntil(auditRefusalOnce(c.env, null, 'system', PORTAL_TELEGRAM_WEBHOOK_PATH, refused))
+    return c.json(botMethod(update, reply))
   } catch (error) {
     console.error('[portal-telegram] update not handled:', error instanceof Error ? error.message : 'unknown')
     return c.json(botMethod(update, { id: 'R-LATER', lang: languageOf(update) }))

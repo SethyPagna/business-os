@@ -5,7 +5,7 @@ import { getSessionUser, type SessionUser } from '../lib/auth'
 import { bumpVersions } from '../lib/cache'
 import { getDb } from '../lib/db'
 import { isAdminControlUser } from '../lib/permissions'
-import { normalizeBotUsername, parseTelegramTry, startTelegramTry, storedBot, telegramBotName, TELEGRAM_SIGNIN_BOT_KEY, TELEGRAM_SIGNIN_SWITCH_KEY, TELEGRAM_TRIED_KEY, TELEGRAM_TRY_KEY, TELEGRAM_TRY_SECONDS, telegramSigninConfigured, type TelegramSigninEnv } from '../lib/portalTelegramGate'
+import { normalizeBotUsername, parseTelegramTry, resetPortalTelegramGateMemo, startTelegramTry, storedBot, telegramBotName, TELEGRAM_SIGNIN_BOT_KEY, TELEGRAM_SIGNIN_SWITCH_KEY, TELEGRAM_SWITCH_TRY_AGAIN, TELEGRAM_TRIED_KEY, TELEGRAM_TRY_KEY, TELEGRAM_TRY_SECONDS, telegramSigninConfigured, type TelegramSigninEnv } from '../lib/portalTelegramGate'
 import { botIdFromToken, portalNowIso } from '../lib/portalTelegramToken'
 import { isStaffHostname } from '../lib/publicHostGate'
 import type { Env } from '../index'
@@ -89,11 +89,15 @@ app.post('/connect', async (c) => {
   })
   if (!connected) return c.json({ state: 'unreachable' })
   const stored = storedBot(env, bot)
-  // What a try proved holds for the bot it was made with: another bot is tried again.
+  // What a try proved holds for the bot it was made with: another bot puts the sign-in off and is tried again.
+  const otherBot = "EXISTS (SELECT 1 FROM settings WHERE key = @bot_key AND substr(value, 1, instr(value, ':')) <> substr(@bot, 1, instr(@bot, ':')))"
   await getDb(env).batch([
     {
-      sql: `DELETE FROM settings WHERE key IN (@tried_key, @try_key)
-        AND EXISTS (SELECT 1 FROM settings WHERE key = @bot_key AND substr(value, 1, instr(value, ':')) <> substr(@bot, 1, instr(@bot, ':')))`,
+      sql: `UPDATE settings SET value = @off, updated_at = CURRENT_TIMESTAMP WHERE key = @switch_key AND value = 'true' AND ${otherBot}`,
+      params: { off: TELEGRAM_SWITCH_TRY_AGAIN, switch_key: TELEGRAM_SIGNIN_SWITCH_KEY, bot_key: TELEGRAM_SIGNIN_BOT_KEY, bot: stored },
+    },
+    {
+      sql: `DELETE FROM settings WHERE key IN (@tried_key, @try_key) AND ${otherBot}`,
       params: { tried_key: TELEGRAM_TRIED_KEY, try_key: TELEGRAM_TRY_KEY, bot_key: TELEGRAM_SIGNIN_BOT_KEY, bot: stored },
     },
     {
@@ -102,6 +106,7 @@ app.post('/connect', async (c) => {
       params: { bot_key: TELEGRAM_SIGNIN_BOT_KEY, bot: stored, since_key: CONNECTED_AT_KEY, since: portalNowIso() },
     },
   ])
+  resetPortalTelegramGateMemo()
   await bumpVersions(env, ['settings'])
   const user = c.get('user')
   await audit(env, user.id, actorSnapshot(user), 'connect', 'portal_telegram', null, { bot })

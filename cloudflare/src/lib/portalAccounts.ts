@@ -106,16 +106,16 @@ export function portalMemberView(row: { membership_id?: string | null; member_co
 
 const MEMBER_CODE_MINT_ATTEMPTS = 5
 
-// Accounts from before W- codes have none. Mint one on first read, compare-and-set, so calls racing on one account settle on
-// the code the first write stored. One read and one write for an account without a code; callers that already hold the row
-// skip this when member_code is set. Only a duplicate code retries: any other failure (write quota, overload, a D1 error) is
-// logged and answers null, because a code that cannot be minted must never break sign-in, /auth/me or consent renewal; the
-// next call tries again. A stored code moves the customers cache version, since the Contacts list shows it.
 // A write a reading request makes on an account waits while the database is moving to another one: the copy would miss it.
 export function portalMoveHold(env: Env): string {
   return env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND ? " AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')" : ''
 }
 
+// Accounts from before W- codes have none. Mint one on first read, compare-and-set, so calls racing on one account settle on
+// the code the first write stored. One read and one write for an account without a code; callers that already hold the row
+// skip this when member_code is set. Only a duplicate code retries: any other failure (write quota, overload, a D1 error) is
+// logged and answers null, because a code that cannot be minted must never break sign-in, /auth/me or consent renewal; the
+// next call tries again. A stored code moves the customers cache version, since the Contacts list shows it.
 export async function ensurePortalMemberCode(env: Env, accountId: number, mint: () => string = mintMemberCode): Promise<string | null> {
   const db = getDb(env)
   for (let attempt = 0; attempt < MEMBER_CODE_MINT_ATTEMPTS; attempt += 1) {

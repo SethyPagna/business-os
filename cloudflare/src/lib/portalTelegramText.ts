@@ -16,15 +16,15 @@ export type PortalTelegramTextParams = {
 
 type Row = { en: string; km: string; button?: { en: string; km: string } }
 
-// {hm} is the start time (HH:MM, Cambodia). {site} and {who} exist only in R-CONFIRM and are built per language.
+// {hm} is the start time (HH:MM, Cambodia). {site} (R-CONFIRM, R-SHARE) and {who} (R-CONFIRM) are built per language.
 export const PORTAL_TELEGRAM_TEXTS: Readonly<Record<PortalTelegramReplyId, Row>> = {
   'R-CONFIRM': {
     en: 'Sign in to {site}{who}? You pressed Continue with Telegram at {hm}. Tap the number the website shows. If you did not just press it yourself, do not tap: someone may be trying to use your account.',
     km: 'ចូលទៅ {site}{who}? អ្នកបានចុច «បន្តជាមួយ Telegram» នៅម៉ោង {hm}។ សូមចុចលេខដែលគេហទំព័របង្ហាញ។ បើមិនមែនអ្នកទើបតែចុចដោយខ្លួនឯងទេ កុំចុច ព្រោះអាចមានអ្នកផ្សេងកំពុងព្យាយាមប្រើគណនីរបស់អ្នក។',
   },
   'R-SHARE': {
-    en: 'You pressed Continue with Telegram at {hm}. Tap the button below to share your phone number and finish signing in. If you did not just press it yourself, do not share it.',
-    km: 'អ្នកបានចុច «បន្តជាមួយ Telegram» នៅម៉ោង {hm}។ ចុចប៊ូតុងខាងក្រោមដើម្បីចែករំលែកលេខទូរស័ព្ទរបស់អ្នក ហើយបញ្ចប់ការចូលគណនី។ បើមិនមែនអ្នកទើបតែចុចដោយខ្លួនឯងទេ កុំចែករំលែក។',
+    en: 'This signs in the browser that opened this link. Tap to share your phone number only if you pressed Continue with Telegram on {site} a moment ago, at {hm}.',
+    km: 'ការនេះនឹងចូលគណនីក្នុងកម្មវិធីរុករកដែលបានបើកតំណនេះ។ ចែករំលែកលេខទូរស័ព្ទរបស់អ្នក លុះត្រាតែអ្នកទើបតែបានចុច «បន្តជាមួយ Telegram» នៅលើ{site} នៅម៉ោង {hm}។',
     button: { en: 'Share my phone number', km: 'ចែករំលែកលេខទូរស័ព្ទរបស់ខ្ញុំ' },
   },
   'R-JOINED': {
@@ -146,7 +146,7 @@ function cleanName(value: unknown): string {
 export function portalTelegramReplyText(id: PortalTelegramReplyId, lang: PortalTelegramLang, params: PortalTelegramTextParams = {}): string {
   const row = PORTAL_TELEGRAM_TEXTS[id]
   let text = row[lang]
-  if (id === 'R-CONFIRM') {
+  if (id === 'R-CONFIRM' || id === 'R-SHARE') {
     const shop = cleanName(params.shopName)
     const name = cleanName(params.memberName)
     const site = lang === 'km' ? (shop ? `គេហទំព័រ ${shop}` : 'គេហទំព័រ') : shop ? `the ${shop} website` : 'the website'
