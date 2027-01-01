@@ -2125,7 +2125,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
         key: 'losses',
         label: lossesCard.label,
         value: lossesCard.value,
-        sub: losses?.unvalued ? `${lossesCard.sub} | ${withoutCostText(losses.unvalued, translateOr)}` : lossesCard.sub,
+        sub: losses?.unvalued ? `${withoutCostText(losses.unvalued, translateOr)} | ${lossesCard.sub}` : lossesCard.sub,
         tone: removalLossUsd > 0 ? ('warn' as const) : undefined,
         hint: lossesCard.hint,
         details: lossesCard.details,
