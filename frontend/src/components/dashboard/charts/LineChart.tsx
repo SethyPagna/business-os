@@ -25,6 +25,8 @@ interface LineTooltip {
   y: number
   data: ChartDatum
   idx: number
+  /** No room above the point: the hint stands under it, so it never covers what is above the graph. */
+  below: boolean
 }
 
 const CHART_COLORS = ['#2563eb', '#16a34a', '#ea580c', '#7c3aed', '#dc2626', '#0891b2', '#0f766e']
@@ -151,7 +153,9 @@ export default function LineChart({ data, lines }: LineChartProps) {
     if (closest && minDist < Math.max(8, plotW / chartData.length)) {
       const tooltipX = xPx(closestIdx) / scale
       const tooltipY = Math.min(...safeLines.map((line) => yPx(Number(closest?.[line.key]) || 0))) / scale
-      setTooltip({ x: tooltipX, y: Math.max(tooltipY - 8, 4), data: closest, idx: closestIdx })
+      const rows = safeLines.reduce((sum, line) => sum + 1 + (line.parts?.filter((part) => Number(closest?.[part.key])).length ?? 0), 1)
+      const below = tooltipY - 8 - (rows * 20 + 16) * 1.1 < 0
+      setTooltip({ x: tooltipX, y: below ? tooltipY + 12 : Math.max(tooltipY - 8, 4), data: closest, idx: closestIdx, below })
     } else {
       setTooltip(null)
     }
@@ -162,7 +166,8 @@ export default function LineChart({ data, lines }: LineChartProps) {
       {tooltip && (
         <div
           className="pointer-events-none absolute z-20 whitespace-nowrap rounded-xl bg-gray-900 px-3 py-2 text-sm text-white shadow-xl"
-          style={{ left: tooltip.x, top: tooltip.y, transform: 'translate(-50%, -110%)' }}
+          style={{ left: tooltip.x, top: tooltip.y, transform: tooltip.below ? 'translate(-50%, 0)' : 'translate(-50%, -110%)' }}
+          data-chart-hint={tooltip.below ? 'below' : 'above'}
         >
           <div className="mb-1 font-bold">{String(tooltip.data.period_label || tooltip.data.period || '')}</div>
           {safeLines.map((line, index) => (

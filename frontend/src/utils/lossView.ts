@@ -171,11 +171,12 @@ export function chartRowsWithLosses<T extends { period?: string }>(rows: T[], pe
 /** The revenue line of the revenue graph. Rows without losses (an older server) draw revenue as sold, and say so. */
 export function revenueChartLine(rows: LossChartFields[], include: boolean, label: string, tr: Translate): LossChartLine {
   const taken = include && rows.some((row) => typeof row.shown_revenue_usd === 'number')
-  return { key: taken ? 'shown_revenue_usd' : 'revenue_usd', color: '#2563eb', label: taken ? lossLabels(tr).revenue : label }
+  return { key: taken ? 'shown_revenue_usd' : 'revenue_usd', color: '#2563eb', label: taken ? lossLabels(tr).revenue : label, ...(taken ? { short: label } : {}) }
 }
 
 /** `parts`: figures of a point that are said in its hint only, never drawn. */
-export interface LossChartLine { key: string; color: string; label: string; dash?: string; parts?: Array<{ key: string; label: string }> }
+/** `short`: the name a phone's legend has room for, where the switch above already says the rest. */
+export interface LossChartLine { key: string; color: string; label: string; short?: string; dash?: string; parts?: Array<{ key: string; label: string }> }
 
 /** The one line of losses, drawn in both money graphs with the switch off or on: the sum of the Losses card, its groups in the hint of a point. */
 function lossLines(rows: LossChartFields[], tr: Translate): LossChartLine[] {
@@ -206,9 +207,9 @@ export function profitChartLines(
 ): LossChartLine[] {
   const seesLosses = rows.some((row) => typeof row.removal_loss_usd === 'number'), label = lossLabels(tr), taken = seesLosses && include
   return [
-    { key: seesLosses ? 'shown_revenue_usd' : 'revenue_usd', color: '#2563eb', label: taken ? label.revenue : labels.revenue },
+    { key: seesLosses ? 'shown_revenue_usd' : 'revenue_usd', color: '#2563eb', label: taken ? label.revenue : labels.revenue, ...(taken ? { short: labels.revenue } : {}) },
     { key: 'cost_usd', color: '#64748b', label: labels.cogs },
-    { key: seesLosses ? 'shown_profit_usd' : 'profit_usd', color: '#16a34a', label: taken ? label.profit : labels.profit },
+    { key: seesLosses ? 'shown_profit_usd' : 'profit_usd', color: '#16a34a', label: taken ? label.profit : labels.profit, ...(taken ? { short: labels.profit } : {}) },
     ...lossLines(rows, tr),
   ]
 }

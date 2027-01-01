@@ -56,5 +56,19 @@ await confirm(surface, words); await surface.settle()
 assert.ok(words.inventory_check_error_count_recount_set && (surface.text().includes(words.inventory_check_error_count_recount_set) || world.notices.some(notice => notice.text === words.inventory_check_error_count_recount_set)), 'the refusal says its sentence')
 await surface.unmount()
 
+// the opened count has the button too, beside Approve
+reset(); open('tasks'); world.failures.olderList = true
+const opened = await world.mount(); await opened.settle()
+await opened.click(opened.find(node => node.getAttribute('data-task-open') !== null && countRow(opened, 'c-wait').contains(node), 'row c-wait'))
+await opened.click(actionIn(opened, opened.find(node => node.getAttribute('data-count-details') === 'c-wait', 'sheet'), 'details')!); await opened.settle()
+const bar = opened.find(node => node.getAttribute('data-count-approval') === 'waiting', 'the bar of the opened count')
+await opened.click(actionIn(opened, bar, 'recount')!); await opened.settle()
+await confirm(opened, words); await opened.settle()
+assert.deepEqual(world.ofRoute('recount-count').map(call => call.params.sessionId), ['c-wait'], 'one request from the opened count')
+await opened.unmount()
+
+// switched-off products leave nothing to count too, so the refusal does not name other counts as the reason
+assert.equal(words.inventory_check_error_recount_nothing, 'Nothing to count again.')
+
 await world.harness.close()
 console.log('inventoryCheckCountRecount passed: Hand back on a waiting count, from the row and the sheet, asks why and sends one request')

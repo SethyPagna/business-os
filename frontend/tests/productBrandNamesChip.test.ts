@@ -34,6 +34,8 @@ try {
     let surface = await open()
     assert.equal(chip(surface, 'brands')?.textContent, `${words.product_brand_names_chip} · 2`, `${language}: its own chip, counting the brands`)
     assert.equal(chip(surface, 'names')!.textContent, `${words.product_names_chip} · 1`, `${language}: category names count only category names`)
+    const order = surface.findAll((node) => node.getAttribute('data-product-data-gap-kind') !== null).map((node) => node.getAttribute('data-product-data-gap-kind'))
+    assert.deepEqual(order.slice(0, 2), ['names', 'brands'], `${language}: the name chips stand first, so a phone does not fold them away`)
     await surface.click(chip(surface, 'names')!)
     assert.equal(heading(surface), 0, `${language}: no brands under Category names`)
     await surface.click(chip(surface, 'brands')!)

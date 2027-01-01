@@ -42,7 +42,7 @@ const context = (costKeys: Record<string, number>) => {
     lowStock: {}, collectedExampleText: '', collectedFormulaText: '', revenueExampleText: '', revenueFormulaText: '',
     grossSalesLabel: 'Gross', netRevenueLabel: 'Net', refundsLabel: 'Refunds', profitLabel: 'Profit', periodKpis: [], topList: [], topMode: 'revenue',
     fmtUSD: (value: unknown) => `$${(Number(value) || 0).toFixed(2)}`, translateOr: (_key: string, fallback: string) => fallback,
-    chartData: rows,
+    chartData: rows, revenueLines: [] as Array<{ key: string }>,
     analytics: { totals: totalsFor(costKeys), periodData: rows, periodReturns: {}, periodSupplierReturns: {}, byPayment: [], byBranch: [], topProducts: [], topProductsQty: [], topCustomers: [] },
     summary: { product_count: 1, in_stock_count: 1, stock_value_usd: 10, low_stock: [], out_of_stock: [], recent_sales: [] },
   }
@@ -85,6 +85,12 @@ await test('the losses are in every file under their own names, with broken good
   const chart = (await run('exportDashboardSalesChart', { ...reader, chartData: rows, analytics: { ...reader.analytics, periodData: rows } })).xlsx!['dashboard-sales-T.xlsx']
   assert.deepEqual(chart.map((row) => Number(row.Broken_From_Returns_In_Profit_USD)), [4, 2.5])
   assert.deepEqual([chart[0].Losses_USD, chart[0].Broken_From_Returns_In_Profit_USD, chart[0].Profit_Incl_Losses_USD].map(Number), [5, 4, 23])
+})
+
+await test('the exported revenue graph says it holds the losses only when it draws them', async () => {
+  const subtitle = async (revenueLines: Array<{ key: string }>) => ((await run('exportDashboardPackage', { ...costReader, revenueLines })).report!.charts as Array<{ title: string; subtitle?: string }>).find((chart) => chart.title === 'Revenue flow over time')!.subtitle
+  assert.equal(await subtitle([{ key: 'revenue_usd' }, { key: 'removal_loss_usd' }]), 'Gross sales, refunds, net revenue, and losses (stock removed)')
+  assert.equal(await subtitle([{ key: 'revenue_usd' }]), 'Gross sales, refunds, and net revenue')
 })
 
 await test('a reader without the cost grant gets no COGS or profit row, column or chart in any export', async () => {

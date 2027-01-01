@@ -1346,6 +1346,8 @@ export async function patchInventoryCheckSession(db: D1Compat, principal: Invent
   if (action !== 'close' && action !== 'resume') return fail(400, 'inventory_check_invalid_action')
   // A submitted count is final: it was recorded closed, and reopening it would let its saved lines be edited after the fact.
   if (action === 'resume' && ['submission', TASK_MEMBERSHIP, PICKUP_MEMBERSHIP].includes(membershipOf(session))) fail(409, 'inventory_check_session_final')
+  // A handed back count (closed with no close time) was emptied: its products are counted in the task that stands for it.
+  if (action === 'resume' && session.status === 'closed' && session.closed_at == null) fail(409, 'inventory_check_session_final')
   const hash = await inventoryCheckDigest(JSON.stringify({ action, id, expected })), previous = await receipt(db, actor, key, hash)
   if (previous) return { item: (await committedSessionProjection(db, principal, id)).item, receipt: receiptResponse(previous, true) }
   // A task that waits for approval is closed by hand only by someone who could approve it now; that close is not an approval (no approver is recorded) and its event says so.
@@ -1628,15 +1630,17 @@ export async function recountInventoryCheckCount(db: D1Compat, principal: Invent
     ...(approvals ? [notBeingAppliedGuard(params)] : []),
     guard(`NOT (${setFrom})`, 'inventory_check_count_recount_set', params),
     ...takeBackStatements(approvals, params),
-    // updated_at stays until the reopen has read which products the count covered.
+    // updated_at stays until the reopen and the new task have read what the count covered.
     { sql: `UPDATE inventory_check_items SET state='unstarted',counted_quantity=NULL,reason=NULL,revision=revision+1 WHERE session_id=@id AND state<>'unstarted'`, params },
     ...reopening.statements.map(({ sql }) => ({ sql, params: reopen })),
-    { sql: `UPDATE inventory_check_items SET updated_by=NULL,updated_at=NULL WHERE session_id=@id`, params },
     { sql: `UPDATE inventory_check_sessions SET approval_state=NULL,waiting_at=NULL,closed_at=NULL,revision=revision+1,updated_at=@now WHERE ${waiting}`, params },
     guard('changes()=1', 'inventory_check_count_not_waiting', {}),
     { sql: `${insertSession} VALUES(@task,@org,@branchId,@actorId,@title,'open',0,@taskScope,@now,@now)`, params },
     { sql: `INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json)
-      SELECT @task,product_id,branch_id,product_snapshot_json,NULL,'{}' FROM inventory_check_items WHERE session_id=@id`, params },
+      SELECT @task,o.product_id,o.branch_id,o.product_snapshot_json,NULL,'{}' FROM inventory_check_items o
+      WHERE o.session_id=@id AND NOT ${taskItemDoneSql('o', 'o.branch_id', 'o.updated_at', '@org')}`, params },
+    // A product counted again since needs no recount; the count's own times are cleared once that is read.
+    { sql: `UPDATE inventory_check_items SET updated_by=NULL,updated_at=NULL WHERE session_id=@id`, params },
     guard(`EXISTS(SELECT 1 FROM inventory_check_items n WHERE n.session_id=@task AND ${taskItemCountableSql('n')})`, 'inventory_check_recount_nothing', params),
     eventStatement(actor, { sessionId: task, action: 'create', key: `${key}-task`, hash, before: null, after: { status: 'open', revision: 0, task: true }, result: { sessionRevision: 0 }, now }),
     ...(counterWorks ? [

@@ -255,16 +255,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
       <div className="flex min-w-0 items-center gap-1.5">
         <ConflictIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${CONFLICT_ICON_CLASS}`} />
         <ChipRail label={t('type') || 'Type'} className="flex-1" multiple>
-          {canSeeCost ? (
-            <RailChip data-product-data-gap-kind="unknown_cost" selected={view === 'cost'} onClick={() => setView('cost')}>
-              {t('conflict_type_unknown_cost') || 'Unknown cost'}{state.counts?.unknown_cost ? ` · ${state.counts.unknown_cost}` : ''}
-            </RailChip>
-          ) : null}
-          {counts.map(({ field, count }) => (count === 0 && !chosen.has(field) ? null : (
-            <RailChip key={field} data-product-data-gap-kind={`no_${field}`} selected={view === 'missing' && chosen.has(field)} onClick={() => chooseField(field)}>
-              {t(MISSING_CHIPS[field][0]) || MISSING_CHIPS[field][1]}{count ? ` · ${count}` : ''}
-            </RailChip>
-          )))}
+          {/* The name chips first: on a phone what does not fit folds away, and these are work to do. */}
           {nameCount || view === 'names' ? (
             <RailChip data-product-data-gap-kind="names" selected={view === 'names'} onClick={() => setView('names')}>
               {t('product_names_chip') || 'Category names'}{nameCount ? ` · ${nameCount}` : ''}
@@ -275,6 +266,16 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
               {t('product_brand_names_chip') || 'Brand names'} · {doubles.length}
             </RailChip>
           ) : null}
+          {canSeeCost ? (
+            <RailChip data-product-data-gap-kind="unknown_cost" selected={view === 'cost'} onClick={() => setView('cost')}>
+              {t('conflict_type_unknown_cost') || 'Unknown cost'}{state.counts?.unknown_cost ? ` · ${state.counts.unknown_cost}` : ''}
+            </RailChip>
+          ) : null}
+          {counts.map(({ field, count }) => (count === 0 && !chosen.has(field) ? null : (
+            <RailChip key={field} data-product-data-gap-kind={`no_${field}`} selected={view === 'missing' && chosen.has(field)} onClick={() => chooseField(field)}>
+              {t(MISSING_CHIPS[field][0]) || MISSING_CHIPS[field][1]}{count ? ` · ${count}` : ''}
+            </RailChip>
+          )))}
         </ChipRail>
         {admin ? (
           <>

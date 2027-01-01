@@ -464,7 +464,7 @@ export async function exportDashboardPackage(ctx: DashboardExportContext): Promi
       {
         type: 'line',
         title: 'Revenue flow over time',
-        subtitle: 'Gross sales, refunds, and net revenue',
+        subtitle: ctx.revenueLines.some((line) => line.key === 'removal_loss_usd') ? 'Gross sales, refunds, net revenue, and losses (stock removed)' : 'Gross sales, refunds, and net revenue',
         props: {
           data: ctx.chartData,
           lines: ctx.revenueLines,

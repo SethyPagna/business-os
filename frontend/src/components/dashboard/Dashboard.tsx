@@ -526,9 +526,9 @@ function ChartFallback({ className = 'h-52' }: { className?: string }) {
 function ChartLegend({ lines }: { lines: LossChartLine[] }) {
   return <div className="compact-analytics-legend mt-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto max-sm:gap-0.5">
     {lines.map((line) => {
-      // On a phone a bracketed note would push the last name out of sight; the hint of a point still says it.
+      // On a phone a bracketed note or a long name would push the last name out of sight; the hint of a point still says it all.
       const [name, note] = line.label.split(' (')
-      return <div key={line.key} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 max-sm:px-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full" style={{ background: line.color }} /><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{name}{note ? <span className="max-sm:hidden"> ({note}</span> : null}</span></div>
+      return <div key={line.key} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 max-sm:px-0.5 dark:bg-slate-800/70">{line.dash ? <div data-legend-dashed="" className="w-2.5 shrink-0 border-t-2 border-dashed" style={{ borderColor: line.color }} /> : <div className="h-1.5 w-2.5 shrink-0 rounded-full" style={{ background: line.color }} />}<span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{line.short ? <><span className="sm:hidden">{line.short}</span><span className="max-sm:hidden">{line.label}</span></> : <>{name}{note ? <span className="max-sm:hidden"> ({note}</span> : null}</>}</span></div>
     })}
   </div>
 }

@@ -210,8 +210,29 @@ async function openTaskCovered() {
   await t.refused(covered, 'admin', 'inventory_check_count_not_waiting')
 }
 
+async function countedAgain() {
+  const t = await world()
+  const older = await t.send()
+  await pause()
+  await t.send('emp2', [{ productId: ONE, countedQuantity: 9, seenQuantity: 10 }])
+  const answer = ok(await t.back(older), 200, 'hand back the older count')
+  const task = (await t.board()).find((row) => row.id === answer.item.id)
+  assert.deepEqual([task.total, task.done], [1, 0], 'only the product nobody counted since is asked for again')
+
+}
+
+async function emptiedStaysClosed() {
+  const t = await world()
+  const open = ok(await t.w.call('emp1', 'POST', `${IC}/sessions`, { branchId: 1, requestId: t.w.rid('s'), productIds: [ONE], scope: { membership: 'visible_page' } }), 201, 'open').item.id
+  ok(await t.w.call('emp1', 'PATCH', `${IC}/sessions/${open}/items/${ONE}`, { expectedRevision: 0, expectedSessionRevision: 0, requestId: t.w.rid('i'), state: 'done', counted_quantity: 10 }), 200, 'count')
+  const revision = () => t.w.rows('SELECT revision FROM inventory_check_sessions WHERE id=?', open)[0].revision
+  ok(await t.w.call('emp1', 'PATCH', `${IC}/sessions/${open}`, { expectedRevision: revision(), requestId: t.w.rid('c'), action: 'close' }), 200, 'close')
+  ok(await t.back(open), 200, 'hand back')
+  const resumed = await t.w.call('emp1', 'PATCH', `${IC}/sessions/${open}`, { expectedRevision: revision(), requestId: t.w.rid('r'), action: 'resume' })
+  assert.deepEqual([resumed.status, resumed.json.code], [409, 'inventory_check_session_final'], JSON.stringify(resumed.json))
+}
 ;(async () => {
-  for (const [name, scene] of Object.entries({ 'hand back, ic_fix_stock on': () => handsBack(true), 'hand back, ic_fix_stock off': () => handsBack(false), whoMay, counterWithoutTasks, meanwhile, stockSet, openTaskCovered })) {
+  for (const [name, scene] of Object.entries({ 'hand back, ic_fix_stock on': () => handsBack(true), 'hand back, ic_fix_stock off': () => handsBack(false), whoMay, counterWithoutTasks, meanwhile, stockSet, openTaskCovered, countedAgain, emptiedStaysClosed })) {
     await scene()
     console.log(`ok ${name}`)
   }

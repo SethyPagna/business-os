@@ -93,6 +93,11 @@ const weeks = lib.chartPeriods(drawnRows)
 assert.ok(weeks.length < drawnRows.length, 'the long range is drawn by week')
 for (const points of [drawnRows, weeks]) assert.equal(points.reduce((sum: number, point: { removal_loss_usd?: number }) => sum + (point.removal_loss_usd ?? 0), 0), cardSum)
 assert.equal(lib.lossFiguresOf({ removal_loss_usd: cardSum }).usd, cardSum)
+// On a phone the legend has the plain name where the switch already says "incl. losses"; the hint and the export keep the whole one.
+const incl = graphs(lib.chartRowsWithLosses(sold, periods, true), true) as Array<Array<{ label: string; short?: string }>>
+assert.deepEqual(incl.map((graph) => graph.filter((line) => line.short).map((line) => [line.label, line.short])), [[['Revenue incl. losses', 'Net Revenue']], [['Revenue incl. losses', 'Revenue'], ['Profit incl. losses', 'Profit']]])
+assert.ok(graphs(lib.chartRowsWithLosses(sold, periods, false)).flat().every((line) => !(line as { short?: string }).short))
+assert.match(read('components/dashboard/Dashboard.tsx'), /line\.dash \? <div data-legend-dashed=""[^>]*border-dashed/, 'a dashed line has a dashed mark in the legend')
 // Screen, legend and export draw the same lists.
 const dashboard = read('components/dashboard/Dashboard.tsx')
 assert.equal(dashboard.match(/<(LineChart data=\{chartRenderData\}|ChartLegend) lines=\{(revenueLines|profitLines)\}/g)?.length, 4)

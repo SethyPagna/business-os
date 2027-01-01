@@ -128,7 +128,7 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     'api/branchTransport.ts': { getBranches: async () => { record('branches'); fail('branches'); return world.branches.map(branch => ({ is_active: 1, ...branch })) } },
     'api/inventoryChecksTransport.ts': {
       captureInventoryCheckWriteScope: (context: unknown, isCurrent: unknown) => ({ context, readScope: {}, writeIdentity: {}, isCurrent }),
-      readInventoryCheckProducts: async (params: Record<string, unknown>) => { record('products-old', params); throw Object.assign(new Error('the older list must not be read'), { status: 500 }) },
+      readInventoryCheckProducts: async (params: Record<string, unknown>) => { record('products-old', params); if (world.failures.olderList) return { items: [], total: 0, page: 1, pageSize: 20, totalPages: 1 }; throw Object.assign(new Error('the older list must not be read'), { status: 500 }) },
       readInventoryCheckList: async (params: Record<string, unknown>) => {
         record('list', params); fail('list')
         if (world.holdList) await world.holdList

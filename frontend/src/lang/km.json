@@ -9183,7 +9183,7 @@
   "inventory_check_task_stock_changed_one": "ស្តុកបានផ្លាស់ប្តូរ៖ ផលិតផល 1",
   "inventory_check_task_stock_changed_many": "ស្តុកបានផ្លាស់ប្តូរ៖ ផលិតផល {count}",
   "inventory_check_error_recount_forbidden": "មានតែអ្នកដែលអាចអនុម័ត ឬចាត់ឱ្យរាប់ ទើបអាចប្រគល់ការរាប់ដែលបានផ្ញើវិញបាន។",
-  "inventory_check_error_recount_nothing": "គ្មានអ្វីត្រូវរាប់ម្តងទៀតទេ៖ ការរាប់ផ្សេងបានគ្របគ្រប់ផលិតផលហើយ។",
+  "inventory_check_error_recount_nothing": "គ្មានអ្វីត្រូវរាប់ម្តងទៀតទេ។",
   "inventory_check_error_recount_set": "ស្តុកត្រូវបានកំណត់ពីការរាប់នេះរួចហើយ។ សូមអនុម័តកិច្ចការនេះដើម្បីបញ្ចប់។",
   "inventory_check_error_count_recount_set": "ស្តុកត្រូវបានកំណត់ពីការរាប់នេះរួចហើយ។ សូមអនុម័តការរាប់នេះដើម្បីបញ្ចប់។",
   "inventory_check_error_recount_no_count":"កិច្ចការនេះគ្មានការរាប់ដែលបានផ្ញើ ដើម្បីប្រគល់វិញទេ។",
