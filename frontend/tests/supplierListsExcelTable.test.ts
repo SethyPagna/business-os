@@ -39,7 +39,7 @@ runTest('StockInInvoicesSection renders a real <table> with a header row on larg
   const file = src('components/contacts/StockInInvoicesSection.tsx')
   // A desktop table block, hidden on phones, matching its AP sibling's split.
   assert.match(file, /list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block/)
-  assert.match(file, /<table className=\{`list-table w-full min-w-\[860px\] text-left text-xs tabular-nums \$\{sizing\.tableClass\}`\}>/)
+  assert.match(file, /<table className=\{`list-table w-full min-w-\[860px\] text-left text-xs tabular-nums \$\{sizing\.tableClass\} beside-table`\}>/)
   assert.match(file, /<thead>/)
   // The row-per-invoice body, still opening the same detail float on click.
   assert.match(file, /<tbody>\s*\{invoices\.map\(\(group\) => \{/)
@@ -53,7 +53,7 @@ runTest('the Stock-In table and its AP sibling agree on header cell markup', () 
   const stockIn = src('components/contacts/StockInInvoicesSection.tsx')
   const ap = src('components/contacts/ApInvoicesSection.tsx')
   // Both draw every draggable heading through the same cell, with numbers to the right.
-  const headerCell = /<th data-column=\{key\} style=\{sizing\.style\(key\)\} className=\{`relative px-3 py-2 \$\{align\}`\}>\{label\}\{sizing\.grip\(key, label\)\}<\/th>/
+  const headerCell = /<th data-column=\{key\} style=\{sizing\.style\(key\)\} className=\{`\$\{LEAD_COLUMNS\.has\(key\) \? '' : 'beside:hidden '\}relative px-3 py-2 \$\{align\}`\}>\{label\}\{sizing\.grip\(key, label\)\}<\/th>/
   assert.match(stockIn, headerCell)
   assert.match(ap, headerCell)
   const rightHeaderCell = /head\('[a-z_]+', tr\([^)]*\), 'text-right'\)/

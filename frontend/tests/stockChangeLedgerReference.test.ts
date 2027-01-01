@@ -118,8 +118,8 @@ console.log('PASS stock movement detail keeps barcode directly under its product
 
 const colgroup = sc.match(/<colgroup>([\s\S]*?)<\/colgroup>/)
 assert.ok(colgroup, 'the Stock Change desktop table must declare its column budget')
-const widths = [...colgroup[1].matchAll(/<col className="w-\[([^\]]+)\]"/g)].map((m) => m[1])
-const auto = (colgroup[1].match(/<col \/>/g) || []).length
+const widths = [...colgroup[1].matchAll(/<col className="(?:beside:hidden )?w-\[([^\]]+)\]/g)].map((m) => m[1])
+const auto = (colgroup[1].match(/<col className="beside:hidden" \/>/g) || []).length
 assert.equal(widths.length + auto, 9, 'the ledger has nine columns: time, product, type, quantity, before/after, branch, supplier, user, reason')
 
 const rem = (value: string): number => (value.endsWith('rem') ? Number.parseFloat(value) * 16 : 0)

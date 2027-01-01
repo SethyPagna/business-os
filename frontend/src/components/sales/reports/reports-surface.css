@@ -629,6 +629,8 @@
 /* Beside open details there is room for the list only. */
 body[data-beside~='short'] [data-reports-hub][data-reports-wide] { grid-template-columns: minmax(0, 1fr); }
 body[data-beside~='short'] .reports-side { display: none; }
+/* Its amounts have four decimals. */
+body[data-beside~='tight'] main [data-reports-hub] .beside-table :is(th, td) { padding-left: .125rem; padding-right: .125rem; }
 .reports-side {
   position: sticky;
   top: 8px;
