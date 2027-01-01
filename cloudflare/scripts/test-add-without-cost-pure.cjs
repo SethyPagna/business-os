@@ -136,6 +136,28 @@ async function adds(backend) {
       assert.match(String((await refused({}, null, cookie)).error), /Full Access|permission/i)
       assert.match(String((await refused({ type: 'set', attribution: undefined, setScope: 'lot', quantity: 90 }, null, cookie)).error), /Full Access|permission/i)
     }
+    // A date removed after the save read it: the save itself refuses. (The D1 double lets the test step in before the batch.)
+    if (backend === 'd1') {
+      const late = picks[4]
+      const batch = world.env.DB.batch
+      let removed = null
+      world.env.DB.batch = async (statements) => {
+        if (!removed && statements.some((s) => /unit_cost_usd IS/.test(s.sql))) {
+          const held = (await figures(late)).date
+          fixture('UPDATE branch_batch_stock SET quantity=0 WHERE batch_id=?', late.batch)
+          fixture('UPDATE branch_stock SET quantity=quantity-? WHERE product_id=? AND branch_id=1', held, late.product)
+          fixture('UPDATE product_batches SET is_active=0 WHERE id=?', late.batch)
+          removed = await figures(late)
+        }
+        return batch(statements)
+      }
+      const answer = await send(body(late))
+      world.env.DB.batch = batch
+      assert.ok(removed, 'the date was removed between the read and the save')
+      assert.equal(answer.ok, false, JSON.stringify(answer))
+      assert.deepEqual(await figures(late), removed)
+      assert.equal(Number((await world.all('SELECT is_active FROM product_batches WHERE id=?', late.batch))[0].is_active), 0)
+    }
     // A removed date: the Add is refused and the date stays removed. A Set still reaches it, as before.
     // The database only removes an empty date.
     const held = (await figures(other)).date

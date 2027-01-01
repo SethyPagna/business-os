@@ -4,6 +4,7 @@ import { requireAuth, type SessionUser } from '../lib/auth'
 import { hasPermission, isActionBlocked } from '../lib/permissions'
 import { getPlanLimits } from '../lib/planTier'
 import { oneBump } from '../lib/cache'
+import { broadcast } from '../durable-objects/broadcastHub'
 import type { Env } from '../index'
 import { runAdjustAction, type InventoryContext } from './inventory'
 import { runReceiveBatchAction, type ReceiveBody } from './batches'
@@ -50,11 +51,10 @@ import { paidItemsTotal, supplierTotalMatches } from '../lib/stockSessionMath'
 // answered 'deferred' without being touched, and the client re-sends only
 // those (frontend/src/api/inventoryWriteTransport.ts commitFastStockIn).
 //
-// Quota: bumpVersion()/audit() inside each reused kernel already call
-// consumeQuota('kv_write', 1) once per line (lib/cache.ts), exactly as the
-// N separate requests did before. This route does not call consumeQuota
-// itself -- doing so would double-count every line's kv_write against the
-// free-plan budget.
+// Quota: each reused kernel asks for its own version raise, and the KV write is
+// counted where it is made (lib/cache.ts): once per line, or once per namespace
+// for lines that run together (oneBump). This route does not call consumeQuota
+// itself -- that would count a write twice.
 const app = new Hono<{ Bindings: Env; Variables: { user: SessionUser } }>()
 app.use('*', requireAuth)
 app.use('*', acquisitionCostResponses)
@@ -250,6 +250,8 @@ export async function runStockInCommit(c: InventoryContext, lines: StockInCommit
     const answers = together && group.length > 1
       ? await oneBump(c.env, () => together(group.map((line) => () => attempt(line, settle))))
       : [await attempt(group[0], settle)]
+    // A group's own messages go out before its raise: one more after it, so a screen that read at once reads again.
+    if (together && group.length > 1 && answers.some((result) => result.ok)) c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
     for (const [position, result] of answers.entries()) {
       if (result.code === 'stock_request_query_budget_exceeded') {
         deferred = true

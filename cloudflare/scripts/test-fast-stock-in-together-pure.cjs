@@ -139,6 +139,7 @@ async function settledBetweenGroups() {
     '../lib/permissions': { hasPermission: () => true, isActionBlocked: () => false },
     '../lib/planTier': { getPlanLimits: () => ({ stockInLinesPerRequest: 24, stockInLinesPerRequestByCalls: 24 }) },
     '../lib/cache': { oneBump: (env, run) => run() },
+    '../durable-objects/broadcastHub': { broadcast: async () => {} },
   }
   const mod = { exports: {} }
   const text = sources[ROUTE] ?? fs.readFileSync(path.join(ROOT, 'src', ROUTE), 'utf8')

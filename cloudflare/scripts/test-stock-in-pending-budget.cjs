@@ -66,6 +66,7 @@ async function lifecycleChecks() {
     './inventory': { runAdjustAction: kernel }, './batches': { runReceiveBatchAction: kernel },
     '../lib/stockSessionMath': {},
     '../lib/cache': { oneBump: (env, run) => run() },
+    '../durable-objects/broadcastHub': { broadcast: async () => {} },
   }
   const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/routes/stockInCommit.ts'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
