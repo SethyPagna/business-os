@@ -770,9 +770,9 @@ async function main() {
   // ============================================================== audit P2-b: opening stock is a stock-in
   const addMovements = (w, name) => w.raw.prepare(`SELECT m.* FROM inventory_movements m JOIN products p ON p.id=m.product_id WHERE p.name=? AND m.movement_type='add'`).all(name)
   const productCount = (w, name) => w.raw.prepare('SELECT COUNT(*) n FROM products WHERE name=?').get(name).n
-  await group('P2-b direct create: starting stock needs inventory:adjust; stock 0 does not; adjust leaves movement and audit', async w => {
+  await group('P2-b direct create: starting stock needs inventory:adjust and the right to edit costs; stock 0 does not; with both it leaves movement and audit', async w => {
     w.raw.exec(`INSERT INTO users(id,username,name,password,permissions) VALUES
-      (5,'noadjust','No adjust','fixture','{"products":true}'),(6,'adjuster','Adjuster','fixture','{"products":true,"inventory":true}')`)
+      (5,'noadjust','No adjust','fixture','{"products":true}'),(6,'adjuster','Adjuster','fixture','{"products":true,"inventory":true,"product_cost_edit":true}'),(7,'nocosts','No costs','fixture','{"products":true,"inventory":true}')`)
     const t = cases()
     for (const [path, label] of [['/', 'POST /'], ['/variant', 'POST /variant']]) {
       const name = `NoAdjust ${path}`
@@ -782,6 +782,8 @@ async function main() {
       t.check(`${label} stock 5 refused`, refused.status === 403 && refused.body?.code === 'permission_denied' && productCount(w, name) === 0, refused)
       const zero = await request(w, 'products', 'POST', path, { name: `${name} zero`, selling_price_usd: 3, stock_quantity: 0 }, 5)
       t.check(`${label} stock 0 allowed`, zero.status === 200 && addMovements(w, `${name} zero`).length === 0, zero)
+      const noCosts = await request(w, 'products', 'POST', path, { name: `NoCosts ${path}`, selling_price_usd: 3, stock_quantity: 5, client_request_id: requestId('nocosts') }, 7)
+      t.check(`${label} stock 5 refused without the cost right`, noCosts.status === 403 && noCosts.body?.code === 'product_cost_edit_required' && productCount(w, `NoCosts ${path}`) === 0, noCosts)
       const ok = await request(w, 'products', 'POST', path, { name: `Adjust ${path}`, selling_price_usd: 3, stock_quantity: 5, client_request_id: requestId('granted') }, 6)
       t.check(`${label} with adjust created`, ok.status === 200, ok)
       const moves = addMovements(w, `Adjust ${path}`)
@@ -789,7 +791,7 @@ async function main() {
       const audit = moves[0] && w.raw.prepare("SELECT * FROM audit_logs WHERE action='batch_receive' AND entity='product_batch' AND CAST(entity_id AS INTEGER)=?").all(moves[0].batch_id)
       t.check(`${label} batch_receive audit row`, audit?.length === 1 && audit[0].user_id === 6, audit)
     }
-    t.done(10)
+    t.done(12)
   })
   await group('P2-b review approval: a create that does not fold needs the reviewer to hold inventory:adjust', async w => {
     grants(w, { ...FULL, inventory: false })

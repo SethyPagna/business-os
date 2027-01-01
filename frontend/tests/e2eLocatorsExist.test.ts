@@ -21,6 +21,9 @@ const sourceText = walk(path.join(frontend, 'src')).filter(file => /\.(tsx?|css)
 export const rendersClass = (text: string, name: string): boolean => new RegExp(`(^|[^\\w-])${name.replace(/[-]/g, '\\-')}($|[^\\w-])`).test(text)
 // Classes that belong to the browser, a library or the spec's own fixture pages, not to the app's source.
 const NOT_OURS = new Set<string>([])
+// The icon library draws <ChevronUp/> as svg.lucide-chevron-up: such a class is there while the app uses that icon.
+const rendersIcon = (text: string, name: string): boolean => name.startsWith('lucide-')
+  && rendersClass(text, name.slice(7).split('-').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(''))
 
 export function classesInLocators(specText: string): Array<{ cls: string; locator: string }> {
   const found: Array<{ cls: string; locator: string }> = []
@@ -37,6 +40,8 @@ assert.equal(rendersClass(sourceText, 'hub-section-pill'), false, 'the class the
 assert.equal(rendersClass(sourceText, 'hub-section-pills'), true, 'its replacement wrapper is')
 assert.equal(rendersClass(sourceText, 'chip-rail-item'), true, 'and so is the button class inside it')
 assert.deepEqual(classesInLocators("await page.locator('button.hub-section-pill').nth(1).click()").map(entry => entry.cls), ['hub-section-pill'])
+assert.equal(rendersIcon(sourceText, 'lucide-chevron-up'), true, 'an icon the app uses')
+assert.equal(rendersIcon(sourceText, 'lucide-never-used-icon'), false, 'an icon it does not use')
 assert.deepEqual(classesInLocators("page.locator('[data-x=\"a.b\"] .real-class')").map(entry => entry.cls), ['real-class'], 'a dot inside an attribute value is not a class')
 assert.deepEqual(classesInLocators("page.getByRole('button', { name: 'Save.' })"), [], 'only locator() strings are read')
 
@@ -49,7 +54,7 @@ let checked = 0
 for (const file of specs) {
   for (const { cls, locator } of classesInLocators(fs.readFileSync(file, 'utf8'))) {
     checked++
-    if (!NOT_OURS.has(cls) && !rendersClass(sourceText, cls)) stale.push(`${path.relative(frontend, file)}: .${cls} in locator('${locator}')`)
+    if (!NOT_OURS.has(cls) && !rendersClass(sourceText, cls) && !rendersIcon(sourceText, cls)) stale.push(`${path.relative(frontend, file)}: .${cls} in locator('${locator}')`)
   }
 }
 assert.ok(checked > 10, `positive control: class selectors were read (${checked})`)
