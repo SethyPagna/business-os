@@ -169,16 +169,10 @@ export function searchProducts(params: QueryParams = {}): Promise<unknown> {
   const canonical = canonicalizeSearchTerm(params)
   const query = buildQueryString(canonical)
   const cacheKey = searchKey(readKeyOf(canonical))
-  // Fixed group name (not the per-query cacheKey above) -- every call to
-  // searchProducts, regardless of which page called it or what the query
-  // text is, shares this group, so typing a new character aborts whatever
-  // previous searchProducts request was still in flight instead of letting
-  // it keep running against the server after its result can no longer
-  // matter. Products page, POS, and anywhere else calling this share one
-  // group deliberately: they're all "the product search box" from the
-  // server's perspective, and only ever one of them is being typed into at
-  // a time in a single tab.
-  return routeCachedProductQuery(cacheKey, appendQuery('/api/products/search', query), 'products:search')
+  // A new character aborts the search before it, per search box: the stock window (surface 'inventory') opens over the
+  // Products page, and one shared group let its search abort the page's own first load and take the page down.
+  const searchGroup = params.surface ? `products:search:${String(params.surface)}` : 'products:search'
+  return routeCachedProductQuery(cacheKey, appendQuery('/api/products/search', query), searchGroup)
 }
 
 // A write whose client-side deadline fires has an unknown outcome: the Worker

@@ -21,6 +21,7 @@ import {
   SEARCH_TIER_EXACT_CODE,
   SEARCH_TIER_FUZZY,
   createSearchIndexBuilder,
+  normalize,
   searchTermIndex,
   type SearchOptions,
   type SearchResult,
@@ -76,6 +77,8 @@ const state: {
   pages: Map<number, StoredPage>
   scope: ActorReadScope | null
   checkedAt: number
+  // When the server last confirmed the whole list (checkedAt also moves when asking it failed).
+  confirmedAt: number
   stale: boolean
   // Counts markProductSearchIndexStale calls, so a load that finishes does not clear a mark made while it ran.
   staleMarks: number
@@ -85,7 +88,7 @@ const state: {
   resets: number
   // Counts the revalidations the server answered: a load that fails keeps the old pages, and this tells its caller so.
   confirmed: number
-} = { status: 'idle', index: null, pages: new Map(), scope: null, checkedAt: 0, stale: true, staleMarks: 0, generation: 0, inflight: null, resets: 0, confirmed: 0 }
+} = { status: 'idle', index: null, pages: new Map(), scope: null, checkedAt: 0, confirmedAt: 0, stale: true, staleMarks: 0, generation: 0, inflight: null, resets: 0, confirmed: 0 }
 
 const listeners = new Set<() => void>()
 function notify(): void {
@@ -103,6 +106,7 @@ function resetForNewActor(): void {
   state.pages = new Map()
   state.scope = null
   state.checkedAt = 0
+  state.confirmedAt = 0
   state.stale = true
 }
 
@@ -221,9 +225,11 @@ async function load(force: boolean): Promise<void> {
   try {
     const changed = await revalidate(scope, mark)
     if (!current()) return
-    state.checkedAt = Date.now()
+    state.checkedAt = state.confirmedAt = Date.now()
     state.confirmed += 1
     if (state.staleMarks === staleMarksAtStart) state.stale = false
+    // Only what can change an answer is announced: a page sends its search again on it, which cancels the one under way.
+    const news = changed || !state.index || state.status !== 'ready'
     if (changed || !state.index) {
       const index = await buildIndex(state.pages)
       if (!current()) return
@@ -231,7 +237,7 @@ async function load(force: boolean): Promise<void> {
       writeStored(state.pages, scope)
     }
     state.status = 'ready'
-    notify()
+    if (news) notify()
   } catch (error) {
     if (!current()) return
     state.checkedAt = Date.now()
@@ -322,6 +328,50 @@ export function searchProductIndex(query: string, options: SearchOptions = {}): 
   }
   if (Date.now() - state.checkedAt > revalidateMs()) void ensureProductSearchIndex()
   return searchTermIndex(state.index, query, options)
+}
+
+export interface ListedProduct { id: number; name: string; brand: string; barcode: string }
+
+// How old the list may be for a "nothing found": no older than a server answer kept by http.ts. An import saves products without a push.
+const CONFIRMED_FOR_MS = 20_000
+const comparedNames = new WeakMap<IndexRow[], string[]>()
+
+/**
+ * What the whole catalogue holds for a typed text, from the list on this device alone: up to `limit` products like it, best first, and every
+ * product `same` accepts. Like the server's text search, a product is like it when its name holds every typed word, as part of a word too,
+ * or three of four and more. The list is brought up to date first. Null when it cannot vouch for a "nothing found" (not here yet, a change
+ * not taken in, the server not reached, or a list without its names): the caller then asks the server.
+ */
+export async function readConfirmedProductList(query: string, limit: number, same: (row: ListedProduct) => boolean): Promise<{ best: ListedProduct[]; same: ListedProduct[] } | null> {
+  if (state.status !== 'ready') {
+    if (state.status !== 'unavailable') void ensureProductSearchIndex()
+    return null
+  }
+  await ensureProductSearchIndex(Date.now() - state.confirmedAt > CONFIRMED_FOR_MS)
+  const result = searchProductIndex(query)
+  if (!result || state.stale || Date.now() - state.confirmedAt > CONFIRMED_FOR_MS) return null
+  const ranks = new Map(result.hits.slice(0, limit).map((hit, rank) => [hit.id, rank]))
+  const words = normalize(query).split(' ').filter(Boolean)
+  const wanted = words.length < 4 ? words.length : 3
+  const best: ListedProduct[] = []
+  const near: ListedProduct[][] = []
+  const matches: ListedProduct[] = []
+  for (const page of state.pages.values()) {
+    if (page.rows.some((row) => typeof row[1] !== 'string')) return null
+    let names = comparedNames.get(page.rows)
+    if (!names) comparedNames.set(page.rows, names = page.rows.map((row) => normalize(row[1])))
+    for (const [at, [id, name, brand, , barcode]] of page.rows.entries()) {
+      const row = { id, name, brand, barcode }
+      const rank = ranks.get(id)
+      if (rank !== undefined) best[rank] = row
+      else if (ranks.size < limit) {
+        const held = words.filter((word) => names[at].includes(word)).length
+        if (held && held >= wanted) (near[words.length - held] ??= []).push(row)
+      }
+      if (same(row)) matches.push(row)
+    }
+  }
+  return { best: [...best.filter(Boolean), ...near.flat()].slice(0, limit), same: matches }
 }
 
 /**

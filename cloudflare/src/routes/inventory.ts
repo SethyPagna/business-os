@@ -28,8 +28,8 @@ async function operationWritesReady(db: ReturnType<typeof getDb>): Promise<boole
     return false
   }
 }
-import { businessToday, localDateAtOrAfter, localDateAtOrBefore, walksByIdThroughTable } from '../lib/businessDateWindow'
-import { continuousReadWindowSql, parseContinuousReadWindow } from '../lib/continuousReadWindow'
+import { businessToday, localDateAtOrAfter, localDateAtOrBefore } from '../lib/businessDateWindow'
+import { continuousReadWindowSql, parseContinuousReadWindow, walksByIdThroughTable } from '../lib/continuousReadWindow'
 import { attachBatchCounts } from '../lib/productBatches'
 import { INTRA_FAMILY_NAME_BARCODE_SQL, paginateProductFamilies } from '../lib/familyPagination'
 import { readSwitch } from '../lib/readSwitches'

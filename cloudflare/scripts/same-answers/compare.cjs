@@ -71,6 +71,36 @@ function differences(before, after, found, path = '') {
   for (const key of Object.keys(after)) if (!(key in before)) found({ path: path ? `${path}.${key}` : key, kind: 'field added', before: undefined, after: after[key] })
 }
 
+const filled = (value) => typeof value === 'string' && value.trim() !== ''
+const parsed = (value) => { try { return /^\s*[[{]/.test(value) ? JSON.parse(value) : undefined } catch { return undefined } }
+/**
+ * Calls `found({ path, kind, before, after })` for each text that `full` shows and `less` has empty ('empty'), not at all ('not there') or only in a row it lacks ('row missing').
+ * For two people who ask the same version the same question; a text that is there but another one is no finding here.
+ */
+function emptied(full, less, found, path = '') {
+  if (scalar(full)) {
+    if (!filled(full)) return
+    if (less === undefined || less === null || less === '') return found({ path, kind: less === undefined ? 'not there' : 'empty', before: full, after: less })
+    const inside = full === less ? undefined : parsed(full)
+    if (inside) emptied(inside, parsed(less), found, `${path}{}`)
+    return
+  }
+  if (!Array.isArray(full)) { for (const key of Object.keys(full)) emptied(full[key], less?.[key], found, path ? `${path}.${key}` : key); return }
+  const at = `${path}[]`, others = Array.isArray(less) ? less : []
+  if (full.every(scalar)) {
+    // A list of plain values: a row whose places mean something ([number, name, brand]) has its length on both sides, else the values themselves are looked for.
+    if (full.length === others.length) { for (const [i, value] of full.entries()) emptied(value, others[i], found, `${path}[${i}]`) }
+    else for (const value of full) if (filled(value) && !others.includes(value)) found({ path: at, kind: 'row missing', before: value, after: undefined })
+    return
+  }
+  const name = others.length ? rowName(full, others) : null, rows = name ? new Map(others.map((row) => [row[name], row])) : null
+  for (const [i, row] of full.entries()) {
+    const other = rows ? rows.get(row[name]) : full.length === others.length ? others[i] : undefined
+    if (other === undefined) found({ path: at, kind: 'row missing', before: row, after: undefined })
+    else emptied(row, other, found, at)
+  }
+}
+
 /** An answer as something to compare: JSON as it is, a file or a page by its lines. */
 function readable(answer) {
   const headers = Object.fromEntries(HEADERS.map((name) => [name, answer.headers.get(name)]))
@@ -103,4 +133,4 @@ function report() {
   }
 }
 
-module.exports = { MOMENTS, differences, readable, report }
+module.exports = { MOMENTS, differences, emptied, readable, report, show }
