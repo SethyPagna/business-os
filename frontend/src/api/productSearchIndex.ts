@@ -50,6 +50,8 @@ interface IndexPage {
   buckets: number[]
   hash: string
   rows?: IndexRow[]
+  // The ids of this page that are group headers. A Worker from before the page grouped the Conflicts does not send it.
+  groupRows?: number[]
   unchanged?: boolean
 }
 
@@ -57,6 +59,7 @@ interface StoredPage {
   page: number
   hash: string
   rows: IndexRow[]
+  groupRows?: number[]
 }
 
 interface StoredIndex {
@@ -80,7 +83,9 @@ const state: {
   inflight: Promise<void> | null
   // Counts epoch resets: a load that began before one describes another database state and must not store anything.
   resets: number
-} = { status: 'idle', index: null, pages: new Map(), scope: null, checkedAt: 0, stale: true, staleMarks: 0, generation: 0, inflight: null, resets: 0 }
+  // Counts the revalidations the server answered: a load that fails keeps the old pages, and this tells its caller so.
+  confirmed: number
+} = { status: 'idle', index: null, pages: new Map(), scope: null, checkedAt: 0, stale: true, staleMarks: 0, generation: 0, inflight: null, resets: 0, confirmed: 0 }
 
 const listeners = new Set<() => void>()
 function notify(): void {
@@ -180,11 +185,11 @@ async function revalidate(scope: ActorReadScope, mark: number): Promise<boolean>
     if (!answer || answer.format !== INDEX_FORMAT || !buckets.includes(answer.page)) continue
     if (answer.unchanged) {
       const kept = held.get(answer.page)
-      if (kept) next.set(answer.page, kept)
+      if (kept) next.set(answer.page, { ...kept, groupRows: answer.groupRows })
       continue
     }
     if (!Array.isArray(answer.rows)) continue
-    next.set(answer.page, { page: answer.page, hash: answer.hash, rows: answer.rows })
+    next.set(answer.page, { page: answer.page, hash: answer.hash, rows: answer.rows, groupRows: answer.groupRows })
     changed = true
   }
   if (next.size !== held.size || [...held.keys()].some((page) => !next.has(page))) changed = true
@@ -217,6 +222,7 @@ async function load(force: boolean): Promise<void> {
     const changed = await revalidate(scope, mark)
     if (!current()) return
     state.checkedAt = Date.now()
+    state.confirmed += 1
     if (state.staleMarks === staleMarksAtStart) state.stale = false
     if (changed || !state.index) {
       const index = await buildIndex(state.pages)
@@ -252,6 +258,21 @@ async function loadAndCatchUp(force: boolean): Promise<void> {
   const marksAtStart = state.staleMarks
   await load(force)
   if (state.stale && state.staleMarks !== marksAtStart && state.index) await load(false)
+}
+
+/**
+ * The name and barcode of every active product that is not a group header, by id, as the server has them at this call (it asks, by hash). Null when
+ * this account, this Worker or this moment cannot say: the caller then asks the Worker to compare the products.
+ */
+export async function readCurrentProductNames(): Promise<Array<{ id: number; name: string; barcode: string }> | null> {
+  // A load that already runs may have begun before the change this caller wants to see.
+  if (state.inflight) await state.inflight
+  const before = state.confirmed
+  await ensureProductSearchIndex(true)
+  const pages = [...state.pages.values()]
+  if (state.confirmed === before || state.status !== 'ready' || pages.some((page) => !Array.isArray(page.groupRows))) return null
+  const headers = new Set(pages.flatMap((page) => page.groupRows ?? []))
+  return pages.flatMap((page) => page.rows.filter(([id]) => !headers.has(id)).map(([id, name, , , barcode]) => ({ id, name, barcode }))).sort((a, b) => a.id - b.id)
 }
 
 export function markProductSearchIndexStale(): void {

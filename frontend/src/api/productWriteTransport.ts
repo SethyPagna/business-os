@@ -1,6 +1,7 @@
 import { readMergeCostQuotation, type MergeCostQuotation, type MergeCostPreviewPlan, type MergeCostReview } from '../utils/mergeCostPreview.ts'
 export type { MergeCostAuthority, MergeCostQuotation, MergeCostPreviewPlan, MergeCostReview } from '../utils/mergeCostPreview.ts'
 import { apiFetch, cacheInvalidate, route } from './http.ts'
+import { readConflictGroups } from './productConflictGroups.ts'
 import { ensureClientRequestId } from './requestIds.ts'
 import { getClientDeviceInfo } from '../utils/deviceInfo.ts'
 import { captureActorReadScope, assertActorReadScope, assertActorWriteIdentity } from './actorReadScope.ts'
@@ -416,8 +417,9 @@ export function previewMergeDuplicateProducts(options: { signal?: AbortSignal; s
 // same real barcode with differing details, or same display name with
 // different barcodes). The sweep and dismiss mirror the contacts
 // Possible Duplicates panel; the merge is a one-pair fold where the
-// REVIEWER picked the keeper, so both ids ride in the payload. Without `ids` the
-// GET reads the whole catalogue: the review tab, and Keep both on a list row.
+// REVIEWER picked the keeper, so both ids ride in the payload. Without `ids`, every
+// group (the review tab, and Keep both on a list row): this page makes the groups,
+// and the Worker compares the whole catalogue only when the page cannot.
 // With `ids` it answers the same-barcode groups of those products by index
 // seeks: the marks on the rows the Products list shows. Always read from the
 // server; the two writes go through route() like every other real mutation.
@@ -425,7 +427,8 @@ export function getPossiblySameProducts(options: { ids?: readonly number[] } = {
   const suffix = options.ids ? `?ids=${options.ids.join(',')}` : ''
   return route(
     `products:possibleDuplicates${suffix}`,
-    (signal?: AbortSignal) => apiFetch('GET', `/api/products/possible-duplicates${suffix}`, undefined, undefined, signal ? { signal } : undefined),
+    async (signal?: AbortSignal) => (options.ids ? null : await readConflictGroups(signal))
+      ?? apiFetch('GET', `/api/products/possible-duplicates${suffix}`, undefined, undefined, signal ? { signal } : undefined),
     null,
     { raceLocalFallback: false, bypassCache: true },
   )
