@@ -164,7 +164,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
       {refund?.inRiel ? <button type="button" className="btn-secondary mt-2 min-h-9 px-3 py-1 text-xs" disabled={saving} onClick={refund.inRiel.onClick}>{refund.inRiel.text}</button> : null}
       {refund ? (
         <dl className="mt-3 grid gap-1 rounded-lg bg-white/80 p-3 text-xs dark:bg-gray-900/40">
-          {refund.loweredUsd > 0 ? <div className="flex items-center justify-between gap-3"><dt>{translate('debt_lowered', 'Debt lowered', 'បំណុលដែលបានកាត់')}</dt><dd className="text-right font-semibold">{fmtUSD(refund.loweredUsd)}</dd></div> : null}
+          {refund.loweredUsd > 0 ? <div className="flex items-center justify-between gap-3"><dt>{translate('debt_lowered', 'Debt lowered', 'បានបន្ថយប្រាក់ជំពាក់')}</dt><dd className="text-right font-semibold">{fmtUSD(refund.loweredUsd)}</dd></div> : null}
           <div className="flex items-center justify-between gap-3"><dt>{translate('refund_to_pay_back', 'To pay back', 'ត្រូវសងវិញ')}</dt><dd className="text-right font-semibold">{fmtUSD(totalUsd)}</dd></div>
           <div data-refund-balance={refund.balance.wrong ? 'wrong' : 'ok'} role="status" className="flex items-center justify-between gap-3"><dt>{refund.balance.label}</dt><dd className={`text-right font-semibold ${refund.balance.wrong ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'}`}>{refund.balance.text}</dd></div>
         </dl>
