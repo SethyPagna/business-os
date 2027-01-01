@@ -634,9 +634,14 @@ test.describe('Count tasks', () => {
     expect(text.indexOf(EN.inventory_check_task_recount_group), 'groups in order').toBeLessThan(text.indexOf(EN.inventory_check_task_nolot_group))
     await shot(page, 'p4-set-units-review', testInfo)
     await confirm(page, EN.inventory_check_set)
+    // Product 14 has its reason and is set at once. Product 11 goes up in all and its count says nothing about why: Set asks, and sends it only with the note.
+    await expect(dialog(page)).toContainText(EN.inventory_check_reason_required)
+    expect(world.sets.map(body => body.productId), 'product 11 waits for its note').toEqual([14])
+    await dialog(page).getByRole('textbox').fill('Found on the top shelf')
+    await confirm(page, EN.inventory_check_set)
     await expect.poll(() => world.sets.length).toBe(2)
     expect(sentFigures(world)).toEqual([
-      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, lots: [{ batchId: 31, quantity: 4, expectedLotQuantity: 6 }, { batchId: 32, quantity: 9, expectedLotQuantity: 3 }], expectedBranchQuantity: 9, reason: EN.inventory_check_fix_stock_reason },
+      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, lots: [{ batchId: 31, quantity: 4, expectedLotQuantity: 6 }, { batchId: 32, quantity: 9, expectedLotQuantity: 3 }], expectedBranchQuantity: 9, reason: `${EN.inventory_check_fix_stock_reason}: Found on the top shelf` },
       { type: 'set', setScope: 'branch', productId: 14, branchId: 1, batchId: 914, quantity: 2, expectedBranchQuantity: 8, stock_reason: 'Broken', reason: `${EN.inventory_check_fix_stock_reason}: Box crushed` }])
     const ids = world.sets.map(body => body.client_request_id)
     expect(ids.every(id => typeof id === 'string' && id.length >= 8), 'each request has its id').toBe(true)

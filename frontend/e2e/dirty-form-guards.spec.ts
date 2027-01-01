@@ -696,7 +696,6 @@ for (const lang of LANGS) {
 
   test.describe(`Settings [${lang}]`, () => {
     test('leaving with an unsaved edit raises the navigation guard', async ({ page, context }) => {
-      test.fail(!RAW, 'Settings keeps its dirty flag in a private ref (formDirtyRef) and never calls registerDirtyWork: no guard on navigation, no beforeunload prompt, no sidebar dot (utils-settings/Settings.tsx:585)')
       const api = await startSession(page, context, lang)
       await chromeTo(page, lang, settingsDest)
       await settingsField(page).fill(typed)
@@ -705,14 +704,22 @@ for (const lang of LANGS) {
       await expect(navGuard(page, lang)).toBeVisible({ timeout: QUICK_MS })
     })
 
-    test('leaving and coming back finds the text still there, and nothing was sent', async ({ page, context }) => {
+    test('Stay keeps the text, Discard & Leave leaves, and nothing was sent', async ({ page, context }) => {
       const api = await startSession(page, context, lang)
       await chromeTo(page, lang, settingsDest)
       await settingsField(page).fill(typed)
       api.recording = true
       await chromeTo(page, lang, away)
-      await chromeTo(page, lang, settingsDest)
-      await expect(settingsField(page), 'the page stays mounted, so the unsaved edit survives a round trip').toHaveValue(typed)
+      const guard = navGuard(page, lang)
+      await expect(guard).toBeVisible({ timeout: QUICK_MS })
+      await guard.getByRole('button', { name: say(lang, 'stay_here', 'Stay'), exact: true }).click()
+      await expect(guard).toHaveCount(0)
+      await expect(settingsField(page), 'Stay keeps the page and the text').toHaveValue(typed)
+      // On a phone the page menu is still open after Stay, so its tile is pressed at once; its button would close it.
+      if (isPhone(page)) await page.locator(`#mobile-nav-layer [data-bos-nav-id="${away.nav}"]`).click()
+      else await chromeTo(page, lang, away)
+      await guard.getByRole('button', { name: say(lang, 'discard_and_leave', 'Discard & Leave'), exact: true }).click()
+      await expect(settingsField(page), 'Discard & Leave leaves the page').toBeHidden()
       expect(api.writes).toEqual([])
     })
   })
