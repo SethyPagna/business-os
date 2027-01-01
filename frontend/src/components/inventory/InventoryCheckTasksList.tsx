@@ -207,7 +207,7 @@ function CountRow({ count, t, busy, branch, onOpen, onApprove, onRecount, open }
         <span className="inline-flex shrink-0 items-center gap-1 roomy:w-24" data-task-progress>
           {progress ? <><ProgressRing figure={false} progress={progress} t={t} /><span className="tabular-nums">{checked}/{progress.total}</span></> : null}
         </span>
-        <span className="shrink-0 roomy:w-24" data-task-issued title={fmtDateTime24(count.started_at)}><span className="roomy:hidden">{fmtDate(count.started_at)}</span><span className="hidden roomy:inline">{wideDateTime(count.started_at)}</span></span>
+        <span className="shrink-0 roomy:w-28" data-task-issued title={fmtDateTime24(count.started_at)}><span className="roomy:hidden">{fmtDate(count.started_at)}</span><span className="hidden roomy:inline">{wideDateTime(count.started_at)}</span></span>
         {count.creator_name ? <TaskPicker name={count.creator_name} mine={false} t={t} className="roomy:w-40 roomy:shrink-0" /> : <span aria-hidden="true" className="hidden roomy:block roomy:w-40 roomy:shrink-0" />}
       </div>
     </div>
@@ -285,8 +285,8 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
               {task.removed > 0 ? <span data-task-removed aria-hidden="true" className="tabular-nums text-amber-800 dark:text-amber-200">−{task.removed}</span> : null}
             </span>
             {task.status === 'closed' && task.closed_at
-              ? <span className="shrink-0 text-gray-500 roomy:w-24" data-task-closed title={`${label(t, 'shift_status_closed', 'Closed')} ${fmtDateTime24(task.closed_at)}`}><span className="roomy:hidden">{fmtDate(task.closed_at)}</span><span className="hidden roomy:inline">{wideDateTime(task.closed_at)}</span></span>
-              : <span className="shrink-0 roomy:w-24" data-task-issued title={fmtDateTime24(task.issued_at)}><span className="roomy:hidden">{fmtDate(task.issued_at)}</span><span className="hidden roomy:inline">{wideDateTime(task.issued_at)}</span></span>}
+              ? <span className="shrink-0 text-gray-500 roomy:w-28" data-task-closed title={`${label(t, 'shift_status_closed', 'Closed')} ${fmtDateTime24(task.closed_at)}`}><span className="roomy:hidden">{fmtDate(task.closed_at)}</span><span className="hidden roomy:inline">{wideDateTime(task.closed_at)}</span></span>
+              : <span className="shrink-0 roomy:w-28" data-task-issued title={fmtDateTime24(task.issued_at)}><span className="roomy:hidden">{fmtDate(task.issued_at)}</span><span className="hidden roomy:inline">{wideDateTime(task.issued_at)}</span></span>}
             {task.picked_up_by ? <TaskPicker name={task.picked_up_by} mine={task.mine} t={t} className="roomy:w-40 roomy:shrink-0" /> : <span aria-hidden="true" className="hidden roomy:block roomy:w-40 roomy:shrink-0" />}
           </div>
         </div>

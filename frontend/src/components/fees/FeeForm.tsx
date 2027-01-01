@@ -16,6 +16,7 @@ import { parseServerTimestampMs } from '../../utils/formatters.ts'
 import AppSelect from '../shared/AppSelect.tsx'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import SearchInput from '../shared/SearchInput.tsx'
+import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import DateEntryInput from '../shared/DateEntryInput.tsx'
 import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { nativeChangeAmounts, roundMoney2 } from '../../utils/moneyPrecision.ts'
@@ -331,7 +332,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
     let cancelled = false
     getFeeLabels()
       .then((result) => { if (!cancelled && Array.isArray(result?.labels)) setSavedLabels(result.labels) })
-      .catch(() => { /* datalist just keeps the page-derived seed */ })
+      .catch(() => { /* the label list just keeps the page-derived seed */ })
     getFeeTypes()
       .then((result) => { if (!cancelled && Array.isArray(result?.types)) setFeeTypes(result.types) })
       .catch(() => { /* the picker keeps the built-in types */ })
@@ -600,26 +601,29 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
           <label htmlFor="fee-label" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
             {t('fee_label') || 'Label'}
           </label>
-          <input
+          <SuggestionTextInput
             id="fee-label"
-            className={`input ${refusalAt('label') ? INVALID_INPUT_CLASS : ''}`}
-            aria-invalid={refusalAt('label') ? true : undefined}
-            list="fee-label-suggestions"
+            inputClassName={`input w-full ${refusalAt('label') ? INVALID_INPUT_CLASS : ''}`}
+            ariaLabel={t('fee_label') || 'Label'}
             value={form.label}
-            onChange={(event) => {
+            options={savedLabels?.length ? savedLabels.map((s) => s.label) : labelSuggestions}
+            onChange={(typed) => {
               // Clamp live to the shared label cap, and when the text lands
               // exactly on a saved label, adopt that label's dominant fee
               // type -- picking "Grab" from the list should not leave the
               // type sitting on whatever the previous entry used (real rows
               // were saved as 'expense' with delivery-company labels).
-              const next = clampFeeLabel(event.target.value)
+              const next = clampFeeLabel(typed)
               const match = savedLabels?.find((s) => s.label.toLowerCase() === next.trim().toLowerCase())
               const adopted = match && feeTypeIsChoosable(feeTypes, match.fee_type) ? match.fee_type : null
               setForm((prev) => ({ ...prev, label: next, fee_type: adopted ?? prev.fee_type }))
             }}
             placeholder={t('fee_label_placeholder') || 'e.g. Delivery charge, Staff salary'}
-            maxLength={FEE_LABEL_MAX_CHARS}
-            title={t('fee_label_limit_hint') || `Short reusable tag — up to ${FEE_LABEL_MAX_WORDS} words. Details go in Notes.`}
+            inputProps={{
+              'aria-invalid': refusalAt('label') ? true : undefined,
+              maxLength: FEE_LABEL_MAX_CHARS,
+              title: t('fee_label_limit_hint') || `Short reusable tag — up to ${FEE_LABEL_MAX_WORDS} words. Details go in Notes.`,
+            }}
           />
           {feeLabelWordCount(form.label) >= FEE_LABEL_MAX_WORDS - 1 ? (
             <p className="mt-0.5 text-right text-[11px] text-gray-400">
@@ -627,12 +631,6 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
             </p>
           ) : null}
           {refusalAt('label') ? <p className="ui-error-field mt-1" role="alert" data-fee-label-error><Sentences text={refusalAt('label')} /></p> : null}
-          <datalist id="fee-label-suggestions">
-            {(savedLabels?.length
-              ? savedLabels.map((s) => s.label)
-              : labelSuggestions
-            ).map((label) => <option key={label} value={label} />)}
-          </datalist>
         </div>
       </div>
 

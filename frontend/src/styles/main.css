@@ -1823,6 +1823,24 @@ body[data-density='spacious'] th, body[data-density='spacious'] td { padding-top
   mask-image: linear-gradient(to right, transparent 0, #000 var(--chip-rail-fade), #000 calc(100% - var(--chip-rail-fade)), transparent 100%);
 }
 @media (pointer: coarse) { :where(.chip-rail) { --chip-rail-h: 2.5rem; } }
+/* A field with choices (shared/SuggestionTextInput, ContactPicker) and its arrow. The arrow is a 44px button over the
+   field's right end. Under 16px an iPhone zooms the page when the field is tapped. */
+.suggest-input[data-arrow] { padding-right: 2rem !important; }
+.suggest-input[data-arrow='2'] { padding-right: 3.5rem !important; }
+.suggest-arrow {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  display: flex;
+  width: 2.75rem;
+  height: 2.75rem;
+  transform: translateY(-50%);
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 0.5rem;
+  color: #6b7280;
+}
+@media (pointer: coarse) { .suggest-input { min-height: 2.75rem !important; font-size: 16px !important; } }
 /* Small icon buttons (h-5..h-7) keep their visible size and gain an invisible hit area on touch screens: 36px tall and
    4px wider, so neighbours and labels stay clear. A button in a tight cluster narrows it with --hit-x / --hit-y. */
 @media (pointer: coarse) {

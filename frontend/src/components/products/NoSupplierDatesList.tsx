@@ -35,7 +35,12 @@ export default function NoSupplierDatesList({ t, notify, onPreviewProduct, refre
     try {
       const page = await getNoSupplierDates(after ? { after } : {})
       if (mine !== round.current) return
-      setList((current) => ({ items: after ? [...current.items, ...page.items] : page.items, next: page.next, status: 'ready' }))
+      // A date sold out between two pages moves behind those with pieces left and is answered again: it stays where it is listed.
+      setList((current) => {
+        const listed = new Set(after ? current.items.map((row) => row.id) : [])
+        const fresh = page.items.filter((row) => !listed.has(row.id))
+        return { items: after ? [...current.items, ...fresh] : fresh, next: page.next, status: 'ready' }
+      })
     } catch {
       if (mine === round.current) setList((current) => ({ ...current, status: 'failed' }))
     }

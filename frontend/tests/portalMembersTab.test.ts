@@ -3,7 +3,8 @@
 // Run: node tests/portalMembersTab.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createHarness, type MountedSurface } from './mountedComponentHarness.ts'
+import { act } from 'react'
+import { advanceSourceTimers, createHarness, installSteppedClock, type MountedSurface } from './mountedComponentHarness.ts'
 import { getHubDestinations } from '../src/components/shared/hubNavigation.ts'
 
 const pack = (language: string) => JSON.parse(readFileSync(new URL(`../src/lang/${language}.json`, import.meta.url), 'utf8')) as Record<string, string>
@@ -242,6 +243,30 @@ await check('the editor: not an administrator, no panel and no question to the W
   assert.equal(words(panel).trim(), '')
   assert.equal(panel.asked(), 0)
   await panel.unmount()
+})
+
+await check('the editor: the waiting for a try ends on the Worker\'s last word, or when the try runs out, and then asks no more', async () => {
+  for (const ending of ['done', 'ran out']) {
+    let reads = 0
+    const proof = { tried: true, switch: null, step: null as string | null }
+    const panel = await openPanel({ status: { state: 'connected', bot: 'example_test_bot', since: '2026-12-28T03:00:00.000Z' }, proof })
+    const opened = () => panel.findAll((node) => node.tagName === 'A' && String(node.getAttribute('href')).startsWith('https://t.me/')).length
+    Object.defineProperty(proof, 'tried', { get: () => { reads += 1; return true }, configurable: true })
+    await panel.click(panel.button(PACKS.en.tg_signin_try))
+    assert.equal(opened(), 1, 'waiting')
+    const clock = installSteppedClock()
+    try {
+      if (ending === 'done') proof.step = 'done'
+      await act(async () => { await advanceSourceTimers(ending === 'done' ? 3_000 : 903_000, clock) })
+      await panel.settle()
+      assert.equal(opened(), 0, `${ending}: the waiting is over`)
+      const after = reads
+      assert.ok(after > 0, 'control: the try was read while waiting')
+      await act(async () => { await advanceSourceTimers(60_000, clock) })
+      assert.equal(reads, after, `${ending}: nothing asks any more`)
+    } finally { clock.restore() }
+    await panel.unmount()
+  }
 })
 
 await harness.close()

@@ -46,6 +46,7 @@ import ProductNameRail from '../shared/ProductNameRail'
 // N13: a receipt id is never truncated -- it is shown in full and copied in
 // one tap, through the same component the Sale and Return detail modals use.
 import CopyableId from '../shared/CopyableId.tsx'
+import SavedReasonInput from '../inventory/SavedReasonInput.tsx'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
@@ -1477,6 +1478,8 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
                   {detailCanRevert && confirmRevert ? (
                     <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-xs">
                       <span className="w-full min-w-0 break-words text-gray-500 dark:text-gray-400">{revertScopeText}</span>
+                      {/* A Set's damaged changes are records of their own, which this Undo does not take back. */}
+                      {revertPreview?.kind === 'stock_set' ? <span data-revert-damaged-kept="true" className="w-full min-w-0 break-words text-gray-500 dark:text-gray-400">{tr(t, 'stock_revert_damaged_kept', 'Damaged pieces are not changed.')}</span> : null}
                       {revertPreview?.effect ? (
                         <span data-revert-effect="true" className="w-full min-w-0 break-words font-semibold text-gray-700 dark:text-gray-200">
                           {revertEffectLine(revertPreview.effect, (key, fallback) => tr(t, key, fallback), fmtDate)}
@@ -1552,13 +1555,17 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2 dark:border-gray-800">
-                  <input
+                  <SavedReasonInput
+                    type="adjust"
+                    id="stock-change-edit-reason"
                     autoFocus
                     value={editingReason}
-                    onChange={(event) => setEditingReason(event.target.value)}
-                    className="input min-w-[10rem] flex-1 text-sm"
+                    onChange={setEditingReason}
+                    className="min-w-[10rem] flex-1"
+                    inputClassName="input w-full text-sm"
+                    ariaLabel={tr(t, 'reason', 'Reason')}
                     placeholder={tr(t, 'reason', 'Reason')}
-                    onKeyDown={(event) => { if (event.key === 'Enter') saveReason() }}
+                    inputProps={{ onKeyDown: (event) => { if (event.key === 'Enter') saveReason() } }}
                   />
                   <button type="button" disabled={rowBusy} onClick={saveReason} className="btn-primary px-3 text-sm disabled:opacity-50">{tr(t, 'save', 'Save')}</button>
                   <button type="button" disabled={rowBusy} onClick={() => setEditingReason(null)} className="btn-secondary px-3 text-sm disabled:opacity-50">{tr(t, 'cancel', 'Cancel')}</button>

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+const FIRST_FOCUS = FOCUSABLE.replace('button:not([disabled])', 'button:not([disabled]):not([data-info-hint])')
 
 // Stacked dialogs answer the keyboard one at a time: only the newest one reacts.
 type DialogEntry = { panel: HTMLElement | null; previousFocus: HTMLElement | null; parent: DialogEntry | null }
@@ -14,7 +15,9 @@ function available(element: HTMLElement | null): element is HTMLElement {
 function preferredFocus(panel: HTMLElement | null): HTMLElement | null {
   const content = panel?.querySelector<HTMLElement>('[role="region"][tabindex="0"]')
   const named = content && (content.getAttribute('aria-label')?.trim() || content.getAttribute('aria-labelledby')?.trim())
-  return named && available(content) ? content : panel?.querySelector<HTMLElement>(FOCUSABLE) ?? panel
+  if (named && available(content)) return content
+  // A hint opens when it is focused, so a window that started on its "i" opened with the hint over it, and that hint took the first Escape.
+  return panel?.querySelector<HTMLElement>(FIRST_FOCUS) ?? panel?.querySelector<HTMLElement>(FOCUSABLE) ?? panel
 }
 
 /** An open select or "..." list owns Escape: it closes itself, the window beneath stays. */

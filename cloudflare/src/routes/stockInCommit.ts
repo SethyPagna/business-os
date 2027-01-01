@@ -112,12 +112,12 @@ async function runLine(c: InventoryContext, line: StockInCommitLine): Promise<St
       const action = line.body.action
       if (action !== 'dispose' && action !== 'restore') return { ok: false, key: line.key, error: 'Unknown held stock action' }
       const { action: _, ...body } = line.body
-      const res = await runTaggedLotActionBody(c, action, body)
+      const res = await runTaggedLotActionBody(c, action, body, true)
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
       if (res.status >= 200 && res.status < 300) return { ok: true, key: line.key, ...json }
       return { ok: false, key: line.key, error: String(json.error || 'Failed to change held stock'), code: json.code ?? null, ...lineRedirect(json) }
     }
-    const res = await runAdjustAction(c, line.body)
+    const res = await runAdjustAction(c, line.body, String(line.key ?? '').includes('#held'))
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
     if (res.status >= 200 && res.status < 300) return { ok: true, key: line.key, ...json }
     return { ok: false, key: line.key, error: String(json.error || 'Failed to adjust stock'), code: json.code ?? null, ...lineRedirect(json) }

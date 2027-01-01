@@ -12,6 +12,7 @@ import { isProductSearchTooShort } from '../src/api/productSearchIndex.ts'
 import { createSalesReloadCoalescer } from '../src/components/sales/salesReloadCoalescer.ts'
 import { NO_SALES_FOUND, searchedTotals } from '../src/components/sales/searchedTotals.ts'
 import { activeSalesFocusId } from '../src/components/sales/salesFocus.ts'
+import { pausedUntilOf } from '../src/api/readBudgetShed.ts'
 
 const read = (rel: string) => readFileSync(new URL('../src/' + rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const source = read('components/sales/Sales.tsx')
@@ -119,7 +120,7 @@ function harness(statsApi?: (params: any, options?: any) => Promise<unknown>, op
   ))
   const fireReload = () => { for (const [id, callback] of [...reloadTimers]) { reloadTimers.delete(id); callback() } }
   const useSearchedTotals = (search: any) => { const kept = h.api.useRef(null), { found, ...answer } = searchedTotals(kept.current, search); kept.current = found; return answer }
-  const helpers = { useSearchedTotals, NO_SALES_FOUND, activeSalesFocusId, isProductSearchTooShort, beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, requireSalesStatsResult,
+  const helpers = { pausedUntilOf, useSearchedTotals,NO_SALES_FOUND, activeSalesFocusId, isProductSearchTooShort, beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, requireSalesStatsResult,
     captureActorReadScope: scopes.captureActorReadScope, isActorReadScopeCurrent: scopes.isActorReadScopeCurrent, assertActorReadScope: scopes.assertActorReadScope,
     clampPage: clampPageNumber, clearLoadWatchdog() {}, withLoaderTimeout: (fn: () => unknown) => fn(), SALES_LIST_REQUEST_TIMEOUT_MS: 8000,
     normalizeSaleRows: (value: unknown) => Array.isArray(value) ? value : [], getErrorMessage: (e: any) => e.message,

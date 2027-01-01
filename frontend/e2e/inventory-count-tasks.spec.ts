@@ -307,8 +307,9 @@ test.describe('Count tasks', () => {
     await openSection(page)
     await expect(taskRow(page).locator('[data-task-waiting]')).toBeVisible({ timeout: 30_000 })
     const sheet = await openSheet(page)
-    await expect(sheet.locator('[data-task-detail-row="created_by"]')).toContainText('@boss')
-    await expect(sheet.locator('[data-task-detail-row="picked_up"]')).toContainText('@sok')
+    await expect(sheet.locator('[data-task-detail-row="created_by"]')).toContainText('boss')
+    await expect(sheet.locator('[data-task-detail-row="picked_up"]')).toContainText('sok')
+    await expect(sheet.locator('[data-task-detail-row]').filter({ hasText: '@' })).toHaveCount(0)
     await expect(dialog(page).locator('[data-task-waiting]')).toHaveText(EN.inventory_check_task_waiting)
     await sheet.locator('[data-task-action="history"]').click()
     await expect(sheet.locator('[data-task-event="issued"]')).toBeVisible()
@@ -401,7 +402,7 @@ test.describe('Count tasks', () => {
     await openSection(admin.page, 'tasks')
     const sheet = await openSheet(admin.page, 't-6')
     await expect(sheet.locator('[data-task-detail-row="closed"]')).toContainText(EN.inventory_check_task_closed_unapproved)
-    await expect(sheet.locator('[data-task-detail-row="closed"]')).toContainText('@dara')
+    await expect(sheet.locator('[data-task-detail-row="closed"]')).toContainText('· dara ·')
     await sheet.locator('[data-task-action="history"]').click()
     await expect(sheet.locator('[data-task-event="closed_without_approval"]')).toBeVisible()
     await expect(sheet).not.toContainText(EN.inventory_check_task_approved_by.replace('{name}', ''))
@@ -480,7 +481,8 @@ test.describe('Count tasks', () => {
       else expect(await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 }), 'the first 12 characters of the title show').toBe(true)
       if (width >= 1280 && language === 'en') {
         const cell = row.locator('[data-task-picker]')
-        await expect(cell).toContainText('@sokvannak1')
+        await expect(cell).toContainText('sokvannak1')
+        await expect(cell).not.toContainText('@')
         expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth), 'a 10-character name is not cut').toBe(true)
       }
       const boxes: Array<{ x: number; y: number; width: number; height: number }> = []
@@ -634,9 +636,14 @@ test.describe('Count tasks', () => {
     expect(text.indexOf(EN.inventory_check_task_recount_group), 'groups in order').toBeLessThan(text.indexOf(EN.inventory_check_task_nolot_group))
     await shot(page, 'p4-set-units-review', testInfo)
     await confirm(page, EN.inventory_check_set)
+    // Product 14 has its reason and is set at once. Product 11 goes up in all and its count says nothing about why: Set asks, and sends it only with the note.
+    await expect(dialog(page)).toContainText(EN.inventory_check_reason_required)
+    expect(world.sets.map(body => body.productId), 'product 11 waits for its note').toEqual([14])
+    await dialog(page).getByRole('textbox').fill('Found on the top shelf')
+    await confirm(page, EN.inventory_check_set)
     await expect.poll(() => world.sets.length).toBe(2)
     expect(sentFigures(world)).toEqual([
-      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, lots: [{ batchId: 31, quantity: 4, expectedLotQuantity: 6 }, { batchId: 32, quantity: 9, expectedLotQuantity: 3 }], expectedBranchQuantity: 9, reason: EN.inventory_check_fix_stock_reason },
+      { type: 'set', setScope: 'lot', productId: 11, branchId: 1, lots: [{ batchId: 31, quantity: 4, expectedLotQuantity: 6 }, { batchId: 32, quantity: 9, expectedLotQuantity: 3 }], expectedBranchQuantity: 9, reason: `${EN.inventory_check_fix_stock_reason}: Found on the top shelf` },
       { type: 'set', setScope: 'branch', productId: 14, branchId: 1, batchId: 914, quantity: 2, expectedBranchQuantity: 8, stock_reason: 'Broken', reason: `${EN.inventory_check_fix_stock_reason}: Box crushed` }])
     const ids = world.sets.map(body => body.client_request_id)
     expect(ids.every(id => typeof id === 'string' && id.length >= 8), 'each request has its id').toBe(true)

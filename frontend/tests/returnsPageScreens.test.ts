@@ -366,9 +366,12 @@ async function searchReplacement(index: 'loading' | 'ready', query: string): Pro
   })
   await surface.waitFor(() => surface.findAll((node) => node.getAttribute('role') === 'option').length === 1, 'the receipt')
   await surface.click(surface.find((node) => node.getAttribute('role') === 'option', 'the receipt').querySelector('button')!)
+  // The sale's lines and the search box come after the pick: wait for the box, then for the search it sends.
+  await surface.waitFor(() => surface.findAll((node) => node.getAttribute('aria-label') === en.replacement_product_search).length > 0, 'the replacement search')
   const box = surface.find((node) => node.getAttribute('aria-label') === en.replacement_product_search, 'the replacement search')
   await surface.type(box, query)
   await surface.call(surface.find((node) => node.getAttribute('aria-label') === en.replacement_product_search, 'the replacement search'), 'onKeyDown', [{ key: 'Enter', preventDefault() {} }])
+  await surface.waitFor(() => asked.length > 0, 'the replacement search request')
   await surface.unmount()
   assert.equal(asked.length, 1)
   return asked[0]

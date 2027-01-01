@@ -61,7 +61,6 @@ export const SYNC = {
 
 export const LAYOUT = {
   POS_BREAKPOINT: 'md',
-  AUTOCOMPLETE_MAX_RESULTS: 6,
   MAX_CONCURRENT_ORDERS: 6,
 } as const
 

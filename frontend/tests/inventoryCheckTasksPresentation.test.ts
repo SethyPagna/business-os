@@ -232,7 +232,7 @@ assert.ok(/<label className="inline-flex h-11 w-11 shrink-0 cursor-pointer items
 // ---- the board row starts its one-line layout at xl, where its columns fit ----
 const layout = board.replace(/lg:(h|min-h|w)-1\d/g, '')
 assert.ok(!/\blg:(w-|flex-nowrap|contents|order-|ml-0|shrink-0|block|text-xs)/.test(layout), 'no column or wrap rule of the board row starts at lg')
-assert.ok(/roomy:contents/.test(board) && /shrink-0 roomy:w-24" data-task-issued/.test(board) && !/roomy:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
+assert.ok(/roomy:contents/.test(board) && /shrink-0 roomy:w-28" data-task-issued/.test(board) && !/roomy:flex-nowrap/.test(board), 'the row is one line from xl when it fits and wraps when it does not')
 
 // ---- the copy: same placeholders in both packs, nothing English in Khmer, the review's own wording ----
 const en = pack('en'), km = pack('km')

@@ -121,10 +121,19 @@ test('Clicking a name shows only that person\'s shifts, and Back returns to the 
   await expect(dialog).toContainText('S-DONE-C')
   await expect(dialog).not.toContainText('S-OPEN-A')
   await dialog.getByRole('button').filter({ hasText: 'S-DONE-C' }).first().click()
-  await expect(dialog.getByRole('button', { name: en.back, exact: true }).first()).toBeVisible()
-  await dialog.getByRole('button', { name: en.back, exact: true }).first().click()
-  await expect(dialog.getByRole('heading', { name: 'Cashier C' })).toBeVisible()
-  await expect(dialog).toContainText('S-DONE-C')
+  if ((page.viewportSize()?.width ?? 0) >= 1024) {
+    // On a large screen the shift stands beside that person's list, which never left; the title names the shift.
+    await expect(dialog.getByRole('heading', { name: en.shift_amendments })).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: /S-DONE-C/ })).toBeVisible()
+    await expect(dialog.getByPlaceholder(en.shift_person_search_placeholder)).toBeVisible()
+    await dialog.getByRole('button', { name: en.back, exact: true }).first().click()
+    await expect(dialog.getByRole('button', { name: /^Cashier A/ })).toBeVisible()
+  } else {
+    await expect(dialog.getByRole('button', { name: en.back, exact: true }).first()).toBeVisible()
+    await dialog.getByRole('button', { name: en.back, exact: true }).first().click()
+    await expect(dialog.getByRole('heading', { name: 'Cashier C' })).toBeVisible()
+    await expect(dialog).toContainText('S-DONE-C')
+  }
   expect(health.pageErrors).toEqual([]); expect(health.consoleErrors).toEqual([])
 })
 

@@ -5886,6 +5886,7 @@
   "show_emojis_receipt_desc": "Toggle emoji icons in receipt (📞 🚚 🏷️ etc.)",
   "show_footer": "Show Footer",
   "show_less": "Show less",
+  "show_choices": "Show choices",
   "show_more": "Show more",
   "show_n_more": "Show {n} more",
   "search_results_shown": "{shown} of {total}",
@@ -9361,5 +9362,7 @@
   "review_answer": "Answer",
   "review_your_answer": "Your answer",
   "review_amount_hint": "To change the amount: Withdraw, then ask again.",
+  "stock_units_by_cost_editor": "Units are added by someone who can edit costs.",
+  "stock_revert_damaged_kept": "Damaged pieces are not changed.",
   "details_width": "Width of the details"
 }

@@ -1,6 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import Sentences from './Sentences.tsx'
+import FieldArrow from './FieldArrow.tsx'
 import { placeList, type ListPlacement } from './listPlacement.ts'
 import {
   buildSuggestionMatches,
@@ -33,8 +34,9 @@ import { SCAN_GUARD_PROPS } from '../../utils/scannerWedge.ts'
 //
 // Interaction contract (identical on every host):
 //  - free text is always allowed; suggestions never constrain what may be typed
-//  - the list opens on FOCUS as well as on typing, and an empty query lists
-//    everything -- discovering what exists is the whole point
+//  - the list opens on FOCUS, on a tap and from the arrow, and lists everything
+//    until something is typed (a filled field too), with the chosen one marked
+//  - an arrow stands at the right while there are choices (FieldArrow)
 //  - matching is case-insensitive substring over the value and the meta line
 //  - options are de-duplicated case-insensitively
 //  - the list stands on the page itself, over every window and button, under
@@ -67,8 +69,10 @@ export type SuggestionTextInputProps = {
   disabled?: boolean
   /** 'none' for lists the server already narrowed (see suggestionMatching). */
   filter?: SuggestionFilterMode
-  /** Rows shown before scrolling matters; defaults to 50. */
+  /** Most rows drawn; defaults to 200. */
   limit?: number
+  /** Anything else the host's input needs (aria-invalid, maxLength, onKeyDown...). */
+  inputProps?: InputHTMLAttributes<HTMLInputElement>
   /** Show a loading row while options are still being fetched. */
   loading?: boolean
   /** Called on first focus/typing so hosts can fetch options lazily. */
@@ -95,7 +99,8 @@ export default function SuggestionTextInput({
   inputClassName,
   disabled,
   filter = 'substring',
-  limit,
+  limit = 200,
+  inputProps,
   loading = false,
   onRequestOptions,
   emptyHint,
@@ -109,11 +114,19 @@ export default function SuggestionTextInput({
   const [cursor, setCursor] = useState(-1)
   const listId = `${id}-suggestions`
   const reactId = useId()
+  // The field's own text narrows the list only once it was typed since the list opened: opened from a filled field, everything is there.
+  const [typed, setTyped] = useState(false)
+  const [asked, setAsked] = useState(false)
 
   const matches = useMemo(
-    () => buildSuggestionMatches(options, value, { filter, limit }),
-    [options, value, filter, limit],
+    () => buildSuggestionMatches(options, typed ? value : '', { filter, limit }),
+    [options, typed, value, filter, limit],
   )
+  const hasChoices = useMemo(() => buildSuggestionMatches(options, '').length > 0, [options])
+  const showArrow = !disabled && (hasChoices || loading || Boolean(onRequestOptions && !asked))
+  const anySelected = matches.some((option) => option.selected)
+  const chosenText = value.trim().toLowerCase()
+  const isChosen = (option: SuggestionOption) => (anySelected ? Boolean(option.selected) : chosenText !== '' && option.value.toLowerCase() === chosenText)
 
   // A cursor left pointing past the end of a shrinking list would make Enter
   // do nothing (or, worse, take a row the operator is no longer looking at).
@@ -126,7 +139,24 @@ export default function SuggestionTextInput({
   // DROPS its rows on a sync event must be able to re-fetch on the next
   // focus. A once-per-mount guard here would leave that field permanently
   // empty until it was unmounted.
-  const requestOptions = () => { onRequestOptions?.() }
+  const requestOptions = () => { setAsked(true); onRequestOptions?.() }
+
+  const ownRef = useRef<HTMLInputElement | null>(null)
+  const setRefs = (node: HTMLInputElement | null) => {
+    ownRef.current = node
+    if (typeof inputRef === 'function') inputRef(node)
+    else if (inputRef) (inputRef as { current: HTMLInputElement | null }).current = node
+  }
+
+  const openList = () => {
+    if (!open) { setTyped(false); setCursor(-1); setOpen(true) }
+    requestOptions()
+  }
+  const toggleList = () => {
+    if (open) { setOpen(false); setCursor(-1); return }
+    ownRef.current?.focus()
+    openList()
+  }
 
   // When the last pick happened, so the click that closes a tap's own
   // mousedown->mouseup->click sequence does not pick the row a second time.
@@ -166,13 +196,26 @@ export default function SuggestionTextInput({
     }
   }, [listOpen, matches.length, place?.width])
 
+  // The highlighted row, or the chosen one when the list opens, is brought into the list's own view.
+  const marked = cursor >= 0 ? cursor : typed ? -1 : matches.findIndex(isChosen)
+  const placed = place !== null
+  useEffect(() => {
+    const list = listRef.current
+    const row = marked >= 0 ? document.getElementById(`${listId}-${reactId}-${marked}`) : null
+    if (!placed || !list || !row) return
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight
+  }, [marked, placed, listId, reactId])
+
   return (
     <div ref={fieldRef} className={`relative ${className || ''}`.trim()}>
       <input
+        {...inputProps}
         id={id}
         name={name}
-        ref={inputRef}
-        className={inputClassName || 'input min-h-11 w-full min-w-0'}
+        ref={setRefs}
+        className={`${inputClassName || 'input min-h-11 w-full min-w-0'} suggest-input`}
+        data-arrow={showArrow ? '' : undefined}
         value={value}
         disabled={disabled}
         autoFocus={autoFocus}
@@ -185,12 +228,15 @@ export default function SuggestionTextInput({
         aria-label={ariaLabel}
         placeholder={placeholder}
         autoComplete="off"
-        onFocus={() => { setOpen(true); requestOptions() }}
+        onFocus={openList}
+        // A field that keeps the focus after a pick opens again on the next tap.
+        onClick={openList}
         // Delayed so a pick that arrives through click (rather than the
         // mousedown fast path) still lands before the list unmounts.
         onBlur={() => window.setTimeout(() => { setOpen(false); setCursor(-1); onBlurCapture?.() }, 120)}
-        onChange={(event) => { onChange(event.target.value); setOpen(true); setCursor(-1); requestOptions() }}
+        onChange={(event) => { onChange(event.target.value); setTyped(true); setOpen(true); setCursor(-1); requestOptions() }}
         onKeyDown={(event) => {
+          if (!(event.key === 'Enter' && open && cursor >= 0 && matches[cursor])) inputProps?.onKeyDown?.(event)
           if (event.key === 'Escape') {
             if (open) { event.stopPropagation() }
             setOpen(false)
@@ -198,7 +244,7 @@ export default function SuggestionTextInput({
             return
           }
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            if (!open) { setOpen(true); requestOptions() }
+            if (!open) openList()
             if (!matches.length) return
             event.preventDefault()
             setCursor((current) => nextSuggestionIndex(current, matches.length, event.key === 'ArrowDown' ? 1 : -1))
@@ -212,12 +258,15 @@ export default function SuggestionTextInput({
           }
         }}
       />
+      {showArrow ? <FieldArrow open={listOpen} controls={listId} onToggle={toggleList} /> : null}
       {listOpen ? createPortal(
         <div
           ref={listRef}
           id={listId}
           role="listbox"
           aria-label={ariaLabel}
+          // Dragging the scrollbar or a gap must not take the focus from the field, which would close the list.
+          onMouseDown={(event) => event.preventDefault()}
           style={{ position: 'fixed', top: place?.top ?? 0, left: place?.left ?? 0, width: place?.width, maxHeight: place?.maxHeight ?? 224, zIndex: 10000, visibility: place ? undefined : 'hidden' }}
           className="overflow-y-auto overscroll-contain rounded-xl border border-gray-200 bg-white shadow-xl dark:border-zinc-600 dark:bg-zinc-800"
         >
@@ -234,6 +283,7 @@ export default function SuggestionTextInput({
               type="button"
               role="option"
               aria-selected={index === cursor}
+              aria-current={isChosen(option) ? 'true' : undefined}
               className={`flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm ${index === cursor ? 'bg-blue-50 dark:bg-blue-900/30' : 'hover:bg-blue-50 dark:hover:bg-blue-900/20'}`}
               // Mouse AND touch both arrive here: a tap's synthetic mousedown
               // is dispatched BEFORE the focus change that blurs the input, so
@@ -257,7 +307,7 @@ export default function SuggestionTextInput({
                   {option.meta ? <span className="block break-words text-[11px] text-gray-400">{option.meta}</span> : null}
                 </>}
               </span>
-              {option.selected ? <span className="shrink-0 text-xs text-blue-500">✓</span> : null}
+              {isChosen(option) ? <span className="shrink-0 text-xs text-blue-500">✓</span> : null}
             </button>
           ))}
         </div>,

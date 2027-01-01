@@ -91,6 +91,11 @@ const reasonNodes = (page: MountedSurface, text: string): MemoryNode[] => page.f
 const addNewCustomer = (page: MountedSurface): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && /Add New|បន្ថែមថ្មី/.test(node.textContent), 'the customer + Add New button')
 const quantityPlus = (page: MountedSurface): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === packs.en.increase_quantity, 'the cart quantity + button')
 const byId = (page: MountedSurface, id: string): MemoryNode => page.find((node) => node.getAttribute('id') === id, `#${id}`)
+// The dialog is its own chunk: on a busy machine the screen goes quiet before it has loaded, so the field is waited for.
+const openQuickAdd = async (page: MountedSurface) => {
+  await page.click(addNewCustomer(page))
+  await page.waitFor(() => page.findAll((node) => node.getAttribute('id') === 'pos-quick-customer-name').length === 1, 'the quick-add dialog')
+}
 const genderButton = (page: MountedSurface, label: string): MemoryNode => page.find((node) => node.getAttribute('role') === 'radio' && node.textContent.trim() === label, `the ${label} gender button`)
 const saveButton = (page: MountedSurface, language: 'en' | 'km'): MemoryNode => page.find((node) => node.tagName === 'BUTTON' && node.textContent.trim() === packs[language].save, 'the quick-add Save button')
 
@@ -193,7 +198,7 @@ try {
 
   await check('quick-add customer offline: Save is disabled beside the reason, a handler call notifies it and creates nothing; online it creates', async () => {
     const offline = await mountTill('en', { canWriteToServer: false })
-    await offline.page.click(addNewCustomer(offline.page))
+    await openQuickAdd(offline.page)
     await offline.page.type(byId(offline.page, 'pos-quick-customer-name'), 'Sok Dara')
     const save = saveButton(offline.page, 'en')
     assert.equal(propsOf(save).disabled, true)
@@ -205,7 +210,7 @@ try {
     mounted.length = 0
 
     const online = await mountTill('en')
-    await online.page.click(addNewCustomer(online.page))
+    await openQuickAdd(online.page)
     await online.page.type(byId(online.page, 'pos-quick-customer-name'), 'Sok Dara')
     assert.ok(!propsOf(saveButton(online.page, 'en')).disabled, 'live online')
     assert.equal(reasonNodes(online.page, packs.en.pos_saving_needs_connection).length, 0)
@@ -218,10 +223,10 @@ try {
   await check('quick-add customer gender: Enter and Save refuse without a tap, reopening clears the red frame, Not known sends the empty value', async () => {
     const till = await mountTill('en')
     const group = () => byId(till.page, 'pos-quick-customer-gender')
-    await till.page.click(addNewCustomer(till.page))
+    await openQuickAdd(till.page)
     await till.page.type(byId(till.page, 'pos-quick-customer-name'), 'Sok Dara')
     await till.page.call(byId(till.page, 'pos-quick-customer-name'), 'onKeyDown', [{ key: 'Enter', nativeEvent: {}, preventDefault: () => {} }])
-    assert.equal(till.customers.length, 0, 'nothing created without a gender')
+    assert.equal(till.customers.length, 0,'nothing created without a gender')
     assert.equal(propsOf(group())['aria-invalid'], true, 'red frame on the gender')
     assert.ok(till.page.text().includes(packs.en.gender_required))
     await till.page.click(saveButton(till.page, 'en'))
@@ -231,7 +236,7 @@ try {
     await till.page.click(cancel)
     const discard = till.page.findAll((node) => node.tagName === 'BUTTON' && node.textContent.trim() === packs.en.discard_changes)
     if (discard[0]) await till.page.click(discard[0])
-    await till.page.click(addNewCustomer(till.page))
+    await openQuickAdd(till.page)
     assert.ok(!propsOf(group())['aria-invalid'], 'no red frame on a fresh box')
 
     await till.page.type(byId(till.page, 'pos-quick-customer-name'), 'Sok Dara')

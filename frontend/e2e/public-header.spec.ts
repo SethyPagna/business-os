@@ -360,16 +360,20 @@ for (const viewport of VIEWPORTS) {
       const nameBox = await header.locator('h1').boundingBox()
       expect(nameBox!.width).toBeGreaterThan(90)
       if (viewport.width < 640) {
+        // Under 360 px Language and Theme go behind "More", so the shop name keeps its room.
+        await page.setViewportSize({ width: 359, height: viewport.height })
         await expect(header.locator('[data-portal-header-button="language"]')).toBeHidden()
         await expect(header.locator('[data-portal-header-button="theme"]')).toBeHidden()
+        expect((await header.locator('h1').boundingBox())!.width).toBeGreaterThan(90)
         await header.locator('[data-portal-header-button="more"]').click()
         await expect(page.getByRole('button', { name: /Language/ })).toBeVisible()
-        await page.getByRole('button', { name: /Theme/ }).click()
-      } else {
-        await expect(header.locator('[data-portal-header-button="language"]')).toBeVisible()
-        await expect(header.locator('[data-portal-header-button="more"]')).toBeHidden()
-        await header.locator('[data-portal-header-button="theme"]').click()
+        await expect(page.getByRole('button', { name: /Theme/ })).toBeVisible()
+        await page.keyboard.press('Escape')
+        await page.setViewportSize(viewport)
       }
+      await expect(header.locator('[data-portal-header-button="language"]')).toBeVisible()
+      await expect(header.locator('[data-portal-header-button="more"]')).toBeHidden()
+      await header.locator('[data-portal-header-button="theme"]').click()
       await expect(page.locator('[data-portal-root="true"].dark, .dark [data-portal-root="true"]').first()).toBeVisible()
       await shot(page, info, `header-dark-${viewport.width}`)
       await header.locator('[data-portal-header-button="saved"]').click()
@@ -420,12 +424,7 @@ for (const viewport of VIEWPORTS) {
       await expect(picture).toBeVisible()
       for (const mode of ['light', 'dark'] as const) {
         if (mode === 'dark') {
-          if (viewport.width < 640) {
-            await page.locator('[data-portal-header-button="more"]').click()
-            await page.getByRole('button', { name: /Theme/ }).click()
-          } else {
-            await page.locator('[data-portal-header-button="theme"]').click()
-          }
+          await page.locator('[data-portal-header-button="theme"]').click()
         }
         const styles = await page.evaluate(() => {
           const top = document.querySelector('[data-portal-about-top]') as HTMLElement

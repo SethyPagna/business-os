@@ -433,7 +433,6 @@ const FORMS: ModalForm[] = [
     // The second currency field: the dirty check lists all five (CancelSaleFields.tsx:32), this proves it for the riel fee.
     second: { name: 'the lost-fee riel amount', field: (root) => root.locator('input[aria-label="KHR"]'), value: '4100' },
     known: {
-      escape: 'Escape also reaches the Sale detail sheet behind the dialog (SaleDetailModal.tsx:1431 keeps its own document keydown handler): the sheet closes and the Cancel dialog, with its typed text, gets no discard prompt',
       back: K.noRegistry('sales/CancelSaleModal.tsx:77'),
     },
   },
@@ -483,7 +482,7 @@ const FORMS: ModalForm[] = [
     open: async (page, lang) => {
       await page.getByRole('button', { name: say(lang, 'promo_new_rule', 'New rule') }).first().click()
     },
-    // A hand-rolled overlay (promotions/PromotionsPage.tsx:786): no role=dialog, no X; found by the field it holds.
+    // The shared window, beside the list from 1024 px; found by the field it holds.
     root: (page) => page.locator('div.fixed.inset-0[class*="z-[1050]"]').filter({ has: page.locator('input[maxlength="120"]') }),
     field: (root) => root.locator('input[maxlength="120"]').first(),
     closeRoute: 'backdrop',
@@ -508,19 +507,25 @@ async function arrive(page: Page, lang: Lang, form: ModalForm): Promise<Locator>
   return root
 }
 
-async function requestClose(page: Page, lang: Lang, form: ModalForm, root: Locator): Promise<void> {
-  if (form.closeRoute === 'backdrop') {
-    // Just right of the panel, mid-height. Not the far corner: this overlay is drawn inside the page so it does NOT cover the
-    // sidebar on the left (a click at 4,4 lands on the sidebar header; PromotionsPage.tsx:797 has no portal, unlike
-    // shared/Modal.tsx), and not 4 px from the right edge either: the overlay is overflow-y-auto, so when Khmer text makes the
-    // panel taller than a phone it carries a scrollbar there, and WebKit sends a click on a scrollbar to nobody.
-    const size = page.viewportSize() ?? { width: 1440, height: 900 }
-    const panel = await root.locator(':scope > div').first().boundingBox()
-    const x = panel ? Math.min(size.width - 4, Math.round(panel.x + panel.width + 6)) : size.width - 12
-    await page.mouse.click(x, Math.round(size.height / 2))
-    return
-  }
+const pageSize = (page: Page) => page.viewportSize() ?? { width: 1440, height: 900 }
+
+async function pressOutside(page: Page, root: Locator): Promise<void> {
+  // Just right of the panel, mid-height. Not 4 px from the right edge: when Khmer text makes the panel taller than a phone the
+  // overlay carries a scrollbar there, and WebKit sends a click on a scrollbar to nobody.
+  const size = pageSize(page)
+  const panel = await root.locator(':scope > div').first().boundingBox()
+  const x = panel ? Math.min(size.width - 4, Math.round(panel.x + panel.width + 6)) : size.width - 12
+  await page.mouse.click(x, Math.round(size.height / 2))
+}
+
+async function pressClose(page: Page, lang: Lang, root: Locator): Promise<void> {
   await root.getByRole('button', { name: say(lang, 'close', 'Close'), exact: true }).first().click()
+}
+
+async function requestClose(page: Page, lang: Lang, form: ModalForm, root: Locator): Promise<void> {
+  // Beside the list a window with typed work holds the page, so a press outside asks. Under 1024 px only its X closes it.
+  if (form.closeRoute === 'backdrop' && pageSize(page).width >= 1024) return pressOutside(page, root)
+  await pressClose(page, lang, root)
 }
 
 // E2E_RAW_FAILURES=1 turns every test.fail mark off, so the error behind each known app bug is printed instead of swallowed.
@@ -541,7 +546,13 @@ for (const lang of LANGS) {
         await chromeTo(page, lang, form.dest)
         const root = await openForm(page, lang, form)
         api.recording = true
-        await requestClose(page, lang, form, root)
+        if (form.closeRoute === 'backdrop') {
+          // Untouched, it leaves the page free (or, on a phone, is an ordinary window): a press outside neither closes nor asks.
+          await pressOutside(page, root)
+          await expect(discardPrompt(page, lang)).toHaveCount(0)
+          await expect(root).toHaveCount(1)
+          await pressClose(page, lang, root)
+        } else await requestClose(page, lang, form, root)
         await expect(discardPrompt(page, lang), 'nothing was typed, so nothing to ask about').toHaveCount(0, { timeout: quick(form.known?.untouched) })
         await expect(root).toHaveCount(0)
         expect(api.writes, 'closing an untouched form writes nothing').toEqual([])
@@ -696,7 +707,6 @@ for (const lang of LANGS) {
 
   test.describe(`Settings [${lang}]`, () => {
     test('leaving with an unsaved edit raises the navigation guard', async ({ page, context }) => {
-      test.fail(!RAW, 'Settings keeps its dirty flag in a private ref (formDirtyRef) and never calls registerDirtyWork: no guard on navigation, no beforeunload prompt, no sidebar dot (utils-settings/Settings.tsx:585)')
       const api = await startSession(page, context, lang)
       await chromeTo(page, lang, settingsDest)
       await settingsField(page).fill(typed)
@@ -705,14 +715,22 @@ for (const lang of LANGS) {
       await expect(navGuard(page, lang)).toBeVisible({ timeout: QUICK_MS })
     })
 
-    test('leaving and coming back finds the text still there, and nothing was sent', async ({ page, context }) => {
+    test('Stay keeps the text, Discard & Leave leaves, and nothing was sent', async ({ page, context }) => {
       const api = await startSession(page, context, lang)
       await chromeTo(page, lang, settingsDest)
       await settingsField(page).fill(typed)
       api.recording = true
       await chromeTo(page, lang, away)
-      await chromeTo(page, lang, settingsDest)
-      await expect(settingsField(page), 'the page stays mounted, so the unsaved edit survives a round trip').toHaveValue(typed)
+      const guard = navGuard(page, lang)
+      await expect(guard).toBeVisible({ timeout: QUICK_MS })
+      await guard.getByRole('button', { name: say(lang, 'stay_here', 'Stay'), exact: true }).click()
+      await expect(guard).toHaveCount(0)
+      await expect(settingsField(page), 'Stay keeps the page and the text').toHaveValue(typed)
+      // On a phone the page menu is still open after Stay, so its tile is pressed at once; its button would close it.
+      if (isPhone(page)) await page.locator(`#mobile-nav-layer [data-bos-nav-id="${away.nav}"]`).click()
+      else await chromeTo(page, lang, away)
+      await guard.getByRole('button', { name: say(lang, 'discard_and_leave', 'Discard & Leave'), exact: true }).click()
+      await expect(settingsField(page), 'Discard & Leave leaves the page').toBeHidden()
       expect(api.writes).toEqual([])
     })
   })

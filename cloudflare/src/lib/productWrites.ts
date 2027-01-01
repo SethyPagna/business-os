@@ -651,6 +651,8 @@ export async function createProductWithInitialStock(
   receipt?: { actorId: number | null; fingerprint: Record<string, unknown> },
   // Recorded on the opening-stock movement and audit row of a direct create; an approval records its reviewer.
   actor?: { id: number | null; name: string | null },
+  // A creator who cannot give a cost: with no units, the product gets no received date either.
+  undated = false,
 ): Promise<{ item: Record<string, unknown>; id: number; replayed?: Record<string, unknown> }> {
   const db = getDb(env)
   if (body.expiry_date) body = { ...body, expiry_date: typedDateForStorage(body.expiry_date) }
@@ -671,11 +673,12 @@ export async function createProductWithInitialStock(
     { sql: `INSERT INTO branch_stock(product_id,branch_id,quantity)
       SELECT p.id,b.id,CASE WHEN b.id=@branchId THEN @quantity ELSE 0 END
       FROM products p CROSS JOIN branches b WHERE p.client_request_id=@key AND p.client_request_id<>'' AND b.is_active=1`, params },
-    { sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,expiry_date,received_at,is_active,notes,batch_number)
-      SELECT id,'initial:'||id,@lotCode,date(expiry_date),datetime('now'),1,'Default received date created with product',1
-      FROM products WHERE client_request_id=@key AND client_request_id<>''`, params },
   ]
-  if (branchId != null) statements.push({ sql: `INSERT INTO branch_batch_stock(batch_id,branch_id,quantity)
+  const firstDate = quantity > 0 || !undated
+  if (firstDate) statements.push({ sql: `INSERT INTO product_batches(variant_product_id,batch_key,lot_code,expiry_date,received_at,is_active,notes,batch_number)
+      SELECT id,'initial:'||id,@lotCode,date(expiry_date),datetime('now'),1,'Default received date created with product',1
+      FROM products WHERE client_request_id=@key AND client_request_id<>''`, params })
+  if (firstDate && branchId != null) statements.push({ sql: `INSERT INTO branch_batch_stock(batch_id,branch_id,quantity)
     SELECT pb.id,@branchId,@quantity FROM product_batches pb JOIN products p ON p.id=pb.variant_product_id
     WHERE p.client_request_id=@key AND p.client_request_id<>'' AND pb.batch_key='initial:'||p.id AND pb.is_active=1`, params })
   if (quantity > 0 && branchId != null) {

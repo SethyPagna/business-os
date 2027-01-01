@@ -3026,7 +3026,7 @@ app.post('/', async (c) => {
   let created
   try {
     created = await createProductWithInitialStock(c.env, body, { name, is_active: 1 }, imageLimitForUser(user), undefined, () => branchRedirectTarget(c),
-      { actorId: user.id, fingerprint: startingStockFingerprint(body, destination) }, { id: actorId(user), name: actorSnapshot(user) })
+      { actorId: user.id, fingerprint: startingStockFingerprint(body, destination) }, { id: actorId(user), name: actorSnapshot(user) }, !canEditAcquisitionCosts(user))
   } catch (error) {
     const response = productCreateErrorResponse(error)
     if (response) return c.json(response.body, response.status)
@@ -4035,7 +4035,7 @@ app.post('/variant', async (c) => {
   const stockRefusal = openingStockRefusal(user, body)
   if (stockRefusal) return c.json(stockRefusal.body, stockRefusal.status)
   let created
-  try { created = await createProductWithInitialStock(c.env, body, { name, is_active: 1 }, imageLimitForUser(user), undefined, () => branchRedirectTarget(c), undefined, { id: actorId(user), name: actorSnapshot(user) }) } catch (error) {
+  try { created = await createProductWithInitialStock(c.env, body, { name, is_active: 1 }, imageLimitForUser(user), undefined, () => branchRedirectTarget(c), undefined, { id: actorId(user), name: actorSnapshot(user) }, !canEditAcquisitionCosts(user)) } catch (error) {
     const response = productCreateErrorResponse(error)
     if (response) return c.json(response.body, response.status)
     throw error

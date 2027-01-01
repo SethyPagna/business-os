@@ -95,7 +95,6 @@ export function CompactSupplierField({ id = 'stock-session-supplier', value, onC
         id={id}
         value={value.supplierName}
         options={options}
-        limit={8}
         disabled={disabled}
         loading={loading}
         loadingLabel={tr('loading', 'Loading...')}

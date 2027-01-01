@@ -5497,11 +5497,11 @@ function ProductsFullEditor() {
             {/* A changed supplier needs products:supplier (the Employee default has it off); the Worker refuses the whole save otherwise. */}
             {canEditSupplier && seesSupplier ? (
               <div><label className="text-xs text-gray-500 block mb-1">{tr('supplier', 'Supplier')}</label>
-                <input className="input text-xs py-1" value={bulkEditForm.supplier||''} onChange={e=>setBulkEditForm(f=>({...f,supplier:e.target.value}))} placeholder={tr('leave_blank_to_keep', 'Leave blank to keep')} />
+                <SuggestionTextInput id="bulk-product-supplier" ariaLabel={tr('supplier', 'Supplier')} className="w-full" inputClassName="input w-full text-xs py-1" options={suppliers} value={String(bulkEditForm.supplier||'')} onChange={supplier=>setBulkEditForm(f=>({...f,supplier}))} placeholder={tr('leave_blank_to_keep', 'Leave blank to keep')} />
               </div>
             ) : null}
             <div><label className="text-xs text-gray-500 block mb-1">{t('brand')||'Brand'}</label>
-              <input className="input text-xs py-1" value={bulkEditForm.brand||''} onChange={e=>setBulkEditForm(f=>({...f,brand:e.target.value}))} placeholder={tr('leave_blank_to_keep', 'Leave blank to keep')} />
+              <SuggestionTextInput id="bulk-product-brand" ariaLabel={t('brand')||'Brand'} className="w-full" inputClassName="input w-full text-xs py-1" options={brandOptions} value={String(bulkEditForm.brand||'')} onChange={brand=>setBulkEditForm(f=>({...f,brand}))} placeholder={tr('leave_blank_to_keep', 'Leave blank to keep')} />
             </div>
             <div className="flex gap-2 items-center mt-1">
               <label className="text-xs text-gray-500">{tr('low_stock_threshold', 'Low Stock Threshold')}</label>

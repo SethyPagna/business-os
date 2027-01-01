@@ -306,6 +306,8 @@ const ROWS = [
   ['portal_submission', 'review', KEPT],
   ['portal_account', 'consent_renew', PURGED],
   ['portal_telegram', 'connect', PURGED],
+  ['portal_telegram', 'try_started', PURGED],
+  ['portal_telegram', 'try_passed', PURGED],
   ['portal_account', 'member_link', PURGED],
   ['portal_account', 'member_unlink', PURGED],
   ['portal_account', 'member_pause', PURGED],

@@ -85,7 +85,7 @@ WITH old AS (
       WHEN (e IN ('customer', 'supplier', 'delivery_contact') AND a IN ('update', 'delete', 'action_undo', 'action_redo'))
         OR (e = 'supplier_cascade' AND a = 'rename')
         OR (e = 'branch' AND a IN ('update', 'delete', 'action_undo', 'action_redo'))
-        OR (e = 'pending_action' AND a IN ('approve', 'reject', 'resubmit'))
+        OR (e = 'pending_action' AND a IN ('approve', 'reject', 'resubmit', 'send_back', 'withdraw'))
         OR (e = 'portal_submission' AND a = 'review')
         OR (e = 'import_job' AND a = 'import_file_kept')
         OR (e = 'product' AND a IN ('delete', 'zero_quantity_delete'))
