@@ -41,12 +41,13 @@ async function history(world) {
 
 const api = '/api/inventory-checks'
 // [name, request, rows read, D1 calls, statements]
+// 6.0.5183: a page with waiting counts asks once which of them an approved task rests on (no Hand back there): +1 call, and +96 rows (ses1), +175 (sesAll).
 const CASES = [
-  ['ses1', '/sessions?branchId=1&page=1&pageSize=20', 2168, 10, 11],
-  ['sesAll', '/sessions?page=1&pageSize=20', 2226, 10, 11],
-  ['out1', '/sessions?view=outside&branchId=1&page=1&pageSize=20', 2978, 10, 12],
-  ['outAll', '/sessions?view=outside&page=1&pageSize=20', 3106, 10, 12],
-  ['out2', '/sessions?view=outside&branchId=1,2&page=1&pageSize=20', 3112, 10, 12],
+  ['ses1', '/sessions?branchId=1&page=1&pageSize=20', 2264, 11, 12],
+  ['sesAll', '/sessions?page=1&pageSize=20', 2401, 11, 12],
+  ['out1', '/sessions?view=outside&branchId=1&page=1&pageSize=20', 2978, 11, 13],
+  ['outAll', '/sessions?view=outside&page=1&pageSize=20', 3106, 11, 13],
+  ['out2', '/sessions?view=outside&branchId=1,2&page=1&pageSize=20', 3112, 11, 13],
   ['tasks1', '/tasks?branchId=1', 163, 7, 7],
   ['tasks2', '/tasks?branchId=1,2', 300, 9, 9],
   ['tasks1from', '/tasks?branchId=1&startDate={since}', 164, 7, 7],
