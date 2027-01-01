@@ -26,6 +26,9 @@ async function productsNamedLike(name: string, reads: ProductReads): Promise<Cre
   if (!list) return itemsOf(await reads.searchProducts({ query: name, pageSize: MATCH_LIMIT, searchFallback: 'unready' }))
   const live = list.same.length ? itemsOf(await reads.getProductsByIds(list.same.map((row) => row.id), { include: '' })) : []
   const exact = new Set(list.same.map((row) => row.id))
+  // The spelling that was typed first: the form names the group by its first product.
+  const asTyped = (row: CreateMatchCandidate) => Number(row.name === name)
+  live.sort((a, b) => asTyped(b) - asTyped(a))
   return [...live, ...list.best.filter((row) => !exact.has(row.id))]
 }
 
