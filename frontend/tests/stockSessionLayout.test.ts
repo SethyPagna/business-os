@@ -116,7 +116,7 @@ runTest('Khmer: the labels inside the number cells keep a Khmer line box (browse
 })
 
 runTest('S13: the line button reads "Add" (or "Save"), text only; the finish button is "Complete Session"', () => {
-  assert.match(entry, /\{editing \? tr\('save', 'Save'\) : tr\('add', 'Add'\)\}/)
+  assert.match(entry, /\{editing \? tr\('save', 'Save'\) : closesAll \? tr\('next', 'Next'\) : tr\('add', 'Add'\)\}/)
   assert.doesNotMatch(entry, /fast_stockin_add|＋|update_line/, 'no "+ Add & next", no glyph')
   assert.match(modal, /'complete_session'/)
   assert.doesNotMatch(modal, /complete_stock_session|complete_stock_session_changes|Post stock changes/)

@@ -238,7 +238,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
       title={refusal || undefined}
       className={`btn-primary min-h-11 w-full px-3 text-sm sm:w-40 ${refusal ? 'opacity-50' : ''}`}
     >
-      {editing ? tr('save', 'Save') : tr('add', 'Add')}
+      {editing ? tr('save', 'Save') : closesAll ? tr('next', 'Next') : tr('add', 'Add')}
     </button>
   )
 

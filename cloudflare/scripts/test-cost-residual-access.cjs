@@ -30,6 +30,7 @@ const assertRefusalAuditOnly = (label, expected) => {
   }
 }
 const modules = new Map()
+const toldAlarms = []
 function load(file) {
   if (modules.has(file)) return modules.get(file).exports
   const mod = { exports: {} }; modules.set(file, mod)
@@ -37,6 +38,8 @@ function load(file) {
   new Function('require', 'module', 'exports', code)(name => {
     if (name === '../lib/auth') return { requireAuth: async (c, next) => { c.set('user', user); return next() } }
     if (name === '../lib/db' || name === './db') return { ...load(path.join(root, 'lib/db.ts')), getDb: () => { opens++; return tripwireDb } }
+    // The shop is told when an audit line could not be written; here the telling is counted, not done (its own test: lib/systemAlarm).
+    if (name === './systemAlarm') return { ...load(path.join(root, 'lib/systemAlarm.ts')), raiseSystemAlarmLater: (_env, alarm) => { toldAlarms.push(alarm) } }
     if (name.startsWith('.')) return load(path.resolve(path.dirname(file), name + '.ts'))
     return require(name)
   }, mod, mod.exports)
@@ -98,9 +101,10 @@ async function main() {
       opens = 0
       const permitted = grant.all // administrator only whatever the cost grants say (owner, 17 Nov 2026)
       controlPrepares = 0
+      toldAlarms.length = 0
       denyControlAccess = !permitted
       const response = await post('/backups', { type })
-      if (!permitted) { assert.equal(response.status, 403); assert.equal((await response.json()).code, 'admin_required'); assert.equal(opens, type === 'import-folder' ? 1 : 0) /* a refused restore leaves one audit write (R13) */; assertRefusalAuditOnly(`backups ${type}`, type === 'import-folder' ? 1 : 0) }
+      if (!permitted) { assert.equal(response.status, 403); assert.equal((await response.json()).code, 'admin_required'); assert.equal(opens, type === 'import-folder' ? 1 : 0) /* a refused restore leaves one audit write (R13) */; assertRefusalAuditOnly(`backups ${type}`, type === 'import-folder' ? 1 : 0); assert.equal(toldAlarms.length, type === 'import-folder' ? 1 : 0, 'the line that could not be written is told, once') }
       else assert.notEqual(response.status, 403, `${type} explicit grant/admin permitted`)
       assert.equal(controlPrepares, permitted ? 1 : 0)
     }

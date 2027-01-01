@@ -85,7 +85,7 @@ for (const language of ['en', 'km'] as const) {
       await reason.click()
       await page.locator('[data-app-select-menu] [role="option"]').last().click() // Correction, whatever the language calls it
       await page.locator('[data-stock-kind-note] input[type="text"]').fill('Counted again')
-      await page.locator('[data-stock-session-line]').getByRole('button', { name: words.add, exact: true }).click()
+      await page.locator('[data-stock-session-line]').getByRole('button', { name: words.next, exact: true }).click()
       await expect(page.locator('[data-stock-session-review]')).toBeVisible()
       await expect(dialogs(page)).toHaveCount(1)
       await expect(closeButtons(page)).toHaveCount(1)

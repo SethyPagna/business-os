@@ -269,7 +269,7 @@ runTest('queueing a line and completing the session are visibly different action
   // The line button reads "Add" (owner, 30 Sep), a text button, no icon.
   // Editing a queued line currently reads "Save" although it writes nothing;
   // the old "Update line" rule is handed to UI-STOCK-2.
-  assert.match(lineEntrySource, /\{editing \? tr\('[a-z_]+', '[^']+'\) : tr\('add', 'Add'\)\}/)
+  assert.match(lineEntrySource, /\{editing \? tr\('[a-z_]+', '[^']+'\) : closesAll \? tr\('next', 'Next'\) : tr\('add', 'Add'\)\}/)
   assert.doesNotMatch(modalSource, /tr\('save', 'Save'\)/, 'the float itself labels nothing Save')
   assert.match(modalSource, /tr\('complete_session', 'Complete Session'\)/, 'the commit says Complete Session, on the Review step')
   // ONE primary at every width, in the footer (modalPrimaryPlacement rule).
