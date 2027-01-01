@@ -53,7 +53,7 @@ export const phoneMaskResponses: MiddlewareHandler = async (c, next) => {
       const actor = ((c as unknown as { get(key: string): PhoneActor }).get('user') ?? sessionActor) as PhoneActor
       args[0] = projectPhones(args[0], actor) as typeof args[0]
       const text = args.length === 1 ? answerTextOf(args[0]) : undefined
-      return text === undefined ? Reflect.apply(json, c, args) : c.body(text, 200, { 'Content-Type': 'application/json' })
+      return text === undefined ? Reflect.apply(json, c, args) : c.body(text, undefined, { 'Content-Type': 'application/json' })
     }) as Context['json']
   }
   await next()

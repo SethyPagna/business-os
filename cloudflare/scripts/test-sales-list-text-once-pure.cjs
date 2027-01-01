@@ -51,6 +51,7 @@ async function shop(edits) {
     raw.prepare("INSERT INTO users(id,username,name,password,role_id,permissions,is_active,organization_id,must_change_password) VALUES(?,?,?,'x',?,'{}',1,?,0)").run(901 + i, name, name, 901 + i, org)
     raw.prepare("INSERT INTO user_sessions(user_id,token_hash,device_name,device_tz,expires_at,last_seen_at) VALUES(?,?,'Test','Asia/Phnom_Penh','2099-01-01T00:00:00.000Z',datetime('now'))").run(901 + i, createHash('sha256').update(name).digest('hex'))
   })
+  ask.permit = (name, permissions) => raw.prepare('UPDATE roles SET permissions = ? WHERE name = ?').run(permissions, `Role ${name}`)
   return ask
 }
 
@@ -78,16 +79,24 @@ async function check(edits) {
     assert.equal(answer.status, 200, answer.text.slice(0, 200))
     const own = JSON.parse(answer.text)
     assert.deepEqual(own.map((row) => row.id), rows.slice(0, limit).map((row) => row.id), `${who}: the same sales in the same order`)
-    assert.ok(!/creation_snapshot_json|secret-snapshot/.test(answer.text), `${who}: no snapshot`)
+    assert.equal(answer.text.match(/creation_snapshot_json|secret-snapshot|Supplier 1/), null, `${who}: no snapshot and no supplier`)
     if (who === 'staff') assert.equal(answer.text.match(COST), null, 'staff without the courier cost: no cost at all')
     else assert.deepEqual([own[0].items[0].cost_price_usd, own[0].delivery_actual_cost_usd], [rows[0].items[0].cost_price_usd, 0.5], 'a cost viewer keeps both costs')
   }
   const after = await ask('admin', LIST(10))
   assert.equal(after.text, JSON.stringify(rows.slice(0, 10)), 'the administrator after staff: every field again')
   assert.equal(after.texts, 0)
+  assert.ok(after.text.includes('Supplier 1'), 'the administrator sees the supplier')
+  for (const who of ['admin', 'staff', 'admin']) assert.equal((await ask(who, '/api/sales?page=1&limit=20&startDate=2030-01-01&endDate=2030-01-02')).text, '[]', `${who}: a period without sales`)
+  // A right given and taken back while the cached answer is still there.
+  ask.permit('staff', '{"all":true}')
+  assert.equal((await ask('staff', LIST(20))).text, miss.text, 'made an administrator: every field')
+  ask.permit('staff', '{"sales":true,"sales:view_courier_cost":false}')
+  assert.equal((await ask('staff', LIST(20))).text.match(COST), null, 'no longer an administrator: no cost')
 }
 
 const FAULTS = {
+  'the supplier wall is open': { 'lib/acquisitionCostAccess.ts': [['if (hidesSupplier) args[0] = hideSupplier', 'if (false) args[0] = hideSupplier']] },
   'every account gets the stored text': { 'routes/sales.ts': [['isAdminControlUser(user) ? payload : payload.map', 'user ? payload : payload.map']] },
   'turned into text twice': { 'lib/phoneMaskMiddleware.ts': [['args.length === 1 ? answerTextOf(args[0]) : undefined', 'undefined']] },
   'the content type is lost': { 'lib/phoneMaskMiddleware.ts': [["{ 'Content-Type': 'application/json' }", '{}']] },

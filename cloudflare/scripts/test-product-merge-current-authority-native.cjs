@@ -34,8 +34,8 @@ async function main() {
     } catch {`}]:recovery||recoveryChanged||partialRecovery?[{name:'one actual committed group redo finalizer interruption',file:'src/lib/undoAppliers.ts',from:'const finalizeGuards:AtomicMergeStatement[]=[]',to:`    if (${partialRecovery?'!final':'final'} && !(globalThis as any).__groupFinalizerInterrupted) { (globalThis as any).__groupFinalizerInterrupted=true; throw new Error('Synthetic acknowledgement interruption before group finalizer'); }
     const finalizeGuards:AtomicMergeStatement[]=[]`}]:[]
   const h = await startWorker({patches:[...racePatches,...interruptionPatches,{name:'synthetic legacy cache entry omits new review boolean',file:'src/lib/cache.ts',
-    from:'const response = new Response(JSON.stringify(value), {',
-    to:"const response = new Response(JSON.stringify(value, (key, entry) => key === 'cost_needs_review' ? undefined : entry), {"}]}), proof = recorder('current merge authority')
+    from:'const text = JSON.stringify(value)',
+    to:"const text = JSON.stringify(value, (key, entry) => key === 'cost_needs_review' ? undefined : entry)"}]}), proof = recorder('current merge authority')
   let nextId = 71000
   const pair = async (kind, value, { echo = false, manual = null, lot = null } = {}) => {
     const keepId = nextId++, mergeId = nextId++, name = `Authority ${keepId}`, barcode = `84500${keepId}`
