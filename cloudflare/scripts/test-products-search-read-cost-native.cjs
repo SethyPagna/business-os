@@ -215,6 +215,8 @@ const GOLDEN = {
 
 const PRINT = Boolean(process.env.PRINT_GOLDEN)
 const root = path.resolve(__dirname, '..')
+// The read switches are asked for again every few seconds, by whichever request comes then (lib/readSwitches.ts SWITCH_ROWS_SQL): not a cost of that request.
+const SWITCH_READ = /^SELECT key, value FROM system_flags WHERE key IN \(/
 const COUNT_ONLY = /SELECT COUNT\(\*\) AS count FROM families/
 
 async function main() {
@@ -226,6 +228,9 @@ async function main() {
       if (label === Object.keys(UPC_BATTERY)[0]) for (const [id, barcode] of Object.entries(UPC_ROWS)) await world.db.prepare('UPDATE products SET barcode = ? WHERE id = ?').bind(barcode, Number(id)).run()
       const r = await world.call(route)
       assert.equal(r.status, 200, `${label}: status ${r.status} ${r.text.slice(0, 200)}`)
+      const switches = r.log.filter((entry) => SWITCH_READ.test(entry.sql))
+      for (const entry of switches) r.rows -= entry.rows
+      if (process.env.PRINT_SWITCH_READS && switches.length) console.log(label, r.rows, 'and the switches', switches.map((entry) => entry.rows).join())
       out[label] = r
       // Immediately: the page cache lives 20 seconds and the battery takes longer than that.
       if (label === 'browse') hit = await world.call(route)
