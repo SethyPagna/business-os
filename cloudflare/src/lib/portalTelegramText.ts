@@ -16,15 +16,15 @@ export type PortalTelegramTextParams = {
 
 type Row = { en: string; km: string; button?: { en: string; km: string } }
 
-// {hm} is the start time (HH:MM, Cambodia). {site} and {who} exist only in R-CONFIRM and are built per language.
+// {hm} is the start time (HH:MM, Cambodia). {site} (R-CONFIRM, R-SHARE) and {who} (R-CONFIRM) are built per language.
 export const PORTAL_TELEGRAM_TEXTS: Readonly<Record<PortalTelegramReplyId, Row>> = {
   'R-CONFIRM': {
     en: 'Sign in to {site}{who}? You pressed Continue with Telegram at {hm}. Tap the number the website shows. If you did not just press it yourself, do not tap: someone may be trying to use your account.',
     km: 'ចូលទៅ {site}{who}? អ្នកបានចុច «បន្តជាមួយ Telegram» នៅម៉ោង {hm}។ សូមចុចលេខដែលគេហទំព័របង្ហាញ។ បើមិនមែនអ្នកទើបតែចុចដោយខ្លួនឯងទេ កុំចុច ព្រោះអាចមានអ្នកផ្សេងកំពុងព្យាយាមប្រើគណនីរបស់អ្នក។',
   },
   'R-SHARE': {
-    en: 'You pressed Continue with Telegram at {hm}. Tap the button below to share your phone number and finish signing in. If you did not just press it yourself, do not share it.',
-    km: 'អ្នកបានចុច «បន្តជាមួយ Telegram» នៅម៉ោង {hm}។ ចុចប៊ូតុងខាងក្រោមដើម្បីចែករំលែកលេខទូរស័ព្ទរបស់អ្នក ហើយបញ្ចប់ការចូលគណនី។ បើមិនមែនអ្នកទើបតែចុចដោយខ្លួនឯងទេ កុំចែករំលែក។',
+    en: 'This signs in the browser that opened this link. Tap to share your phone number only if you pressed Continue with Telegram on {site} a moment ago, at {hm}.',
+    km: 'ការនេះនឹងចូលគណនីក្នុងកម្មវិធីរុករកដែលបានបើកតំណនេះ។ ចែករំលែកលេខទូរស័ព្ទរបស់អ្នក លុះត្រាតែអ្នកទើបតែបានចុច «បន្តជាមួយ Telegram» នៅលើ{site} នៅម៉ោង {hm}។',
     button: { en: 'Share my phone number', km: 'ចែករំលែកលេខទូរស័ព្ទរបស់ខ្ញុំ' },
   },
   'R-JOINED': {
@@ -99,6 +99,35 @@ export const PORTAL_TELEGRAM_TEXTS: Readonly<Record<PortalTelegramReplyId, Row>>
     en: 'Open the website and press Continue with Telegram.',
     km: 'សូមបើកគេហទំព័រ ហើយចុច «បន្តជាមួយ Telegram»។',
   },
+  'R-TRY-SHARE': {
+    en: 'A try of the sign-in. Tap the button below to share your phone number.',
+    km: 'ការសាកល្បងការចូលគណនី។ ចុចប៊ូតុងខាងក្រោមដើម្បីចែករំលែកលេខទូរស័ព្ទរបស់អ្នក។',
+    button: { en: 'Share my phone number', km: 'ចែករំលែកលេខទូរស័ព្ទរបស់ខ្ញុំ' },
+  },
+  'R-TRY-FORWARD': {
+    en: 'Now forward the card you just sent to this chat. Tap the line above the text field and choose Hide sender\'s name.',
+    km: 'ឥឡូវ សូមបញ្ជូនបន្ត (Forward) កាតដែលអ្នកទើបផ្ញើ មកការជជែកនេះ។ ចុចបន្ទាត់ខាងលើប្រអប់សរសេរ ហើយជ្រើស «Hide sender\'s name»។',
+  },
+  'R-TRY-HIDE': {
+    en: 'The sender\'s name was not hidden. Forward the card again and choose Hide sender\'s name.',
+    km: 'ឈ្មោះអ្នកផ្ញើមិនបានលាក់ទេ។ សូមបញ្ជូនបន្តកាតនោះម្តងទៀត ហើយជ្រើស «Hide sender\'s name»។',
+  },
+  'R-TRY-ON': {
+    en: 'Sign-in with Telegram is on.',
+    km: 'ការចូលគណនីតាម Telegram បានបើកហើយ។',
+  },
+  'R-TRY-WORKED': {
+    en: 'The try worked. Sign-in is off: turn it on in the website editor.',
+    km: 'ការសាកល្បងបានជោគជ័យ។ ការចូលគណនីកំពុងបិទ៖ សូមបើកវានៅក្នុងកម្មវិធីកែគេហទំព័រ។',
+  },
+  'R-TRY-NO-MARK': {
+    en: 'Telegram sent no mark. Sign-in stays off.',
+    km: 'Telegram មិនបានផ្ញើសញ្ញាទេ។ ការចូលគណនីនៅតែបិទ។',
+  },
+  'R-TRY-CARD': {
+    en: 'An old card looks like a new one. Sign-in stays off.',
+    km: 'កាតចាស់មើលទៅដូចកាតថ្មី។ ការចូលគណនីនៅតែបិទ។',
+  },
 }
 
 export const PORTAL_TELEGRAM_REPLY_IDS = Object.keys(PORTAL_TELEGRAM_TEXTS) as PortalTelegramReplyId[]
@@ -117,7 +146,7 @@ function cleanName(value: unknown): string {
 export function portalTelegramReplyText(id: PortalTelegramReplyId, lang: PortalTelegramLang, params: PortalTelegramTextParams = {}): string {
   const row = PORTAL_TELEGRAM_TEXTS[id]
   let text = row[lang]
-  if (id === 'R-CONFIRM') {
+  if (id === 'R-CONFIRM' || id === 'R-SHARE') {
     const shop = cleanName(params.shopName)
     const name = cleanName(params.memberName)
     const site = lang === 'km' ? (shop ? `គេហទំព័រ ${shop}` : 'គេហទំព័រ') : shop ? `the ${shop} website` : 'the website'

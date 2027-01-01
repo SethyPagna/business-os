@@ -39,6 +39,7 @@ import { invalidateLowStockConfigMemo, MAX_LOW_STOCK_THRESHOLD, validateLowStock
 import { isTelegramSwitchValue, isTelegramTopicSettingValue, TELEGRAM_SUMMARY_SWITCHES, TELEGRAM_TOPIC_KEYS } from '../lib/telegram'
 import { normalizedHaystackSql } from '../lib/searchMatch'
 import type { Env } from '../index'
+import { telegramBotName, telegramSigninConfigured, TELEGRAM_SIGNIN_BOT_KEY, TELEGRAM_SIGNIN_SWITCH_KEY, TELEGRAM_TRIED_KEY, type TelegramSigninEnv } from '../lib/portalTelegramGate'
 import { actorSnapshot } from '../lib/actorSnapshot'
 import { POS_ADDRESS_PRESETS_KEY } from '../lib/addressPresets'
 import { planGate } from '../lib/planGuard'
@@ -1238,6 +1239,15 @@ app.post('/', async (c) => {
         error: `Only an administrator can change "${changedAdminOnlyKey}".`,
         code: 'admin_control_setting_required',
       }, 403)
+    }
+  }
+
+  // The customers' Telegram sign-in goes on only with a connected bot that passed the try. Off is always possible.
+  if (attemptedKeys.includes(TELEGRAM_SIGNIN_SWITCH_KEY) && sentAsText[TELEGRAM_SIGNIN_SWITCH_KEY] === 'true' && stored.get(TELEGRAM_SIGNIN_SWITCH_KEY)?.value !== 'true') {
+    const proof = await loadStoredSettingRows(c.env, [TELEGRAM_TRIED_KEY, TELEGRAM_SIGNIN_BOT_KEY])
+    const signinEnv = c.env as TelegramSigninEnv
+    if (!proof.get(TELEGRAM_TRIED_KEY) || !telegramBotName(signinEnv, proof.get(TELEGRAM_SIGNIN_BOT_KEY)?.value) || !(await telegramSigninConfigured(signinEnv))) {
+      return c.json({ error: 'Try Telegram sign-in first.', code: 'telegram_try_required' }, 409)
     }
   }
 

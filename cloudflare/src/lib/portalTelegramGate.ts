@@ -1,4 +1,4 @@
-import { botIdFromToken, isUsableSecret, parseWebhookCidrs, webhookSecretConfigured, type PortalTelegramEnv } from './portalTelegramToken'
+import { b64url, botIdFromToken, isUsableSecret, parseWebhookCidrs, sha256Bytes, webhookSecretConfigured, type ClassifiedUpdate, type PortalTelegramEnv, type PortalTelegramReplyId } from './portalTelegramToken'
 import { getPlanLimits } from './planTier'
 import { governorCounter } from './readBudgetCount'
 import type { D1Compat } from './db'
@@ -80,6 +80,8 @@ export function storedBot(env: PortalTelegramEnv, username: string): string {
   return `${botIdFromToken(env.PORTAL_TELEGRAM_BOT_TOKEN)}:${username}`
 }
 
+export const telegramBotId = (env: PortalTelegramEnv): string | null => botIdFromToken(env.PORTAL_TELEGRAM_BOT_TOKEN)
+
 // The bot's public name, for the link. A name in the shop's settings file goes first; no shop needs one there.
 export function telegramBotName(env: TelegramSigninEnv, stored: unknown): string | null {
   const fromFile = normalizeBotUsername(env.PORTAL_TELEGRAM_BOT_USERNAME)
@@ -101,4 +103,79 @@ export async function telegramSigninConfigured(env: TelegramSigninEnv): Promise<
 // On, with a connected bot and every secret: only then does a customer see the button.
 export async function telegramSigninAvailable(env: TelegramSigninEnv, gate: { enabled: boolean; bot?: unknown }): Promise<boolean> {
   return gate?.enabled === true && telegramBotName(env, gate.bot) !== null && (await telegramSigninConfigured(env))
+}
+
+// The one try before sign-in may be switched on: an administrator presses Start, shares their number with the bot's button, then forwards
+// that card back with their name hidden. Real Telegram has to mark the first and not the second. It makes no account and keeps no number.
+export const TELEGRAM_TRY_KEY = 'customer_portal_telegram_try'
+export const TELEGRAM_TRIED_KEY = 'customer_portal_telegram_tried_at'
+export const TELEGRAM_TRY_SECONDS = 900
+
+export type TelegramTryStep = 'start' | 'share' | 'forward' | 'no-mark' | 'card-passes' | 'done'
+// card: the message of the first card, which Telegram may deliver a second time.
+export type TelegramTry = { hash: string; until: number; tg: number | null; step: TelegramTryStep; card?: unknown }
+
+type TryDb = Pick<D1Compat, 'prepare' | 'batch'>
+
+const SAVE_TRY_SQL = 'UPDATE settings SET value = @next, updated_at = CURRENT_TIMESTAMP WHERE key = @key AND value = @previous'
+// Each runs only where the statement before it saved this try.
+const AFTER_TRY = 'WHERE EXISTS (SELECT 1 FROM settings WHERE key = @key AND value = @next)'
+const TRIED_SQL = `INSERT INTO settings (key, value, updated_at) SELECT @tried_key, @now, CURRENT_TIMESTAMP ${AFTER_TRY}
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+// Only where nobody has turned the switch off by hand: never touched, or put off by the connection of another bot.
+export const TELEGRAM_SWITCH_TRY_AGAIN = 'try_again'
+const SWITCH_ON_SQL = `INSERT INTO settings (key, value, updated_at) SELECT @switch_key, 'true', CURRENT_TIMESTAMP ${AFTER_TRY}
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE settings.value = '${TELEGRAM_SWITCH_TRY_AGAIN}'`
+
+const tryHash = async (token: string) => b64url(await sha256Bytes(token))
+
+export function parseTelegramTry(raw: unknown): TelegramTry | null {
+  try {
+    const value = JSON.parse(String(raw)) as TelegramTry
+    return typeof value?.hash === 'string' && Number.isFinite(value.until) ? value : null
+  } catch {
+    return null
+  }
+}
+
+// A start token of the same shape as a customer's, which no signing key ever made.
+export async function startTelegramTry(db: TryDb, nowMs: number = Date.now()): Promise<string> {
+  const token = b64url(crypto.getRandomValues(new Uint8Array(38)))
+  const value: TelegramTry = { hash: await tryHash(token), until: nowMs + TELEGRAM_TRY_SECONDS * 1000, tg: null, step: 'start' }
+  await db.prepare(`INSERT INTO settings (key, value, updated_at) VALUES (@key, @value, CURRENT_TIMESTAMP)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).run({ key: TELEGRAM_TRY_KEY, value: JSON.stringify(value) })
+  return token
+}
+
+export type TelegramTryAnswer = { reply: PortalTelegramReplyId; removeKeyboard?: boolean; passed?: boolean; switchedOn?: boolean }
+
+// One message to the bot while sign-in is off. null: it is not part of a running try, and is answered as any other.
+export async function advanceTelegramTry(db: TryDb, update: ClassifiedUpdate, nowMs: number = Date.now()): Promise<TelegramTryAnswer | null> {
+  if (update.kind !== 'start' && update.kind !== 'contact') return null
+  const previous = (await db.prepare('SELECT value FROM settings WHERE key = @key').get<{ value: string }>({ key: TELEGRAM_TRY_KEY }))?.value
+  const current = parseTelegramTry(previous)
+  if (!current || current.until <= nowMs) return null
+  const params = (step: TelegramTryStep, more: Partial<TelegramTry> = {}) => ({ key: TELEGRAM_TRY_KEY, previous, next: JSON.stringify({ ...current, ...more, tg: update.fromId, step }) })
+  const save = async (step: TelegramTryStep, answer: TelegramTryAnswer, more?: Partial<TelegramTry>) => ((await db.prepare(SAVE_TRY_SQL).run(params(step, more))).changes > 0 ? answer : null)
+
+  if (update.kind === 'start') {
+    if ((current.tg !== null && current.tg !== update.fromId) || (current.step !== 'start' && current.step !== 'share')) return null
+    if ((await tryHash(update.token)) !== current.hash) return null
+    return save('share', { reply: 'R-TRY-SHARE' })
+  }
+  if (current.tg !== update.fromId) return null
+  const own = update.cardUserId === update.fromId
+  if (current.step === 'share') {
+    if (!own || update.forwarded) return { reply: 'R-OWN-NUMBER' }
+    return update.marked ? save('forward', { reply: 'R-TRY-FORWARD', removeKeyboard: true }, { card: update.messageId }) : save('no-mark', { reply: 'R-TRY-NO-MARK', removeKeyboard: true })
+  }
+  if (current.step !== 'forward') return null
+  if (!own || update.messageId === current.card) return { reply: 'R-TRY-FORWARD' }
+  if (update.forwarded) return { reply: 'R-TRY-HIDE' }
+  if (update.marked) return save('card-passes', { reply: 'R-TRY-CARD' })
+  const done = { ...params('done'), tried_key: TELEGRAM_TRIED_KEY, now: new Date(nowMs).toISOString(), switch_key: TELEGRAM_SIGNIN_SWITCH_KEY }
+  const [saved, , switched] = (await db.batch([{ sql: SAVE_TRY_SQL, params: done }, { sql: TRIED_SQL, params: done }, { sql: SWITCH_ON_SQL, params: done }])) as Array<{ meta?: { changes?: number } }>
+  if (!(Number(saved?.meta?.changes ?? 0) > 0)) return null
+  const switchedOn = Number(switched?.meta?.changes ?? 0) > 0
+  return { reply: switchedOn ? 'R-TRY-ON' : 'R-TRY-WORKED', passed: true, switchedOn }
 }

@@ -296,7 +296,7 @@ async function run() {
     assert.equal(pending.length, 0, 'a marked profile cannot schedule a session slide')
   })
 
-  await check('an active session does not authenticate or slide after its consent version becomes stale', async () => {
+  await check('a stale consent version does not authenticate or slide, and the visit still counts', async () => {
     const accountId = seedAccount()
     const { token } = await session.createPortalSession(ctx.env, accountId)
     const tokenHash = await hashOf(token)
@@ -309,8 +309,8 @@ async function run() {
     assert.equal(stale.status, 'reconsent_required')
     assert.equal(stale.account, null)
     assert.equal(stale.accountId, accountId)
-    assert.equal(pending.length, 0, 'a stale consent session must not queue last-seen or expiry writes')
-    assert.equal(sessionRow(tokenHash).last_seen_at, null)
+    await settle()
+    assert.ok(sessionRow(tokenHash).last_seen_at, 'the visit is stamped before the question of consent')
     assert.equal(sessionRow(tokenHash).expires_at, beforeExpiry)
 
     rawDb.prepare(`UPDATE portal_accounts SET consent_version = '${CONSENT_VERSION}', consent_at = CURRENT_TIMESTAMP, age_confirmed_at = CURRENT_TIMESTAMP WHERE id = ?`).run([accountId])

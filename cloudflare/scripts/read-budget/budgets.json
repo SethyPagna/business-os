@@ -179,6 +179,8 @@
     {"method":"POST","route":"/api/portal-members/:id/actions","class":"N","reason":"write-not-measured"},
     {"method":"GET","route":"/api/portal-telegram","class":"N","reason":"get-not-in-shapes"},
     {"method":"POST","route":"/api/portal-telegram/connect","class":"N","reason":"write-not-measured"},
+    {"method":"GET","route":"/api/portal-telegram/try","class":"N","reason":"get-not-in-shapes"},
+    {"method":"POST","route":"/api/portal-telegram/try","class":"N","reason":"write-not-measured"},
     {"method":"PUT","route":"/api/pos/address-presets","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/products/:id/cost-review/confirm","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/products/:id/suppliers/backfill","class":"N","reason":"write-not-measured"},

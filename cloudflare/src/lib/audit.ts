@@ -440,7 +440,7 @@ async function tellLineLost(env: Env, action: string, entity: string, error: unk
 // the key so a free refusal (an empty password) never hides a later incorrect_password attempt on the same route. Windowed (through this helper
 // only): the restore-permission refusals of routes/system.ts and the Drive restore-stage route in routes/compat.ts, the two exact restore
 // routes of routes/backups.ts (any other path under /api/backups is refused with no row), and every step-up refusal of
-// lib/destructiveStepUp.ts (permission, missing password, wrong password, 429). Not windowed: permitted work, which writes its own row.
+// lib/destructiveStepUp.ts (permission, missing password, wrong password, 429), and what the Telegram sign-in bot turns away (routes/portalTelegram.ts). Not windowed: permitted work, which writes its own row.
 export const REFUSAL_AUDIT_WINDOW_MINUTES = 10
 export async function auditRefusalOnce(env: Env, userId: number | null, userName: string | null, route: string, reason: string): Promise<void> {
   try {

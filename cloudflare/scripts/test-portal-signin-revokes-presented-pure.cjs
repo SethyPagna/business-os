@@ -115,7 +115,7 @@ async function main(sources = {}) {
     assert.deepEqual(after.slice(0, before.length), before, 'the expired row (and every other) is byte-identical: no revoked_at written')
   })
 
-  await check('R3-2 the new session and the revoke of the presented one are ONE batch of two statements, awaited, and nothing else writes portal_sessions', async () => {
+  await check('R3-2 the new session and the revoke of the presented one are ONE batch with the account last use, awaited, and nothing else writes portal_sessions', async () => {
     const a = await signUp(h, '203.0.113.47')
     const b = await signUp(h, '203.0.113.48')
     const log = []
@@ -140,9 +140,10 @@ async function main(sources = {}) {
     const writes = log.filter((e) => (e.kind === 'run' ? [e.sql] : e.sqls).some((s) => /portal_sessions/.test(s) && /^(INSERT|UPDATE|DELETE)/.test(s)))
     assert.equal(writes.length, 1, `exactly one write call touches portal_sessions, got ${JSON.stringify(writes)}`)
     assert.equal(writes[0].kind, 'batch', 'the insert and the revoke go through one batch')
-    assert.equal(writes[0].sqls.length, 2)
+    assert.equal(writes[0].sqls.length, 3)
     assert.match(writes[0].sqls[0], /^INSERT INTO portal_sessions/)
     assert.match(writes[0].sqls[1], /^UPDATE portal_sessions SET revoked_at/)
+    assert.match(writes[0].sqls[2], /^UPDATE portal_accounts SET last_seen_at/)
     // awaited: the revoke has happened by the time the response is returned
     assert.equal((await me(h, a.token)).body.account, null)
   })

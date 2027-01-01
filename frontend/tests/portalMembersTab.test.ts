@@ -172,14 +172,20 @@ await check('Khmer: no English word is left', async () => {
   await tab.unmount()
 })
 
-async function openPanel(answers: { status: Record<string, unknown>; connect?: Record<string, unknown> }, { settings = {}, admin = true }: { settings?: Record<string, unknown>; admin?: boolean } = {}) {
+async function openPanel(answers: { status: Record<string, unknown>; connect?: Record<string, unknown>; proof?: Record<string, unknown> }, { settings = {}, admin = true }: { settings?: Record<string, unknown>; admin?: boolean } = {}) {
   const saved: unknown[] = []
   let asked = 0
   const t = (key: string) => PACKS.en[key] ?? key
   const surface = await harness.mount({
     component: 'components/catalog/editor/TelegramSignInPanel.tsx',
     app: { t, settings, user: admin ? { id: 1, role_code: 'admin', permissions: { all: true } } : { id: 2, permissions: { customer_portal: true } }, saveSettings: async (updates: unknown) => { saved.push(updates); return { success: true } } },
-    doubles: { 'api/portalTransport.ts': { getPortalTelegramSetup: async () => { asked += 1; return answers.status }, connectPortalTelegram: async () => { if (!answers.connect) throw new Error('server words'); return answers.connect } } },
+    doubles: {
+      'api/portalTransport.ts': {
+        getPortalTelegramSetup: async () => { asked += 1; return answers.status }, connectPortalTelegram: async () => { if (!answers.connect) throw new Error('server words'); return answers.connect },
+        getPortalTelegramTry: async () => answers.proof ?? { tried: true, switch: (settings[SWITCH] as string | undefined) ?? null, step: null }, startPortalTelegramTry: async () => ({ link: 'https://t.me/example_test_bot?start=NOT-A-REAL', expiresInSeconds: 900 }),
+      },
+      'components/catalog/telegram/PortalTelegramSignIn.tsx': { PhoneCode: () => null },
+    },
   })
   return Object.assign(surface, { saved, asked: () => asked, box: () => surface.find((node) => node.getAttribute('id') === 'portal-telegram-signin', 'switch') })
 }
@@ -212,6 +218,23 @@ await check('the editor: off is always possible, every state has words, and Tele
   const erring = await openPanel({ status: { state: 'connected', bot: 'b', since: '2026-12-19T00:00:00.000Z', lastErrorAt: '2026-12-20T03:00:00.000Z' } })
   assert.match(words(erring), /Last error: /)
   await erring.unmount()
+})
+
+await check('the editor: no switching on before a try; what the try found is said', async () => {
+  const connected = { state: 'connected', bot: 'example_test_bot', since: '2026-12-28T03:00:00.000Z', lastErrorAt: null }
+  for (const [proof, said] of [
+    [{ tried: false, switch: null, step: null }, /Try it first\./],
+    [{ tried: false, switch: null, step: 'no-mark' }, /Telegram sent no mark\. Sign-in stays off\./],
+    [{ tried: false, switch: null, step: 'card-passes' }, /An old card looks like a new one\. Sign-in stays off\./],
+    [{ tried: true, switch: 'false', step: 'done' }, /The try worked\. You turned this off; turn it on here\./],
+  ] as const) {
+    const panel = await openPanel({ status: connected, proof })
+    assert.match(words(panel), said)
+    assert.equal(reactProps(panel.box()).disabled, !proof.tried, said.source)
+    await panel.click(panel.button('Try'))
+    assert.match(words(panel), /Open Telegram/)
+    await panel.unmount()
+  }
 })
 
 await check('the editor: not an administrator, no panel and no question to the Worker', async () => {

@@ -201,7 +201,8 @@ function person(id, { first_name = 'Test', last_name, language_code = 'en' } = {
     id, message,
     presses: (token) => message({ text: `/start ${token}` }),
     writes: (text) => message({ text }),
-    shares: (phone, userId = id) => message({ contact: { phone_number: phone, first_name, ...(userId === null ? {} : { user_id: userId }) } }),
+    // The bot's button sends the card as an answer to the bot's message. A card typed in or forwarded with the name hidden has no such mark.
+    shares: (phone, userId = id, asked = { message_id: 4, date: 1, chat, from: { id: 123456, is_bot: true, first_name: 'Bot' } }) => message({ contact: { phone_number: phone, first_name, ...(userId === null ? {} : { user_id: userId }) }, ...(asked ? { reply_to_message: asked } : {}) }),
     taps: (data) => ({ update_id: (update += 1), callback_query: { id: `cb-${update}`, from, chat_instance: '1', data, message: { message_id: 5, date: 1, chat, text: 'asked' } } }),
   }
 }

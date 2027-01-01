@@ -5,7 +5,7 @@ import { getSessionUser, type SessionUser } from '../lib/auth'
 import { bumpVersions } from '../lib/cache'
 import { getDb } from '../lib/db'
 import { isAdminControlUser } from '../lib/permissions'
-import { normalizeBotUsername, storedBot, telegramBotName, TELEGRAM_SIGNIN_BOT_KEY, telegramSigninConfigured, type TelegramSigninEnv } from '../lib/portalTelegramGate'
+import { normalizeBotUsername, parseTelegramTry, resetPortalTelegramGateMemo, startTelegramTry, storedBot, telegramBotName, TELEGRAM_SIGNIN_BOT_KEY, TELEGRAM_SIGNIN_SWITCH_KEY, TELEGRAM_SWITCH_TRY_AGAIN, TELEGRAM_TRIED_KEY, TELEGRAM_TRY_KEY, TELEGRAM_TRY_SECONDS, telegramSigninConfigured, type TelegramSigninEnv } from '../lib/portalTelegramGate'
 import { botIdFromToken, portalNowIso } from '../lib/portalTelegramToken'
 import { isStaffHostname } from '../lib/publicHostGate'
 import type { Env } from '../index'
@@ -88,13 +88,55 @@ app.post('/connect', async (c) => {
     url: webhookAddress(env), secret_token: env.PORTAL_TELEGRAM_WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query'], drop_pending_updates: true,
   })
   if (!connected) return c.json({ state: 'unreachable' })
-  await getDb(env).prepare(`INSERT INTO settings (key, value, updated_at) VALUES (@bot_key, @bot, CURRENT_TIMESTAMP), (@since_key, @since, CURRENT_TIMESTAMP)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
-    .run({ bot_key: TELEGRAM_SIGNIN_BOT_KEY, bot: storedBot(env, bot), since_key: CONNECTED_AT_KEY, since: portalNowIso() })
+  const stored = storedBot(env, bot)
+  // What a try proved holds for the bot it was made with: another bot puts the sign-in off and is tried again.
+  const otherBot = "EXISTS (SELECT 1 FROM settings WHERE key = @bot_key AND substr(value, 1, instr(value, ':')) <> substr(@bot, 1, instr(@bot, ':')))"
+  await getDb(env).batch([
+    {
+      sql: `UPDATE settings SET value = @off, updated_at = CURRENT_TIMESTAMP WHERE key = @switch_key AND value = 'true' AND ${otherBot}`,
+      params: { off: TELEGRAM_SWITCH_TRY_AGAIN, switch_key: TELEGRAM_SIGNIN_SWITCH_KEY, bot_key: TELEGRAM_SIGNIN_BOT_KEY, bot: stored },
+    },
+    {
+      sql: `DELETE FROM settings WHERE key IN (@tried_key, @try_key) AND ${otherBot}`,
+      params: { tried_key: TELEGRAM_TRIED_KEY, try_key: TELEGRAM_TRY_KEY, bot_key: TELEGRAM_SIGNIN_BOT_KEY, bot: stored },
+    },
+    {
+      sql: `INSERT INTO settings (key, value, updated_at) VALUES (@bot_key, @bot, CURRENT_TIMESTAMP), (@since_key, @since, CURRENT_TIMESTAMP)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      params: { bot_key: TELEGRAM_SIGNIN_BOT_KEY, bot: stored, since_key: CONNECTED_AT_KEY, since: portalNowIso() },
+    },
+  ])
+  resetPortalTelegramGateMemo()
   await bumpVersions(env, ['settings'])
   const user = c.get('user')
   await audit(env, user.id, actorSnapshot(user), 'connect', 'portal_telegram', null, { bot })
   return c.json(await connection(c))
+})
+
+// Where the try stands, from the database alone: the panel asks again and again while the administrator is on the phone.
+async function tryState(env: Env) {
+  const rows = new Map((await getDb(env).prepare('SELECT key, value FROM settings WHERE key IN (@switch_key, @tried_key, @try_key)')
+    .all<{ key: string; value: string }>({ switch_key: TELEGRAM_SIGNIN_SWITCH_KEY, tried_key: TELEGRAM_TRIED_KEY, try_key: TELEGRAM_TRY_KEY })).map((row) => [row.key, row.value]))
+  const running = parseTelegramTry(rows.get(TELEGRAM_TRY_KEY))
+  const over = running && (running.step === 'no-mark' || running.step === 'card-passes' || running.step === 'done')
+  return {
+    tried: rows.has(TELEGRAM_TRIED_KEY),
+    switch: rows.get(TELEGRAM_SIGNIN_SWITCH_KEY) ?? null,
+    step: running && (over || running.until > Date.now()) ? running.step : null,
+  }
+}
+
+app.get('/try', async (c) => c.json(await tryState(c.env)))
+
+app.post('/try', async (c) => {
+  const env = c.env as TelegramSigninEnv
+  const now = await connection(c)
+  if (now.state !== 'connected') return c.json({ error: 'Connect the bot first.', code: 'telegram_not_connected' }, 409)
+  if ((await tryState(env)).switch === 'true') return c.json({ error: 'Telegram sign-in is already on.', code: 'telegram_already_on' }, 409)
+  const token = await startTelegramTry(getDb(env))
+  const user = c.get('user')
+  await audit(env, user.id, actorSnapshot(user), 'try_started', 'portal_telegram', null, {})
+  return c.json({ link: `https://t.me/${now.bot}?start=${token}`, expiresInSeconds: TELEGRAM_TRY_SECONDS })
 })
 
 export default app

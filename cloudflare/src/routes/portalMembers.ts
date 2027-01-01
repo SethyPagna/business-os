@@ -46,7 +46,7 @@ type MemberRow = {
 }
 type Suggestion = { id: number; name: string | null; number: string | null; phone?: string | null }
 
-// Last seen is the hourly stamp of the member's sessions; portal_accounts.last_seen_at is only written by a sign-in.
+// Last seen is the hourly stamp of the member's sessions; portal_accounts.last_seen_at is coarser, once a day.
 const MEMBER_SQL = `SELECT a.id, a.member_code, a.name, a.phone, a.status, a.link_version, a.contact_id, a.created_at,
     (SELECT MAX(strftime('%Y-%m-%dT%H:%M:%fZ', s.last_seen_at)) FROM portal_sessions s WHERE s.account_id = a.id) AS last_seen_at,
     a.telegram_user_id IS NOT NULL AS has_telegram, a.telegram_verified_at AS phone_proved_at,

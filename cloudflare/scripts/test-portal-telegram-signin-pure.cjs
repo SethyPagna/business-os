@@ -540,7 +540,7 @@ check('T-C11 a forwarded button tapped by another user: not a member -> 0 writes
 })
 
 // ---------------------------------------------------------------- T-C9
-const EXPECTED_IDS = ['R-CONFIRM', 'R-SHARE', 'R-JOINED', 'R-SIGNED-IN', 'R-USED', 'R-CAP', 'R-BUSY', 'R-LATER', 'R-STALE', 'R-PAUSED', 'R-OFF', 'R-TOO-MANY', 'R-TERMS', 'R-OWN-NUMBER', 'R-PHONE-BAD', 'R-ANON', 'R-PHONE-HELD', 'R-DONE-ALREADY', 'R-WRONG-CODE', 'R-HELP']
+const EXPECTED_IDS = ['R-CONFIRM', 'R-SHARE', 'R-JOINED', 'R-SIGNED-IN', 'R-USED', 'R-CAP', 'R-BUSY', 'R-LATER', 'R-STALE', 'R-PAUSED', 'R-OFF', 'R-TOO-MANY', 'R-TERMS', 'R-OWN-NUMBER', 'R-PHONE-BAD', 'R-ANON', 'R-PHONE-HELD', 'R-DONE-ALREADY', 'R-WRONG-CODE', 'R-HELP', 'R-TRY-SHARE', 'R-TRY-FORWARD', 'R-TRY-HIDE', 'R-TRY-ON', 'R-TRY-WORKED', 'R-TRY-NO-MARK', 'R-TRY-CARD']
 const KHMER = /[ក-៿]/
 
 check('T-C9 every reply id of the design has an English and a Khmer text', async () => {

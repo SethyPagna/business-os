@@ -10,6 +10,8 @@ const STATUS = '/api/portal-telegram'
 const CONNECT = '/api/portal-telegram/connect'
 const OURS = `${STAFF_URL}${WEBHOOK}`
 const ADMIN = { all: true }
+// What a passed try leaves behind (test-portal-telegram-try-pure.cjs makes one).
+const PROVE = "INSERT INTO settings (key, value) VALUES ('customer_portal_telegram_tried_at', '2026-12-31T00:00:00.000Z')"
 const PRIVATE = [SETUP.PORTAL_TELEGRAM_BOT_TOKEN, SETUP.PORTAL_TELEGRAM_WEBHOOK_SECRET, SETUP.PORTAL_ABUSE_HMAC_SECRET]
 
 // Telegram's side: one bot and the address it sends to.
@@ -50,6 +52,8 @@ async function main() {
     assert.equal(answer.status, 200, answer.text)
     assert.equal(answer.json.state, 'connected')
     assert.equal(answer.json.bot, 'Example_Test_Bot', 'the name as Telegram gives it; nobody typed one')
+    assert.equal((await admin.post('/api/settings', { [SWITCH]: 'true' })).json.code, 'telegram_try_required', 'connected, not yet tried')
+    w.raw.prepare(PROVE).run()
     assert.equal((await admin.post('/api/settings', { [SWITCH]: 'true' })).status, 200)
     w.later(31) // the switch is read again
     assert.equal((await w.browser().get('/api/portal/config')).json.telegramSignin, true)
@@ -118,7 +122,9 @@ async function main() {
     assert.deepEqual(side.bot.asked, [])
   })
 
-  await check('only an administrator turns the switch, or says which bot customers are sent to', telegram(), {}, async ({ w, admin }) => {
+  const connected = { bot: BOT, settings: { customer_portal_telegram_connected_at: '2026-12-19T00:00:00.000Z' } }
+  await check('only an administrator turns the switch, or says which bot customers are sent to', telegram(), connected, async ({ w, admin }) => {
+    w.raw.prepare(PROVE).run()
     const turnOn = { [SWITCH]: 'true' }
     const sok = w.staff('sok', { settings: true, customer_portal: true })
     for (const change of [turnOn, { [BOT_KEY]: '123456:a_bot_of_my_own' }]) {

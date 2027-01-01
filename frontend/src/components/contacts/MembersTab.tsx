@@ -231,6 +231,7 @@ function MemberDetail({ member, t, busy, mayAct, customerLink, linkButton, onAct
                 )
               })}
             </div>
+            {member.phoneProvedAt ? <p className="text-sm text-gray-600 dark:text-gray-300"><Sentences text={t('members_new_telegram_note')} /></p> : null}
           </>
         ) : null}
         {record?.items.length ? (
