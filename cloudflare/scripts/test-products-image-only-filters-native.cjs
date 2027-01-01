@@ -174,7 +174,7 @@ async function main() {
 
     })
     await section("N3: filters the role can never use are a 400", async () => {
-    for (const key of ['supplier=SupplierX', 'branchId=2', 'branch_id=2', 'promo=promoted', 'issueState=negative_stock', 'rankIds=1,2', 'ids=1,2',
+    for (const key of ['supplier=SupplierX', 'branchId=2', 'branch_id=2', 'promo=promoted', 'issueState=negative_stock', 'ids=1,2',
       'tag_label=TagX', 'unit=pcs', 'initial=A', 'groupState=standalone', 'merged=auto', 'searchFields=name', 'stock_state=out',
       'money_precision_version=1', 'surface=products&include=cost', 'nonce=1']) {
       await refused('io_all', 'search', key.replace('surface=products&', ''), 400, 'image_only_filter_invalid', key.replace('surface=products&', '').split('=')[0])

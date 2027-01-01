@@ -209,12 +209,14 @@ const GOLDEN = {
   q_upc_short: ['57391b2ec654c239cc6e43b2d5e40f2708743e95adae09d823dc5d006b015804', 2243, 210],
   q_upc_ean: ['bdff6586c57519d3794ef5d379786fcad31ac7f124f7f9bffd7b2fd6aa7d84ae', 2149, 110],
   q_upc_a_branch: ['bdff6586c57519d3794ef5d379786fcad31ac7f124f7f9bffd7b2fd6aa7d84ae', 2149, 110],
-  index_p0: ['48e0d34c2f90b1f50497180964d0ec2158232aed3a54d3843ed89ecdbf43850e', 3073, 1070],
-  index_p1: ['aa3577679394938407abfc3e78b0f5f61163982b10ffb05d3d4dace2b801964a', 3121, 1120],
+  index_p0: ['1162c5ff9f45b46a7de720f1e6c21a00330da5681bcead0a33df3895e27fd4cd', 3073, 1070], // the page hash in it changed once (6.0.5150), the rows did not
+  index_p1: ['88dbb10450a1772614ff79d385ae3b139108dd034d2144f03e40ab06fbcc3288', 3121, 1120], // as index_p0
 }
 
 const PRINT = Boolean(process.env.PRINT_GOLDEN)
 const root = path.resolve(__dirname, '..')
+// The read switches are asked for again every few seconds, by whichever request comes then (lib/readSwitches.ts SWITCH_ROWS_SQL): not a cost of that request.
+const SWITCH_READ = /^SELECT key, value FROM system_flags WHERE key IN \(/
 const COUNT_ONLY = /SELECT COUNT\(\*\) AS count FROM families/
 
 async function main() {
@@ -226,6 +228,9 @@ async function main() {
       if (label === Object.keys(UPC_BATTERY)[0]) for (const [id, barcode] of Object.entries(UPC_ROWS)) await world.db.prepare('UPDATE products SET barcode = ? WHERE id = ?').bind(barcode, Number(id)).run()
       const r = await world.call(route)
       assert.equal(r.status, 200, `${label}: status ${r.status} ${r.text.slice(0, 200)}`)
+      const switches = r.log.filter((entry) => SWITCH_READ.test(entry.sql))
+      for (const entry of switches) r.rows -= entry.rows
+      if (process.env.PRINT_SWITCH_READS && switches.length) console.log(label, r.rows, 'and the switches', switches.map((entry) => entry.rows).join())
       out[label] = r
       // Immediately: the page cache lives 20 seconds and the battery takes longer than that.
       if (label === 'browse') hit = await world.call(route)

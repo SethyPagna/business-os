@@ -87,11 +87,15 @@ check('each filter needs its own grant (403 image_only_filter_hidden, parameter 
 })
 
 check('unknown or never-allowed keys are a 400, even beside valid ones', () => {
-  for (const key of ['supplier', 'branchId', 'branch_id', 'promo', 'issueState', 'issue_state', 'rankIds', 'rankTiers', 'ids', 'id', 'tag_label',
+  for (const key of ['supplier', 'branchId', 'branch_id', 'promo', 'issueState', 'issue_state', 'ids', 'id', 'tag_label',
     'unit', 'initial', 'groupState', 'group_state', 'merged', 'stock_state', 'searchMode', 'money_precision_version', 'include', 'metadata', 'nonce']) {
     refusal({ [key]: '1' }, ALL, 400, 'image_only_filter_invalid', key)
     refusal({ stockState: 'low', [key]: '1' }, ALL, 400, 'image_only_filter_invalid', key)
   }
+  // A search the device answered from its own list asks by id: passed on as sent, and only when there is something in it.
+  assert.deepStrictEqual(parseImageOnlyQuery({ rankIds: '3,1', rankTiers: '23' }, NONE).query, { rankIds: '3,1', rankTiers: '23' })
+  assert.deepStrictEqual(parseImageOnlyQuery({ rankIds: ' ', query: 'a' }, NONE).query, { query: 'a' })
+  refusal({ rankIds: '3,1', stockState: 'low' }, NONE, 403, 'image_only_filter_hidden', 'stockState')
   // A sibling route may declare its own transport keys; they are dropped from the rebuilt query.
   const parsed = parseImageOnlyQuery({ metadata: '0', query: 'a' }, NONE, ['metadata'])
   assert.deepStrictEqual(parsed.query, { query: 'a' })
