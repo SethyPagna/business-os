@@ -475,6 +475,15 @@ export default function Login() {
       try {
         remembered = JSON.parse(localStorage.getItem(STORAGE_KEYS.ORGANIZATION) || 'null') as OrganizationMatch | null
       } catch (_) {}
+      const rememberedUsable = remembered && (remembered.public_id || remembered.slug || remembered.id)
+        ? remembered
+        : null
+      const choose = (shop: OrganizationMatch) => {
+        setOrganizationSearch(shop.name || shop.slug || '')
+        setOrganizationId(shop.public_id || shop.slug || '')
+        setOrganizationMatches([shop])
+        setOrganizationExpanded(false)
+      }
       try {
         const boot = await withLoaderTimeout(
           () => authApi.getOrganizationBootstrap?.(),
@@ -482,17 +491,11 @@ export default function Login() {
         )
         if (!isTrackedRequestCurrent(organizationBootstrapRequestRef, requestId)) return
         const serverOrg = boot?.organization || null
-        const rememberedUsable = remembered && (remembered.public_id || remembered.slug || remembered.id)
-          ? remembered
-          : null
         const fallbackOrg = serverOrg && !boot?.organizationCreationEnabled
           ? serverOrg
           : (rememberedUsable || serverOrg || null)
         if (fallbackOrg) {
-          setOrganizationSearch(fallbackOrg.name || fallbackOrg.slug || '')
-          setOrganizationId(fallbackOrg.public_id || fallbackOrg.slug || '')
-          setOrganizationMatches(fallbackOrg ? [fallbackOrg] : [])
-          setOrganizationExpanded(false)
+          choose(fallbackOrg)
           rememberOrganization(fallbackOrg)
           if (boot?.organization && !boot.organizationCreationEnabled) {
             setOrganizationLocked(true)
@@ -500,8 +503,12 @@ export default function Login() {
         }
       } catch (_) {
         if (isTrackedRequestCurrent(organizationBootstrapRequestRef, requestId)) {
-          setOrganizationBootstrapFailed(true)
-          setOrganizationExpanded(true)
+          // The shop of the last sign-in is enough to sign in again, so a refused or failed lookup stops nobody.
+          if (rememberedUsable) choose(rememberedUsable)
+          else {
+            setOrganizationBootstrapFailed(true)
+            setOrganizationExpanded(true)
+          }
         }
       } finally {
         if (isTrackedRequestCurrent(organizationBootstrapRequestRef, requestId)) setOrganizationBootstrapped(true)
