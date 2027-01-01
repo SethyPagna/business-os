@@ -99,6 +99,35 @@ export const PORTAL_TELEGRAM_TEXTS: Readonly<Record<PortalTelegramReplyId, Row>>
     en: 'Open the website and press Continue with Telegram.',
     km: 'សូមបើកគេហទំព័រ ហើយចុច «បន្តជាមួយ Telegram»។',
   },
+  'R-TRY-SHARE': {
+    en: 'A try of the sign-in. Tap the button below to share your phone number.',
+    km: 'ការសាកល្បងការចូលគណនី។ ចុចប៊ូតុងខាងក្រោមដើម្បីចែករំលែកលេខទូរស័ព្ទរបស់អ្នក។',
+    button: { en: 'Share my phone number', km: 'ចែករំលែកលេខទូរស័ព្ទរបស់ខ្ញុំ' },
+  },
+  'R-TRY-FORWARD': {
+    en: 'Now forward the card you just sent to this chat. Tap the line above the text field and choose Hide sender\'s name.',
+    km: 'ឥឡូវ សូមបញ្ជូនបន្ត (Forward) កាតដែលអ្នកទើបផ្ញើ មកការជជែកនេះ។ ចុចបន្ទាត់ខាងលើប្រអប់សរសេរ ហើយជ្រើស «Hide sender\'s name»។',
+  },
+  'R-TRY-HIDE': {
+    en: 'The sender\'s name was not hidden. Forward the card again and choose Hide sender\'s name.',
+    km: 'ឈ្មោះអ្នកផ្ញើមិនបានលាក់ទេ។ សូមបញ្ជូនបន្តកាតនោះម្តងទៀត ហើយជ្រើស «Hide sender\'s name»។',
+  },
+  'R-TRY-ON': {
+    en: 'Sign-in with Telegram is on.',
+    km: 'ការចូលគណនីតាម Telegram បានបើកហើយ។',
+  },
+  'R-TRY-WORKED': {
+    en: 'The try worked. Sign-in is off: turn it on in the website editor.',
+    km: 'ការសាកល្បងបានជោគជ័យ។ ការចូលគណនីកំពុងបិទ៖ សូមបើកវានៅក្នុងកម្មវិធីកែគេហទំព័រ។',
+  },
+  'R-TRY-NO-MARK': {
+    en: 'Telegram sent no mark. Sign-in stays off.',
+    km: 'Telegram មិនបានផ្ញើសញ្ញាទេ។ ការចូលគណនីនៅតែបិទ។',
+  },
+  'R-TRY-CARD': {
+    en: 'An old card looks like a new one. Sign-in stays off.',
+    km: 'កាតចាស់មើលទៅដូចកាតថ្មី។ ការចូលគណនីនៅតែបិទ។',
+  },
 }
 
 export const PORTAL_TELEGRAM_REPLY_IDS = Object.keys(PORTAL_TELEGRAM_TEXTS) as PortalTelegramReplyId[]

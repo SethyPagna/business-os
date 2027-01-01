@@ -138,7 +138,7 @@ open('GET /sitemap.xml', [404], 'for search engines; the staff host has none')
 open('GET /health', [200], 'is the server up: a fixed word and the time')
 open('GET /health/ready', [200, 503], 'can the server read its database: two fixed words')
 for (const address of ['POST /api/portal/auth/telegram/start', 'POST /api/portal/auth/telegram/poll', 'GET /api/portal/account/devices', 'POST /api/portal/account/devices/sign-out-others', 'POST /api/portal/telegram/webhook',
-  'GET /api/portal-members', 'GET /api/portal-members/:id/history', 'POST /api/portal-members/:id/actions', 'GET /api/portal-telegram', 'POST /api/portal-telegram/connect']) open(address, [404], 'customer sign-in through Telegram: not there until the shop turns it on')
+  'GET /api/portal-members', 'GET /api/portal-members/:id/history', 'POST /api/portal-members/:id/actions', 'GET /api/portal-telegram', 'POST /api/portal-telegram/connect', 'GET /api/portal-telegram/try', 'POST /api/portal-telegram/try']) open(address, [404], 'customer sign-in through Telegram: not there until the shop turns it on')
 open('POST /api/system/client-error', [200], 'the app reports its own crash: nothing is kept without a place to report to')
 open('GET /ws', [426], 'live updates; without an upgrade there is nothing to say')
 open('GET /uploads/*', [404], 'product and post pictures shown on the public shop')

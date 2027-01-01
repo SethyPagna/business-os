@@ -18,6 +18,8 @@ export type PortalTelegramReplyId =
   | 'R-CONFIRM' | 'R-SHARE' | 'R-JOINED' | 'R-SIGNED-IN' | 'R-USED' | 'R-CAP' | 'R-BUSY' | 'R-LATER' | 'R-STALE' | 'R-PAUSED'
   | 'R-OFF' | 'R-TOO-MANY' | 'R-TERMS' | 'R-OWN-NUMBER' | 'R-PHONE-BAD' | 'R-ANON' | 'R-PHONE-HELD' | 'R-DONE-ALREADY'
   | 'R-WRONG-CODE' | 'R-HELP'
+  // The administrator's one try before sign-in may be on (lib/portalTelegramGate.ts).
+  | 'R-TRY-SHARE' | 'R-TRY-FORWARD' | 'R-TRY-HIDE' | 'R-TRY-ON' | 'R-TRY-WORKED' | 'R-TRY-NO-MARK' | 'R-TRY-CARD'
 
 // The website's hand-written languages in index order. The four Google languages sit on top of the English copy, so they send 'en'.
 export const PORTAL_TELEGRAM_LOCALES: readonly string[] = ['en', 'km']
@@ -323,7 +325,8 @@ export function parseCallbackData(data: unknown): { token: string; choice: 0 | 1
 export type ClassifiedUpdate =
   | { kind: 'ignore' }
   | { kind: 'start'; fromId: number; token: string; languageCode: string | null }
-  | { kind: 'contact'; fromId: number; languageCode: string | null; contact: { userId: unknown; phoneNumber: unknown; firstName: string | null; lastName: string | null } }
+  // userId is null unless the card is the answer to our bot's button; cardUserId, forwarded and marked are what the message itself says.
+  | { kind: 'contact'; fromId: number; languageCode: string | null; cardUserId: unknown; forwarded: boolean; marked: boolean; contact: { userId: unknown; phoneNumber: unknown; firstName: string | null; lastName: string | null } }
   | { kind: 'help'; fromId: number; languageCode: string | null }
   | { kind: 'callback'; callbackId: string; fromId: number; token: string; choice: 0 | 1 | 2; languageCode: string | null }
   | { kind: 'stale'; callbackId: string }
@@ -346,25 +349,34 @@ function languageOf(from: Record<string, unknown>): string | null {
   return typeof from.language_code === 'string' ? from.language_code.slice(0, 16) : null
 }
 
-export function classifyUpdate(body: unknown): ClassifiedUpdate {
+export function classifyUpdate(body: unknown, botId: string | null): ClassifiedUpdate {
   if (!isRecord(body) || typeof body.update_id !== 'number' || !Number.isSafeInteger(body.update_id)) return IGNORE
   const hasMessage = body.message !== undefined
   const hasCallback = body.callback_query !== undefined
   if (hasMessage === hasCallback) return IGNORE
-  return hasMessage ? classifyMessage(body.message) : classifyCallback(body.callback_query)
+  return hasMessage ? classifyMessage(body.message, botId) : classifyCallback(body.callback_query)
 }
 
 // A forwarded card can be old: its number may have a new owner by now. Only the button sends the number Telegram knows today.
 const isForwarded = (message: Record<string, unknown>) =>
   message.forward_origin !== undefined || message.forward_date !== undefined || message.forward_from !== undefined
 
-function classifyMessage(message: unknown): ClassifiedUpdate {
+// A card forwarded with the sender's name hidden can carry none of those marks, so the card also has to be an answer to our own bot, which is
+// what pressing the button sends. Without that answer mark it is refused.
+const answersBot = (message: Record<string, unknown>, botId: string | null) => {
+  const asked = message.reply_to_message
+  return botId !== null && isRecord(asked) && isRecord(asked.from) && asked.from.id === Number(botId)
+}
+
+function classifyMessage(message: unknown, botId: string | null): ClassifiedUpdate {
   if (!isRecord(message) || !isRecord(message.chat) || message.chat.type !== 'private') return IGNORE
   const from = message.from
   if (!validSender(from) || message.chat.id !== from.id) return IGNORE
   const languageCode = languageOf(from)
   if (isRecord(message.contact)) {
-    return { kind: 'contact', fromId: from.id, languageCode, contact: { userId: isForwarded(message) ? null : message.contact.user_id, phoneNumber: message.contact.phone_number, firstName: rawName(from.first_name), lastName: rawName(from.last_name) } }
+    const forwarded = isForwarded(message)
+    const marked = answersBot(message, botId)
+    return { kind: 'contact', fromId: from.id, languageCode, cardUserId: message.contact.user_id, forwarded, marked, contact: { userId: forwarded || !marked ? null : message.contact.user_id, phoneNumber: message.contact.phone_number, firstName: rawName(from.first_name), lastName: rawName(from.last_name) } }
   }
   const start = typeof message.text === 'string' ? /^\/start ([A-Za-z0-9_-]{51})$/.exec(message.text) : null
   if (start) return { kind: 'start', fromId: from.id, token: start[1], languageCode }

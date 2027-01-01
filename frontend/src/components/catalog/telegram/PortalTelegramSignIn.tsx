@@ -137,7 +137,7 @@ export default function PortalTelegramSignIn({ copy, language, onSignedIn, onUse
 }
 
 // On a computer the bot is usually on the phone beside it. Without the picture the button above still works.
-function PhoneCode({ link, caption }: { link: string; caption: string }) {
+export function PhoneCode({ link, caption }: { link: string; caption: string }) {
   const [picture, setPicture] = useState('')
   useEffect(() => {
     if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return undefined

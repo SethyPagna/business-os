@@ -30,15 +30,17 @@ const SENSITIVE_KEYS = new Set([
   'session_idle_days',
 ])
 
-// System-owned rows (6.0.993): written and read only by the Worker's own cron
-// code, never by a person. They hold the rotating cron's cursor and per-step
+// System-owned rows (6.0.993): written and read only by the Worker's own code,
+// never through the settings screen. The try of the customers' Telegram sign-in
+// and its proof are two of them: what the try proved cannot be typed in. The rest
+// belong to the cron. They hold the rotating cron's cursor and per-step
 // error text (lib/cronRotation.ts) and the retention sweeps' last-run stamps
 // (audit_log_retention_last_run, import_retention_last_run,
 // ephemeral_retention_last_run[:group]). No screen reads them (cron health has
 // its own Settings-gated endpoint, /api/runtime/cron-health, which reads the
 // rows directly), so they are withheld from every settings map for everyone and
 // POST /api/settings refuses them for everyone, administrators included.
-const SYSTEM_OWNED_KEYS = new Set(['cron_rotation_state', 'cron_heavy_state'])
+const SYSTEM_OWNED_KEYS = new Set(['cron_rotation_state', 'cron_heavy_state', 'customer_portal_telegram_try', 'customer_portal_telegram_tried_at'])
 
 export function isSystemOwnedSettingKey(key: string): boolean {
   const normalized = String(key || '').trim().toLowerCase()
@@ -49,7 +51,7 @@ export function isSystemOwnedSettingKey(key: string): boolean {
 // MAX(updated_at) stamps (routes/settings.ts): the cron rewrites its rows every
 // five minutes, and a stamp that moves on its own makes a user's save look
 // stale. A test pins this to isSystemOwnedSettingKey.
-export const NOT_SYSTEM_OWNED_SETTING_SQL = String.raw`lower(key) NOT IN ('cron_rotation_state', 'cron_heavy_state') AND lower(key) NOT LIKE '%\_last\_run' ESCAPE '\' AND lower(key) NOT LIKE '%\_last\_run:%' ESCAPE '\'`
+export const NOT_SYSTEM_OWNED_SETTING_SQL = String.raw`lower(key) NOT IN ('cron_rotation_state', 'cron_heavy_state', 'customer_portal_telegram_try', 'customer_portal_telegram_tried_at') AND lower(key) NOT LIKE '%\_last\_run' ESCAPE '\' AND lower(key) NOT LIKE '%\_last\_run:%' ESCAPE '\'`
 
 // The newest updated_at among the rows that are NOT system-owned, from rows already read: the answer of
 // `SELECT MAX(updated_at) FROM settings WHERE ${NOT_SYSTEM_OWNED_SETTING_SQL}` without a second pass over the table (GET /api/settings). Same ordering as

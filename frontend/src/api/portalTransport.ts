@@ -116,6 +116,21 @@ export function connectPortalTelegram(): Promise<PortalTelegramSetup> {
   return apiFetch('POST', '/api/portal-telegram/connect', {}) as Promise<PortalTelegramSetup>
 }
 
+// The try that has to pass before the sign-in can be on: `step` is where the one that runs stands.
+export type PortalTelegramTry = {
+  tried: boolean
+  switch: string | null
+  step: 'start' | 'share' | 'forward' | 'no-mark' | 'card-passes' | 'done' | null
+}
+
+export function getPortalTelegramTry(): Promise<PortalTelegramTry> {
+  return apiFetch('GET', '/api/portal-telegram/try') as Promise<PortalTelegramTry>
+}
+
+export function startPortalTelegramTry(): Promise<{ link: string; expiresInSeconds: number }> {
+  return apiFetch('POST', '/api/portal-telegram/try', {}) as Promise<{ link: string; expiresInSeconds: number }>
+}
+
 export function getPortalSubmissionsForReview(): Promise<unknown> {
   return route('portalSubmissions:get', () => apiFetch('GET', '/api/portal/submissions/review'), () => [])
 }
