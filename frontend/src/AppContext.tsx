@@ -2806,8 +2806,9 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
   const fmtUSD = useCallback((n: unknown): string => {
     return `${usdSymbol}${roundDisplayMoney(n || 0).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 })}`
   }, [usdSymbol])
+  // Riel has no decimals (owner); the stored figure is untouched.
   const fmtKHR = useCallback((n: unknown): string => {
-    return `${roundDisplayMoney(n || 0).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 })}${khrSymbol}`
+    return `${roundDisplayMoney(n || 0).toLocaleString('en-US', { maximumFractionDigits:0 })}${khrSymbol}`
   }, [khrSymbol])
   const formatPrice = useCallback((usd: unknown, khr?: unknown): string => {
     const u = normalizePriceValue(usd || 0)

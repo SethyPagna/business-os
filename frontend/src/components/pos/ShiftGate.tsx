@@ -100,7 +100,7 @@ const sharedShiftFailures = new Set<string>()
 const shiftSubscribers = new Set<(key: string, next: ShiftState | null) => void>()
 // De-dupes the mount fetch: both components mount together on POS open, and
 // without this they would each ask the Worker for the same row.
-const shiftInflight = new Map<string, Promise<ShiftDayRead>>()
+const shiftInflight = new Map<string, { request: Promise<ShiftDayRead>; scope: ActorReadScope }>()
 const shiftScopes = new Map<string, ActorReadScope>()
 export const SHIFT_BRANCH_CHANGED_EVENT = 'business-os:pos-branch-changed'
 export const SHIFT_STATE_CHANGED_EVENT = 'business-os:shift-state-changed'
@@ -110,7 +110,8 @@ export function shiftCacheKey(userId: unknown, branchId: number | null, scopeMod
   const branch = branchId == null ? 'request-branch' : String(branchId)
   const mode = scopeMode === 'shop_wide' ? 'shop_wide' : 'per_account'
   const scope = captureActorReadScope('shifts')
-  const key = actorReadStorageKey(`${user}:${branch}:${mode}`, scope)
+  // Not the read revision: a shift write moves it, and the mounted controls must keep the drawer they publish to.
+  const key = actorReadStorageKey(`${user}:${branch}:${mode}`, { ...scope, revision: '' })
   shiftScopes.set(key, scope)
   return key
 }
@@ -118,7 +119,7 @@ export function shiftCacheKey(userId: unknown, branchId: number | null, scopeMod
 /** Publish a new shift state to every mounted consumer. Writes call this. */
 export function publishShift(key: string, next: ShiftState | null) {
   const scope = shiftScopes.get(key)
-  if (!scope || !isActorReadScopeCurrent(scope)) return
+  if (!scope || !isActorReadScopeCurrent(scope, false)) return
   sharedShifts.set(key, next)
   for (const notify of shiftSubscribers) notify(key, next)
 }
@@ -147,10 +148,13 @@ export function useSharedShift(branchId: number | null, userId: unknown, scopeMo
   }, [key])
 
   const refresh = useCallback((): Promise<ShiftDayRead> => {
-    const scope = shiftScopes.get(key)
-    if (!scope || !isActorReadScopeCurrent(scope)) return Promise.resolve({ ok: false, businessDate: null })
+    const owner = shiftScopes.get(key)
+    if (!owner || !isActorReadScopeCurrent(owner, false)) return Promise.resolve({ ok: false, businessDate: null })
     setLoading(true)
-    if (!shiftInflight.has(key)) {
+    const pending = shiftInflight.get(key)
+    // A read begun before a shift write answers with the old drawer: it is not shared with the read that follows.
+    if (!pending || !isActorReadScopeCurrent(pending.scope)) {
+      const scope = captureActorReadScope('shifts')
       const request = fetchCurrentShift(branchId)
         .then((next): ShiftDayRead => {
           if (!isActorReadScopeCurrent(scope)) return { ok: false, businessDate: null }
@@ -161,13 +165,14 @@ export function useSharedShift(branchId: number | null, userId: unknown, scopeMo
         // "registered" -- that would silently skip the prompt for the whole
         // day. Null shows nothing yet and the next open re-asks.
         .catch((): ShiftDayRead => { if (isActorReadScopeCurrent(scope)) { sharedShiftFailures.add(key); publishShift(key, null) } return { ok: false, businessDate: null } })
-        .finally(() => { shiftInflight.delete(key) })
-      shiftInflight.set(key, request)
+        .finally(() => { if (shiftInflight.get(key)?.request === request) shiftInflight.delete(key) })
+      shiftInflight.set(key, { request, scope })
     }
-    return shiftInflight.get(key) as Promise<ShiftDayRead>
+    return shiftInflight.get(key)!.request
   }, [branchId, key])
 
-  useEffect(() => { void refresh() }, [refresh])
+  const revision = captureActorReadScope('shifts').revision
+  useEffect(() => { void refresh() }, [refresh, revision])
   useEffect(() => {
     const refreshChangedShift = () => { void refresh() }
     window.addEventListener(SHIFT_STATE_CHANGED_EVENT, refreshChangedShift)
@@ -176,7 +181,7 @@ export function useSharedShift(branchId: number | null, userId: unknown, scopeMo
 
   const publish = (next: ShiftState | null) => {
     const scope = shiftScopes.get(key)
-    if (!scope || !isActorReadScopeCurrent(scope)) return
+    if (!scope || !isActorReadScopeCurrent(scope, false)) return
     sharedShiftFailures.delete(key)
     publishShift(key, next)
   }

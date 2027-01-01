@@ -3,7 +3,7 @@ import { useState } from 'react'
 import Modal from '../shared/Modal'
 import { RequiredMark } from '../shared/fieldMarks.tsx'
 import { useApp } from '../../AppContext'
-import { openShift, reopenShift, shiftOpeningCounts, type ShiftState } from '../../api/shiftTransport.ts'
+import { amendShift, openShift, reopenShift, shiftClosingCounts, shiftOpeningCounts, type ShiftState } from '../../api/shiftTransport.ts'
 import { useSavingGate } from '../../utils/useSavingGate.ts'
 import { parsePaymentMethodKinds } from '../../utils/paymentMethodKind.ts'
 import type { CashDirection, CashTenderRow } from '../../utils/cashShiftRule.ts'
@@ -108,26 +108,39 @@ function ReopenForm({ shift, onDone }: { shift: NonNullable<ShiftState['shift']>
   const savingGate = useSavingGate()
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  const [usd, setUsd] = useState('')
+  const [khr, setKhr] = useState('')
+  // A reopen opens with the cash counted at the close. A shift closed without a count is counted here first; blank stays unknown, never 0.
   const needsCount = shift.closing_counted_usd == null && shift.closing_counted_khr == null
-  const blocker = savingGate.blocked ? savingGate.reason : !reason.trim() ? t('shift_reopen_reason') : needsCount ? t('shift_reopen_needs_count') : null
+  const countIssue = !needsCount ? null : !usd.trim() && !khr.trim() ? 'both_blank' : shiftCountIssue(usd, khr, { blankMeansUncounted: true })
+  const blocker = savingGate.blocked ? savingGate.reason : countIssue ? t(shiftCountBlockerKey(countIssue)) : !reason.trim() ? t('shift_reopen_reason') : null
   const submit = async () => {
     if (busy || blocker) return
     setBusy(true)
     try {
-      await reopenShift(shift.id, { actorId: user?.id ?? undefined, expectedRevision: shift.revision, reason: reason.trim(), openingFloatUsd: shift.closing_counted_usd ?? null, openingFloatKhr: shift.closing_counted_khr ?? null, openingNote: null })
+      const counted = needsCount ? (await amendShift(shift.id, {
+        actorId: user?.id ?? undefined, expectedRevision: shift.revision, reason: reason.trim(),
+        openingFloatUsd: shift.opening_float_usd ?? null, openingFloatKhr: shift.opening_float_khr ?? null, openingNote: shift.opening_note,
+        closedAt: shift.closed_at, closedAtUnchanged: true, closingNote: shift.closing_note,
+        closingCountedUsd: shiftClosingCounts(usd, khr).usd, closingCountedKhr: shiftClosingCounts(usd, khr).khr,
+      })).shift : shift
+      await reopenShift(shift.id, { actorId: user?.id ?? undefined, expectedRevision: counted.revision, reason: reason.trim(), openingFloatUsd: counted.closing_counted_usd ?? null, openingFloatKhr: counted.closing_counted_khr ?? null, openingNote: null })
       window.dispatchEvent(new Event(SHIFT_STATE_CHANGED_EVENT))
       notify(t('shift_reopen_saved'))
       onDone()
     } catch (error) {
+      // The count may already be saved: the till reads the shift again so a second try starts from it.
+      window.dispatchEvent(new Event(SHIFT_STATE_CHANGED_EVENT))
       notify(error instanceof Error ? error.message : t('shift_reopen_failed'), 'error')
     } finally { setBusy(false) }
   }
   return (
-    <Modal title={t('shift_reopen_title')} size="sm" onClose={() => { if (!busy) onDone() }} unsavedChanges={{ dirty: reason.trim() !== '' }}>
+    <Modal title={t('shift_reopen_title')} size="sm" onClose={() => { if (!busy) onDone() }} unsavedChanges={{ dirty: reason.trim() !== '' || usd.trim() !== '' || khr.trim() !== '' }}>
       <div className="space-y-3">
         <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">{t('shift_reopen_hint')}</p>
+        {needsCount ? <ShiftCountPair dense autoFocus disabled={busy} label={t('shift_counted_cash')} usdLabel={t('shift_counted_usd')} khrLabel={t('shift_counted_khr')} usd={usd} khr={khr} onUsd={setUsd} onKhr={setKhr} /> : null}
         <label className="block text-xs font-semibold">{t('shift_reopen_reason_label')}<RequiredMark />
-          <textarea className="input mt-1 min-h-20" required autoFocus disabled={busy} value={reason} onChange={(event) => setReason(event.target.value)} />
+          <textarea className="input mt-1 min-h-20" required autoFocus={!needsCount} disabled={busy} value={reason} onChange={(event) => setReason(event.target.value)} />
         </label>
         <ShiftSubmitRow reason={blocker} busy={busy} label={t('shift_action_reopen')} onClick={() => void submit()} />
       </div>

@@ -43,7 +43,7 @@ runTest('a price shows rounded UP, an amount rounds to the nearest cent: the sam
     assert.equal(priceText(fmtUSD, stored), asPrice, `price ${stored}`)
     assert.equal(fmtUSD(stored), asAmount, `amount ${stored}`)
   }
-  assert.equal(priceText(fmtKHR, 19000.004), '19,000.01៛', 'a riel price rounds up with the same rule')
+  assert.equal(priceText(fmtKHR, 19000.004), '19,000៛', 'riel has no decimals')
   assert.equal(priceText(fmtUSD, null), '$0.00')
   assert.equal(priceText(fmtUSD, 'abc'), '$0.00')
 })

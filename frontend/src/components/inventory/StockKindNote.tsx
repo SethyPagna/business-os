@@ -77,7 +77,7 @@ export default function StockKindNote({ value, onChange, asks, tr, lossOnly = fa
               <span>{tr('stock_reasons_load_failed', 'Reasons not loaded')}</span>
               <button type="button" className="min-h-8 shrink-0 font-semibold underline" onClick={reload}>{tr('try_again', 'Try again')}</button>
             </div>
-          ) : red.reason ? <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-300">{tr('stock_reason_required', 'Choose a reason.', 'ជ្រើសរើសមូលហេតុ។')}</p> : null}
+          ) : red.reason ? <p role="alert" className="ui-error-field mt-1">{tr('stock_reason_required', 'Choose a reason.', 'ជ្រើសរើសមូលហេតុ។')}</p> : null}
         </div>
       ) : null}
       <div>
@@ -107,7 +107,7 @@ export default function StockKindNote({ value, onChange, asks, tr, lossOnly = fa
           onChange={(event) => onChange({ ...value, note: event.target.value })}
           onKeyDown={onKeyDown}
         />
-        {red.note ? <p id={`${id}-note-gap`} role="alert" className="mt-1 text-xs text-red-700 dark:text-red-300">{tr('stock_note_required', 'Write a note.', 'សរសេរកំណត់ចំណាំ។')}</p> : null}
+        {red.note ? <p id={`${id}-note-gap`} role="alert" className="ui-error-field mt-1">{tr('stock_note_required', 'Write a note.', 'សរសេរកំណត់ចំណាំ។')}</p> : null}
       </div>
     </div>
   )

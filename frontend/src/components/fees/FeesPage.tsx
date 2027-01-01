@@ -913,10 +913,6 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
                 <Download className="h-4 w-4" aria-hidden="true" />
               </button>
             </SectionExportAction> : null}
-            <ShiftHistoryModal
-              label={<><History className="h-4 w-4" aria-hidden="true" /><span className="sr-only">{tr('shift_history', 'Shift history')}</span></>}
-              buttonClassName={toolbarIconButtonClassName}
-            />
           </>
         )}
         range={stripRange}
@@ -964,17 +960,25 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         </div>
         <ToolbarPagerRow
           oneLineFrom="phone"
-          leading={canEditFee ? (
-            <button
-              type="button"
-              className={toolbarIconButtonClassName}
-              onClick={openLabelManager}
-              aria-label={tr('manage_expense_labels', 'Manage expense labels')}
-              title={tr('manage_expense_labels', 'Manage expense labels')}
-            >
-              <Tags className="h-4 w-4" />
-            </button>
-          ) : null}
+          leading={(
+            <div className="flex min-w-0 items-center gap-1">
+              <ShiftHistoryModal
+                label={<><History className="h-4 w-4 shrink-0" aria-hidden="true" /><span>{tr('shift_code', 'Shift')}</span></>}
+                buttonClassName="btn-secondary inline-flex h-10 min-h-10 min-w-10 shrink-0 items-center justify-center gap-1 px-2 py-0 text-xs"
+              />
+              {canEditFee ? (
+                <button
+                  type="button"
+                  className={toolbarIconButtonClassName}
+                  onClick={openLabelManager}
+                  aria-label={tr('manage_expense_labels', 'Manage expense labels')}
+                  title={tr('manage_expense_labels', 'Manage expense labels')}
+                >
+                  <Tags className="h-4 w-4" />
+                </button>
+              ) : null}
+            </div>
+          )}
           trailing={canAddFee ? (
             <button
               type="button"

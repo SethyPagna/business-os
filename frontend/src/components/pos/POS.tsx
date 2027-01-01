@@ -4354,7 +4354,7 @@ export default function POS() {
                 ) : null}
                 {canAddCustomer ? <button onClick={() => { resetQuickCustomerAddressPreset(); setCustomerGenderRefused(false); setShowAddCustomer(true) }} className="ml-2 text-xs text-blue-500 hover:text-blue-700 font-medium whitespace-nowrap">{t('add_new')||'+ New'}</button> : null}
               </div>
-              {customerGoneHere ? <p role="status" className="px-3 pb-2 text-xs text-red-600 dark:text-red-400">{t('pos_customer_gone').replace('{name}', () => active.goneCustomer ?? '')}</p> : null}
+              {customerGoneHere ? <p role="status" className="ui-error-field mx-3 mb-2">{t('pos_customer_gone').replace('{name}', () => active.goneCustomer ?? '')}</p> : null}
               {showCustomer && (
                 <div className="px-3 pb-3 space-y-2">
                   <div className="relative">

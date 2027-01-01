@@ -83,8 +83,9 @@ runTest('the shared fmtUSD and fmtKHR (AppContext.tsx) show the nearest cent', (
   assert.equal(fmtUSD(1234.5), '$1,234.50')
   assert.equal(fmtUSD(0), '$0.00')
   assert.equal(fmtUSD(undefined), '$0.00')
-  assert.equal(fmtKHR(19000), '19,000.00៛')
-  assert.equal(fmtKHR(19000.4), '19,000.40៛')
+  assert.equal(fmtKHR(19000), '19,000៛')
+  assert.equal(fmtKHR(19000.4), '19,000៛', 'riel has no decimals')
+  assert.equal(fmtKHR(19000.5), '19,001៛')
 })
 
 runTest('AppContext no longer runs displayed money or the report currency fold through the selling-price rounder', () => {

@@ -2898,7 +2898,7 @@ export default function BulkImportModal({ onClose, onDone, t, topMode = 'general
                   })}
                 </div>
                 {!selectedReplaceColumns.length ? (
-                  <p className="text-xs text-red-700 dark:text-red-300">
+                  <p className="ui-error-field" role="alert">
                     {T('csv_mode_replace_columns_none_selected', 'Pick at least one column group to overwrite.')}
                   </p>
                 ) : null}

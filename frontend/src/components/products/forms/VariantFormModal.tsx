@@ -324,7 +324,7 @@ export default function VariantFormModal({ parent, units, branches, user, onClos
           {tr('variant_helper_text', 'Variants of the same product group can have different prices, barcodes, and suppliers.', 'វ៉ារីយ៉ង់ក្នុងក្រុមផលិតផលដូចគ្នា អាចមានតម្លៃ បាកូដ និងអ្នកផ្គត់ផ្គង់ខុសគ្នា។')}
         </div>
 
-        {err ? <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20">{err}</div> : null}
+        {err ? <div className="ui-error" role="alert">{err}</div> : null}
 
         <div data-testid="variant-fields" className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="min-w-0 sm:col-span-2">

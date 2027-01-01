@@ -289,7 +289,7 @@ function InfoTab({ syncUrl, syncConnected, active = true }: InfoTabProps) {
           </div>
 
           {serverErr !== null ? (
-            <div className="rounded-lg bg-red-50 p-2 text-red-600 dark:bg-red-900/20 dark:text-red-400">
+            <div className="ui-error" role="alert">
               <div className="flex items-start gap-2">
                 <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
                 <span>

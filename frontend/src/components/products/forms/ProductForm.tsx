@@ -1881,7 +1881,7 @@ function ProductFormContent({
                   identity rule will do with this name/barcode -- before the
                   save button is anywhere near being pressed. */}
               {createSessionDuplicate ? (
-                <p className="mt-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+                <p className="ui-error-field mt-1" role="alert">
                   {tr('create_products_session_duplicate', 'Duplicate: You added this item already.', 'ស្ទួន៖ អ្នកបានបន្ថែមទំនិញនេះរួចហើយ។')}
                 </p>
               ) : isCreateMode && createVerdict.kind ? (

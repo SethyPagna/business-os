@@ -86,6 +86,6 @@ function ReceivedDate({ productId, branchId, value, missing, busy, onChange, tr 
     {failed ? <div role="alert" className="ui-error-field mt-1 flex items-center justify-between gap-2">
       <span>{tr('stock_dates_load_failed', 'Received dates not loaded', 'មិនបានផ្ទុកថ្ងៃចូល')}</span>
       <button type="button" className="min-h-8 shrink-0 font-semibold underline" onClick={() => { setFailed(false); setReads(count => count + 1) }}>{tr('try_again', 'Try again')}</button>
-    </div> : missing ? <p role="alert" className="mt-1 text-red-700 dark:text-red-300">{tr('stock_date_required', 'Choose the received date.')}</p> : null}
+    </div> : missing ? <p role="alert" className="ui-error-field mt-1">{tr('stock_date_required', 'Choose the received date.')}</p> : null}
   </div>
 }

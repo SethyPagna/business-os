@@ -19,6 +19,14 @@ const openView = async () => { open('tasks'); const surface = await world.mount(
 const barSheet = async (surface: Surface) => { await surface.click(actionIn(surface, bar(surface), 'more')!); return sheetOf(surface, 't1') }
 const foreground = async (surface: Surface) => { await act(async () => { document.dispatchEvent(new Event('visibilitychange')) }); await surface.settle() }
 
+// ---- a closed task with nothing typed is read only ----
+reset()
+Object.assign(world.board[0], { status: 'closed', can_pickup: false, can_release: false })
+const closedView = await openView()
+assert.equal(closedView.findAll(node => node.getAttribute('data-check-count') !== null).length, 0, 'no count box')
+assert.equal(closedView.findAll(node => node.getAttribute('data-selection-action') === 'submit').length, 0, 'no Submit')
+await closedView.unmount()
+
 // ---- the bar shows the board's progress; the list is the task's, with no ids and no summary; counts submit part-way WITH the task ----
 reset()
 let surface = await openView()

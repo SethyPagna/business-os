@@ -751,12 +751,12 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
     return () => window.removeEventListener('sync:update', onSync)
   }, [wiredVisibleKey])
   // The by-id read behind the hint and behind a Set from the row: the rows and their overlay for those ids only. A late answer (another scope, authority or data epoch) is dropped.
-  async function refreshChanged(rowIds: number[]) {
+  async function refreshChanged(rowIds: number[], options: { summary?: boolean } = {}) {
     const raw = wiredRaw.current
     if (!raw || !rowIds.length || !current()) return
     const epoch = currentDataEpoch(), key = requestKey
     try {
-      const fresh = await readWiredRows(rowIds, raw.branchIds?.join(',') ?? raw.branchId, wiredDeps, wiredAccess)
+      const fresh = await readWiredRows(rowIds, raw.branchIds?.join(',') ?? raw.branchId, wiredDeps, wiredAccess, undefined, options)
       const latest = wiredRaw.current
       if (!latest || !current() || queryFence.current !== key || currentDataEpoch() !== epoch) return
       const next = mergeWiredRows(latest, fresh)
@@ -946,7 +946,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const grouping = listMode ? data?.grouping : undefined
   // Counting a task is open to anyone the server lets count it (picked up or not); the plain list needs only the count grant. Issue mode hides the count controls (typed counts are kept).
   // Counts belong to one branch (they are kept per branch on this device), so none can be typed until a branch is chosen: a shop with one active branch has it chosen at open, a shop with several asks first.
-  const selecting = listMode && access.canCheck && !!branchId && !issuingNow && (!taskView || access.canWorkTasks)
+  // A closed task is read only, unless this device still holds counts typed for it (the Worker takes those): no count box and no Submit.
+  const taskClosed = taskView && Object.keys(drafts).length === 0 && (tasks.board?.items.find(item => item.id === taskId)?.status ?? (fresh ? wiredRaw.current?.list.task?.status : undefined)) === 'closed'
+  const selecting = listMode && access.canCheck && !!branchId && !issuingNow && !taskClosed && (!taskView || access.canWorkTasks)
   const selectedIds = Object.keys(drafts).filter(id => drafts[id].selected)
   function patchDraft(product: InventoryCheckProduct, change: (current: DraftEntry) => Partial<ListDraft>) {
     if (submitAttempt.current) return
@@ -1217,7 +1219,9 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         const leavesForBoard = closedTask && Object.keys(rest).length === 0
         if (attempt.taskId) { if (closedTask) taskClosedBySelf.current = true; if (!leavesForBoard) void tasks.refresh() }
         if (leavesForBoard) { toBoard(); return }
-        reloadAll()
+        // From the list only the counted rows and the status figures are read again, never the page.
+        if (wiredRaw.current && wiredNow && !attempt.taskId && !sessionId) { setChangedHere(new Set()); void refreshChanged(attempt.lines.map(line => line.productId), { summary: true }) }
+        else reloadAll()
       }
     } catch (cause) {
       const unknown = (cause as { outcome?: string })?.outcome === 'unknown'
@@ -1685,7 +1689,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   // A wide list draws its column header right on the rows, so there this line goes above the header, never between them.
   const branchHint = listMode && access.canCheck && !branchId && branches.length !== 1 && !issuingNow ? <p role="status" className="text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-count-needs-branch>{selection.look ? tr('inventory_check_count_one_branch', 'Choose one branch to count.') : tr('inventory_check_count_blocked_branch', 'Choose a branch first.')}</p> : null
   // The context bar: where the person is (the one branch, or the open session) and what they can do from here.
-  const selectionBar = !issuingNow && barShown && !(taskView && !access.canWorkTasks) ? <InventoryCheckSelectionBar selectedCount={selectedIds.length} blocked={submitBlocked} busy={busy || !listMode}
+  const selectionBar = !issuingNow && barShown && !taskClosed && !(taskView && !access.canWorkTasks) ? <InventoryCheckSelectionBar selectedCount={selectedIds.length} blocked={submitBlocked} busy={busy || !listMode}
     counting={access.canCheck && !!branchId} submitLabel={submitAttempt.current ? t('retry') : undefined} onClear={clearSelection} onSubmit={() => { void submit() }} t={t} /> : null
   const contextBar = <div className="flex min-w-0 flex-1 items-center gap-1" data-inventory-check-context>
     {sessionId ? sessionBar : <>

@@ -258,7 +258,7 @@ export default function ExportStepsDialog({
   const checkPanel = (): ReactNode => (
     <div className="min-w-0 text-sm text-slate-700 dark:text-slate-200">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <p role="status" className={`min-w-0 flex-1 basis-48 ${readFailed || tooManyToPrint ? 'font-medium text-red-700 dark:text-red-300' : current?.state === 'ready' ? 'text-base font-semibold text-slate-900 dark:text-white' : ''}`}>{checkText()}</p>
+        <p role="status" className={`min-w-0 flex-1 basis-48 ${readFailed || tooManyToPrint ? 'ui-error' : current?.state === 'ready' ? 'text-base font-semibold text-slate-900 dark:text-white' : ''}`}>{checkText()}</p>
         {readFailed ? <button type="button" className="btn-secondary min-h-10 shrink-0 px-3 py-1.5 text-sm" onClick={() => void readRows()}>{tr('try_again', 'Try again')}</button> : null}
       </div>
       {current?.state === 'ready' && source?.detail ? <p className="mt-1 break-words">{source.detail}</p> : null}
@@ -361,7 +361,7 @@ export default function ExportStepsDialog({
           <button key="next" type="button" className="btn-primary min-h-10 px-5 text-sm" disabled={!canGoOn && steps[at + 1] === 'check'} onClick={() => go(steps[at + 1])}>{tr('next', 'Next')}</button>
         )}
       </div>
-      {canGoOn ? null : <p role="alert" className="mt-2 text-sm font-medium text-red-700 dark:text-red-300">{tr('export_pick_columns', 'Pick at least one column.')}</p>}
+      {canGoOn ? null : <p role="alert" className="ui-error mt-2">{tr('export_pick_columns', 'Pick at least one column.')}</p>}
     </Modal>
   )
 }

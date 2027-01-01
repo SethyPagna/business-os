@@ -140,7 +140,7 @@ export default function DeleteConfirmModal({
           </button>
         </div>
 
-        {reasonMissing ? <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">{T('delete_confirm_reason_required', 'A reason is required')}</p> : null}
+        {reasonMissing ? <p role="alert" className="ui-error-field">{T('delete_confirm_reason_required', 'A reason is required')}</p> : null}
 
         <div className="sticky bottom-0 -mx-5 -mb-5 flex gap-3 border-t border-gray-200 bg-white px-5 pb-5 pt-4 dark:border-gray-700 dark:bg-gray-800">
           <button

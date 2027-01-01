@@ -129,11 +129,11 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
   return <div className="mt-1 min-w-0 border-t border-gray-100 pt-1 dark:border-gray-800">
   <div data-popover-dates className="flex min-w-0 items-center gap-x-1.5 tabular-nums">
     <button type="button" data-popover-action="toggle-dates" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}
-      className={`inline-flex h-11 min-w-0 flex-1 items-center gap-1 rounded-lg border-0 bg-transparent px-1 text-left text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-9 ${off ? 'text-red-700 dark:text-red-300' : ''}`}>
+      className={`inline-flex h-11 min-w-0 flex-1 items-center gap-1 rounded-lg border-0 bg-transparent px-1 text-left text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:h-9`}>
       {unfolded ? <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />}<span className="min-w-0 break-words">{datesLabel} ({rows.length})</span>
     </button>
     {sumText ? <strong data-popover-sum className="shrink-0">{sumText}</strong> : null}
-    {words ? <span data-popover-left className="shrink-0 font-semibold text-red-700 dark:text-red-300">{words}</span> : null}
+    {words ? <span data-popover-left className="ui-error-field shrink-0">{words}</span> : null}
     {check?.kind === 'done' && check.datesDiffer ? <span data-popover-dates-differ className="shrink-0 font-semibold text-amber-800 dark:text-amber-200">{tr('inventory_check_dates_differ', 'Dates differ')}</span> : null}
     {typedAny ? <button type="button" data-popover-action="clear-lots" disabled={locked} className={toolClass} aria-label={`${tr('inventory_check_popover_clear', 'Clear this count')}: ${datesLabel}`} title={`${tr('inventory_check_popover_clear', 'Clear this count')}: ${datesLabel}`} onClick={onClearLots}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button> : null}
   </div>

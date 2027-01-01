@@ -1720,7 +1720,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
               <RefreshCcw className="h-4 w-4" aria-hidden="true" />
             </button>
           ) : null}
-          {selectedReturns.length > RETURN_BULK_LIMIT ? <span className="text-xs font-medium text-red-600 dark:text-red-300">{tr('return_bulk_limit', `Select at most ${RETURN_BULK_LIMIT} returns.`, `ជ្រើសរើសការត្រឡប់មិនលើស ${RETURN_BULK_LIMIT}។`)}</span> : null}
+          {selectedReturns.length > RETURN_BULK_LIMIT ? <span className="ui-error-field">{tr('return_bulk_limit', `Select at most ${RETURN_BULK_LIMIT} returns.`, `ជ្រើសរើសការត្រឡប់មិនលើស ${RETURN_BULK_LIMIT}។`)}</span> : null}
           <button type="button" className="ml-auto text-xs font-medium text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200" onClick={() => setSelectedIds(new Set())}>
             {tr('clear', 'Clear')}
           </button>

@@ -122,7 +122,7 @@ export const FALLBACK_APP_CONTEXT: AppContextCoreValue = {
   getPermissions: () => ({}),
   formatPrice: (value: unknown) => String(value ?? ''),
   fmtUSD: (value: unknown) => `$${normalizePriceValue(value || 0).toFixed(2)}`,
-  fmtKHR: (value: unknown) => `${normalizePriceValue(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}៛`,
+  fmtKHR: (value: unknown) => `${normalizePriceValue(value || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })}៛`,
   usdSymbol: '$',
   khrSymbol: '៛',
   displayCurrency: 'usd',

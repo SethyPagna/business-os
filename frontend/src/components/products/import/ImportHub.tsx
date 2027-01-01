@@ -214,7 +214,7 @@ export default function ImportHub({
                 <span className="shrink-0 whitespace-nowrap text-xs text-gray-400">{entry.rowCount} {T('import_hub_rows', 'rows')}</span>
                 <span className={`ml-auto shrink-0 text-xs font-semibold ${
                   entry.status === 'queued' ? 'text-emerald-600'
-                  : entry.status === 'error' ? 'text-red-600'
+                  : entry.status === 'error' ? 'ui-error-field'
                   : entry.status === 'planned' ? 'text-gray-400'
                   : 'text-blue-600'
                 }`}>
