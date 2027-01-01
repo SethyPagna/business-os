@@ -381,8 +381,8 @@ function ListRow({ product, draft: typedDraft, adornment, refusal, columns, sale
         <InventoryCheckCause value={{ note: draft?.note ?? '', reason: draft?.reason }} onChange={change => onCause(product, change)} difference={difference!} refusals={needReason?.get(id)} locked={locked} tr={tr} />
       </div>
     </div> : null}
-    {counting && selected && needTotal ? <p data-check-need-total className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{tr('inventory_check_count', 'Count')} *</p> : null}
-    {counting && selected && datesWords ? <p data-check-dates-left className="mt-1 text-xs font-semibold leading-relaxed text-red-700 lg:pl-12 dark:text-red-300">{datesWords}</p> : null}
+    {counting && selected && needTotal ? <p data-check-need-total className="ui-error-field mt-1 lg:ml-12">{tr('inventory_check_count', 'Count')} *</p> : null}
+    {counting && selected && datesWords ? <p data-check-dates-left className="ui-error-field mt-1 lg:ml-12">{datesWords}</p> : null}
     {counting && stockKnown && stockMovedSinceTyped(product, draft, check?.kind) ? <InventoryCheckStockMoved product={product} onConfirm={onConfirmMoved} t={t} className="mt-1 lg:pl-12" /> : null}
     {refusal ? <p role="alert" data-check-refusal className="ui-error-field mt-1 lg:ml-12"><Sentences text={refusal} /></p> : null}
     {entry.kind === 'invalid' ? <p role="alert" className="ui-error-field mt-1 lg:ml-12">{tr('inventory_check_invalid_count', 'Enter a valid non-negative quantity.')}</p> : null}

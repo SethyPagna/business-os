@@ -191,7 +191,7 @@ export default function ReturnsBulkActionModal({ rows, scope, tr, fmtUSD, fmtKHR
         tr('bulk_skipped_count', '{n} selected with another source value will be skipped.', 'បានជ្រើស {n} ដែលមានតម្លៃប្រភពផ្សេង នឹងត្រូវរំលង។').replace('{n}', String(rows.length - matches)),
         field !== 'status' ? tr('return_bulk_method_preserves_values', 'Recorded amounts and item stock actions stay unchanged.', 'ចំនួនទឹកប្រាក់ដែលបានកត់ត្រា និងសកម្មភាពស្តុករបស់ទំនិញនៅតែមិនផ្លាស់ប្តូរ។') : '',
       ].filter(Boolean).join('\n\n')}
-      alerts={rows.length > RETURN_BULK_LIMIT ? <p className="text-sm text-red-600">{tr('return_bulk_limit', `Select at most ${RETURN_BULK_LIMIT} returns.`, `ជ្រើសរើសការត្រឡប់មិនលើស ${RETURN_BULK_LIMIT}។`)}</p> : null}
+      alerts={rows.length > RETURN_BULK_LIMIT ? <p className="ui-error">{tr('return_bulk_limit', `Select at most ${RETURN_BULK_LIMIT} returns.`, `ជ្រើសរើសការត្រឡប់មិនលើស ${RETURN_BULK_LIMIT}។`)}</p> : null}
       list={asked.length ? (
         <div data-refund-asked="" className="space-y-3">
           <p role="alert" className="ui-error"><Sentences text={tr('return_refund_amount_changed', 'The refund amount changed. Choose how it is paid back.')} /></p>

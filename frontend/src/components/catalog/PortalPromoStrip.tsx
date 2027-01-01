@@ -63,6 +63,7 @@ export default function PortalPromoStrip({
   const trackRef = useRef<HTMLDivElement | null>(null)
   const pausedRef = useRef(false)
   const [activeDot, setActiveDot] = useState(0)
+  const [overflows, setOverflows] = useState(false)
 
   const items = useMemo<StripItem[]>(() => {
     const out: StripItem[] = []
@@ -124,6 +125,7 @@ export default function PortalPromoStrip({
         if (children[i].offsetLeft <= track.scrollLeft + 8) current = i
       }
       setActiveDot((previous) => (previous === current ? previous : current))
+      setOverflows(track.scrollWidth > track.clientWidth)
       raf = window.requestAnimationFrame(step)
     }
     raf = window.requestAnimationFrame(step)
@@ -200,7 +202,8 @@ export default function PortalPromoStrip({
           </button>
         ))}
       </div>
-      {items.length > 1 ? (
+      {/* Dots jump along a row that scrolls; when every offer is already on screen they are an empty block. */}
+      {items.length > 1 && overflows ? (
         <div className="mt-1.5 flex items-center justify-center gap-1">
           {items.map((item, index) => (
             <button

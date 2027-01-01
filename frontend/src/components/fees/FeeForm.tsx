@@ -678,7 +678,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
         </div>
       </div>
       {touched && amountsInvalid ? (
-        <p className="-mt-2 text-xs text-red-500">
+        <p className="ui-error-field -mt-2" role="alert">
           {t('fee_amount_required') || 'Enter an amount in USD or KHR.'}
         </p>
       ) : null}
@@ -773,7 +773,7 @@ export default function FeeForm({ fee, actorId, labelSuggestions = [], onSave, o
           onChange={(value) => set('branch_id', value as string)}
         />
         {touched && !form.branch_id.trim() ? (
-          <p className="mt-1 text-xs text-red-500">{t('select_branch') || 'Select Branch'}</p>
+          <p className="ui-error-field mt-1" role="alert">{t('select_branch') || 'Select Branch'}</p>
         ) : null}
       </div> : null}
 

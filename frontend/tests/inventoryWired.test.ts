@@ -259,6 +259,18 @@ const CANON = canonicalProductsQuery(wire({}))!
   assert.equal(merged[0].damaged_quantity, 7, 'the other rows keep their held stock groups (every tag summed)')
 }
 
+// ---- after a submitted count: the counted row and the server's status figures, not the page --------------------------------------------------------------
+{
+  const { log, deps: d } = deps({ list: () => listOf([1, 2, 3]) })
+  const load = await loadWired({ params: params({ branchId: '1' }), skipSummary: false, access: FULL, deps: d })
+  const figures = { ok: 5, issue: 1, not_checked: 2, total: 8, waiting: 1 }
+  const fresh = await readWiredRows([2], 1, { ...d, readList: async () => ({ ...listOf([2]), tagged_lots: [] }),
+    readOverlay: async p => { log.overlays.push(p); return { items: [overlayEntry(2)], summary: figures } } }, FULL, undefined, { summary: true })
+  assert.equal('summary' in log.overlays.at(-1)!, false, 'the overlay of that one id is asked for the figures too')
+  assert.equal((wiredResult(mergeWiredRows(load.raw, fresh)).summary as { waiting?: number } | undefined)?.waiting, 1, 'the cards take the figures of the server')
+  assert.match(inventorySource, /refreshChanged\(attempt\.lines\.map\(line => line\.productId\), \{ summary: true \}\) \}\r?\n\s*else reloadAll\(\)/, 'Submit from the list reads the counted rows only')
+}
+
 // ---- which server this tab last saw ---------------------------------------------------------------------------------------------------------------------------
 assert.equal(wiredMode(1_000), 'unknown'); rememberWiredMode('old', 1_000); assert.equal(wiredMode(2_000), 'old', 'a 404 is remembered')
 assert.equal(wiredMode(1_000 + 5 * 60_000 + 1), 'unknown', 'and forgotten after 5 minutes, so a switch turned on is found without a reload')

@@ -89,6 +89,13 @@ runTest('the storefront CSP frame-src names every host the allowlist accepts, so
   }
 })
 
+runTest('a maps link already made for a frame is used as it is, not searched for', () => {
+  for (const link of ['https://maps.google.com/maps?q=Phnom+Penh&output=embed', 'https://www.google.com/maps?q=11.5,104.9&z=15&output=embed']) {
+    assert.equal(normalizeGoogleMapsEmbed(link), link)
+  }
+  assert.equal(normalizeGoogleMapsEmbed('https://google.evil.com/maps?q=a&output=embed'), '')
+})
+
 if (failed > 0) {
   console.error(`\n${failed} failing test(s)`)
   process.exit(1)

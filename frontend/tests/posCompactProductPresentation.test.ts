@@ -57,7 +57,7 @@ assert.ok(!compact.includes('KHR40000'))
 assert.ok(compact.includes('8 bottles'))
 assert.ok(compact.includes('>Deal</span>'), 'promotion remains discoverable in one compact badge')
 assert.ok(!compact.includes('absolute bottom-1'), 'POS has no duplicate promotion overlay')
-assert.ok(compact.includes('max-w-[45%] shrink-0 truncate'), 'long promotion names cannot expand the badge')
+assert.ok(compact.includes('shrink-0 whitespace-nowrap rounded'), 'the badge is one fixed word, whole in either language; the promotion name is only its title')
 // Owner A230: in the till's default card the quantity stands on the price row, at its right corner; every other card keeps its own row.
 const priceRow = (html: string) => html.match(/<div data-card-price-row[^>]*>.*?<\/div>/)![0]
 assert.match(priceRow(compact), /USD10.*8 bottles/, 'price and quantity share one row')

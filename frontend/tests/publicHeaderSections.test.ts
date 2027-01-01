@@ -196,12 +196,13 @@ runTest('C: the panel draws only safe links and has one entry point', () => {
   assert.match(dock, /data-portal-contact-action=\{?kind\}?|data-portal-contact-action=/)
 })
 
-runTest('A: the header controls: Contact, Saved, Account, Language, Theme; on a phone Language and Theme go behind one More button', () => {
+runTest('A: the header controls: Contact, Saved, Account, Language, Theme; only under 360 px do Language and Theme go behind one More button', () => {
   const dock = read('../src/components/catalog/PortalDock.tsx')
   const controls = dock.slice(dock.indexOf('export function PortalHeaderControls'))
   for (const name of ['contact', 'saved', 'account', 'language', 'theme', 'more']) assert.match(controls, new RegExp(`data-portal-header-button="${name}"`))
   assert.match(controls, /themeButton\(true\)/)
-  assert.match(controls, /<span className="sm:hidden">/, 'More shows only below 640 px')
+  assert.match(controls, /<span className="min-\[360px\]:hidden">/, 'More shows only below 360 px')
+  assert.match(controls, /<span className="max-\[359px\]:hidden">/, 'Language stands in the row from 360 px')
   assert.match(dock, /const HEADER_BUTTON = `[^`]*h-11 w-11/, '44 px targets')
   assert.match(page, /contactChannels=\{contactChannels\}/)
   assert.doesNotMatch(surface, /<PortalDock\b/, 'the floating menu is gone: it would hold only Contact, which the header has')

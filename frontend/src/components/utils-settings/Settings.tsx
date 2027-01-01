@@ -837,7 +837,7 @@ export default function Settings() {
         value={form[key] || ''}
         onChange={(event) => { setValue(key, event.target.value); setRefusedRates((current) => current.filter((entry) => entry !== key)) }}
       />
-      {refusedRates.includes(key) ? <p role="alert" className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">{t('rate_invalid')}</p> : null}
+      {refusedRates.includes(key) ? <p role="alert" className="ui-error-field mt-1">{t('rate_invalid')}</p> : null}
     </div>
   )
 

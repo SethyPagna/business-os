@@ -254,7 +254,7 @@ function ProductCardComponent({
         ) : `${stock} ${unit}`}
       </p>}
       {posPresentation && promoBadge.active ? (
-        <span className="max-w-[45%] shrink-0 truncate rounded px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: promoBadge.badge_color || '#e11d48' }} title={compactPromotionTitle} aria-label={compactPromotionTitle} data-reveal-text={compactPromotionTitle}>
+        <span className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: promoBadge.badge_color || '#e11d48' }} title={compactPromotionTitle} aria-label={compactPromotionTitle} data-reveal-text={compactPromotionTitle}>
           {copy('Deal', 'ប្រូម៉ូសិន')}
         </span>
       ) : null}

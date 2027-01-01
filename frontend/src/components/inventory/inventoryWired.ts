@@ -254,11 +254,11 @@ export class NotWired extends Error { constructor() { super('ic_wired is off'); 
 const ids = (items: readonly Row[]): number[] => items.map(row => Number(row.id)).filter(id => Number.isSafeInteger(id) && id > 0)
 
 /** The by-id read of a few rows (a refresh of changed ones): their Products rows and their overlay, nothing else. */
-export async function readWiredRows(rowIds: number[], branchId: number | string, deps: WiredDeps, access: WiredAccess, signal?: AbortSignal):Promise<{ ids: number[]; items: Row[]; tagged: Tagged[]; overlay: OverlayEntry[]; lots: Array<{ product_id: number; lots?: Lot[] }> }> {
+export async function readWiredRows(rowIds: number[], branchId: number | string, deps: WiredDeps, access: WiredAccess, signal?: AbortSignal, options: { summary?: boolean } = {}):Promise<{ ids: number[]; items: Row[]; tagged: Tagged[]; overlay: OverlayEntry[]; lots: Array<{ product_id: number; lots?: Lot[] }>; summary?: WiredSummary }> {
   // summary=0 on both reads: the page keeps the figures it holds, and a list that names the branch would otherwise build them (a count, a seek and the sets) only to be thrown away.
   const list = await deps.readList({ ids: rowIds.join(','), ...(branchId ? { branchId } : {}), summary: 0 }, signal)
-  const overlay = branchId ? await deps.readOverlay({ branchId, ids: rowIds, lots: access.received && list.items.some(row => !('lots' in row)), summary: false }, signal) : {}
-  return { ids: rowIds, items: list.items, tagged: list.tagged_lots ?? [], overlay: overlay.items ?? [], lots: overlay.lots ?? [] }
+  const overlay = branchId ? await deps.readOverlay({ branchId, ids: rowIds, lots: access.received && list.items.some(row => !('lots' in row)), ...(options.summary ? {} : { summary: false }) }, signal) : {}
+  return { ids: rowIds, items: list.items, tagged: list.tagged_lots ?? [], overlay: overlay.items ?? [], lots: overlay.lots ?? [], ...(overlay.summary ? { summary: overlay.summary } : {}) }
 }
 
 export async function loadWired(args: WiredLoadArgs): Promise<WiredLoad> {
@@ -342,7 +342,7 @@ export function mergeWiredRows(raw: WiredRaw, fresh: Awaited<ReturnType<typeof r
   for (const id of fresh.ids) { overlay.delete(id); lots.delete(id) }
   for (const entry of fresh.overlay) overlay.set(Number(entry.product_id), entry)
   for (const entry of fresh.lots) lots.set(Number(entry.product_id), withMore(entry.lots, (entry as { lots_more?: boolean }).lots_more))
-  return { ...raw, overlay, lots, list: { ...raw.list, items: raw.list.items.map(row => byId.get(Number(row.id)) ?? row),
+  return { ...raw, overlay, lots, ...(wholeSummary(fresh.summary) ? { extras: { ...raw.extras, summary: fresh.summary } } : {}), list: { ...raw.list, items: raw.list.items.map(row => byId.get(Number(row.id)) ?? row),
     tagged_lots: [...(raw.list.tagged_lots ?? []).filter(group => !taggedIds.has(Number(group.product_id))), ...fresh.tagged] } }
 }
 

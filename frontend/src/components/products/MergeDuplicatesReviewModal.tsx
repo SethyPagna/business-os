@@ -327,7 +327,7 @@ export default function MergeDuplicatesReviewModal({ t, onClose, onConfirm, onLo
           )}
 
           {!previewLoading && previewError && (
-            <div className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+            <div className="ui-error flex items-start gap-3" role="alert">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <div>
                 <p>{T('merge_duplicates_preview_error', 'Could not load a preview.')}</p>

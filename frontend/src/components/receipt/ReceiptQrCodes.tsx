@@ -75,7 +75,7 @@ function QrTile({ entry, failedLabel, retryLabel }: { entry: ReceiptQrEntry; fai
             // vertical room its stacked glyphs need.
             ? (
               <div role="alert" className="flex min-h-[68px] w-full flex-col items-center justify-center gap-1 border border-dashed border-red-300 p-1 text-center">
-                <span className="text-[9px] leading-normal text-red-700">{failedLabel}</span>
+                <span className="bg-red-50 px-1 text-[9px] leading-normal text-gray-900">{failedLabel}</span>
                 <button type="button" className="rounded border border-red-300 px-1.5 py-0.5 text-[9px] font-medium leading-normal text-red-700 hover:bg-red-50" onClick={() => setAttempt((value) => value + 1)}>
                   {retryLabel}
                 </button>

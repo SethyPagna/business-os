@@ -228,7 +228,7 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
           the sale would have left the two record details disagreeing. */}
       <div className="space-y-4">
         {Number(ret.cancel_unfinished) ? (
-          <div role="alert" data-return-cancel-unfinished="" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
+          <div role="alert" data-return-cancel-unfinished="" className="ui-error flex flex-wrap items-center justify-between gap-2">
             <span className="min-w-0">
               <span className="block font-semibold">{tr('return_cancel_unfinished', 'Cancel not finished')}</span>
               {/* Null: none of them is with the customer any more. */}

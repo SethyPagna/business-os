@@ -23,6 +23,8 @@ export type ToastRequest = {
   alertCount?: number
   // Drawn on a single line, cut with an ellipsis; the full text is elsewhere (the bell).
   oneLine?: boolean
+  // A short explanation drawn under the message.
+  detail?: string
 }
 
 export type StackToast = ToastRequest & { key: string }

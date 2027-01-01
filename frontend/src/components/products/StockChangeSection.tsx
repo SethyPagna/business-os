@@ -213,7 +213,7 @@ function fmtOptionalUsd(value: unknown): string {
 function fmtOptionalKhr(value: unknown): string {
   const amount = Number(value)
   if (!Number.isFinite(amount)) return '—'
-  return `${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}៛`
+  return `${amount.toLocaleString('en-US', { maximumFractionDigits: 0 })}៛`
 }
 
 function recordedCostLabel(usd: number | null, khr: number | null, notRecorded: string): string {

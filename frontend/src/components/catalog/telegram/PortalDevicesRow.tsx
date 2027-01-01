@@ -34,7 +34,7 @@ export default function PortalDevicesRow({ copy }: { copy: CopyFn }) {
         {count === null ? null : <span>{count}</span>}
       </dd>
       {step === 'done' ? <p role="status" className="w-full text-right text-xs text-stone-600 dark:text-neutral-300">{copy('devicesOthersOut', 'Other devices are signed out.', 'ឧបករណ៍ផ្សេងទៀតបានចេញពីគណនីហើយ។')}</p> : null}
-      {step === 'failed' ? <p role="alert" className="w-full text-right text-xs text-rose-700 dark:text-rose-300">{copy('portalAccountGenericError', 'Something went wrong. Please try again.', 'មានបញ្ហា។ សូមព្យាយាមម្ដងទៀត។')}</p> : null}
+      {step === 'failed' ? <p role="alert" className="ui-error-field w-full text-right">{copy('portalAccountGenericError', 'Something went wrong. Please try again.', 'មានបញ្ហា។ សូមព្យាយាមម្ដងទៀត។')}</p> : null}
     </div>
   )
 }

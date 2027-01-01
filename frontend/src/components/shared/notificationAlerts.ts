@@ -213,6 +213,7 @@ function trimMemory(memory: AlertMemory): AlertMemory {
 type PopUpText<T> = {
   // One item's text, built by the same function the bell row uses, so a pop-up never reads in another language than the bell.
   itemMessage: (item: T) => string
+  itemDetail?: (item: T) => string
   manyMessage: (count: number) => string
   // View: open the bell on this item, or just open it for the collapsed "N alerts" pop-up.
   open: (item: T | null) => void
@@ -228,6 +229,7 @@ export function popUpAlerts<T extends AlertCandidate>(plan: AlertPopupPlan<T>, t
   const danger = showing?.type === 'error' || plan.items.some((item) => item.tone === 'danger')
   emitToast({
     message: single ? text.itemMessage(single) : text.manyMessage(total),
+    detail: single ? text.itemDetail?.(single) || undefined : undefined,
     type: single ? toastTypeForTone(single.tone) : danger ? 'error' : 'warning',
     duration: NOTIFICATION_ALERT_MS,
     group: ALERT_TOAST_GROUP,

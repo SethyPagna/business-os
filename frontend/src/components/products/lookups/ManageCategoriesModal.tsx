@@ -537,7 +537,7 @@ export default function ManageCategoriesModal({ onClose, onReviewSelection, t }:
   return (
     <Modal title={t('manage_categories') || 'Manage Categories'} onClose={onClose} unsavedChanges={{ dirty: Boolean(newName.trim()) || editing !== null }}>
       <div className="space-y-4">
-        {err ? <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20">{err}</div> : null}
+        {err ? <div className="ui-error" role="alert">{err}</div> : null}
         <ActionHistoryBar history={actionHistoryForBar} t={t} />
 
         <div className="flex items-end gap-2">

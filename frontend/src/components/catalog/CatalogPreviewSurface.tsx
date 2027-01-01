@@ -238,22 +238,25 @@ export default function CatalogPreviewSurface({
     const end = box.scrollLeft + box.clientWidth < box.scrollWidth - 2
     setTabFade((current) => (current.start === start && current.end === end ? current : { start, end }))
   }, [])
-  useEffect(() => {
-    updateTabFade()
-    const box = tabScrollRef.current
-    if (!box || typeof ResizeObserver === 'undefined') return undefined
-    const observer = new ResizeObserver(updateTabFade)
-    observer.observe(box)
-    return () => observer.disconnect()
-  }, [updateTabFade, portalTabs.length])
-  useEffect(() => {
+  const keepTabInView = useCallback(() => {
     const box = tabScrollRef.current
     const selected = box?.querySelector<HTMLElement>('[aria-current="page"]')
     if (!box || !selected) return
     const boxRect = box.getBoundingClientRect()
     const rect = selected.getBoundingClientRect()
     if (rect.left < boxRect.left || rect.right > boxRect.right) box.scrollBy({ left: rect.left - boxRect.left - 24 })
-  }, [activeTab])
+  }, [])
+  // Also when the strip or its words change size (a narrower window, a late font or shop name), not only when another tab is chosen.
+  useEffect(() => {
+    updateTabFade()
+    const box = tabScrollRef.current
+    if (!box || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(() => { keepTabInView(); updateTabFade() })
+    observer.observe(box)
+    if (box.firstElementChild) observer.observe(box.firstElementChild)
+    return () => observer.disconnect()
+  }, [updateTabFade, keepTabInView, portalTabs.length])
+  useEffect(() => { keepTabInView() }, [keepTabInView, activeTab, portalTabs.length])
 
   // P-public-9: the footer's quick links are the nav's own tabs. This
   // surface owns the tabs, so it hands them to whichever footer the caller

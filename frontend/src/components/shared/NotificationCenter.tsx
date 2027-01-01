@@ -913,6 +913,10 @@ export default function NotificationCenter({ compact = false, openRequestId = 0,
         const { displayLabel, displayMeta } = itemText(item)
         return displayLabel || displayMeta
       },
+      itemDetail: (item) => {
+        const { displayLabel, displayMeta } = itemText(item)
+        return displayLabel ? displayMeta : ''
+      },
       manyMessage: (count) => formatCopy('notification_alerts_need_attention', { count }, `${count} alerts`, `ការជូនដំណឹង ${count}`),
       open: (item) => {
         setKindFilter('all')

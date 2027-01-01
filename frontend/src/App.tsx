@@ -1185,10 +1185,10 @@ function Notification({ notification, onDismiss, appUpdateVisible = false, heade
       {/* Two live regions, mounted from the start and never removed, carry the announcements (the visible
           pop-ups are not live regions themselves): a message inserted together with its own region is often not read. */}
       <div className="sr-only" aria-live="polite" aria-atomic="false">
-        {everyToast.filter((toast) => toast.type !== 'error').map((toast) => <p key={toast.key}>{kindLabel(toast)}: {toast.message}</p>)}
+        {everyToast.filter((toast) => toast.type !== 'error').map((toast) => <p key={toast.key}>{kindLabel(toast)}: {toast.message} {toast.detail}</p>)}
       </div>
       <div className="sr-only" aria-live="assertive" aria-atomic="false">
-        {everyToast.filter((toast) => toast.type === 'error').map((toast) => <p key={toast.key}>{kindLabel(toast)}: {toast.message}</p>)}
+        {everyToast.filter((toast) => toast.type === 'error').map((toast) => <p key={toast.key}>{kindLabel(toast)}: {toast.message} {toast.detail}</p>)}
       </div>
       {shown.length ? (
         <div
@@ -1205,7 +1205,10 @@ function Notification({ notification, onDismiss, appUpdateVisible = false, heade
                 className={`ui-notice ${getNotificationColor(toast.type)} shadow-xl fade-in pointer-events-none`}
               >
                 <ToastIcon kind={kind} />
-                <span className={`ui-notice-text py-1 text-left${toast.oneLine ? ' truncate' : ''}`}>{toast.oneLine ? toast.message : <Sentences text={toast.message} />}</span>
+                <span className="ui-notice-text py-1 text-left">
+                  <span className={toast.oneLine ? 'block truncate' : 'block'}>{toast.oneLine ? toast.message : <Sentences text={toast.message} />}</span>
+                  {toast.detail ? <span data-toast-detail="" className="block text-xs font-normal">{toast.detail}</span> : null}
+                </span>
                 {toast.onActivate ? (
                   <button
                     type="button"

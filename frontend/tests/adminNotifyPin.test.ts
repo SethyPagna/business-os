@@ -423,6 +423,17 @@ assert.doesNotMatch(read('src/components/shared/notificationAlerts.ts'), /realer
   assert.deepEqual(s.shown, [])
   s.unmount()
 }
+// One alert shows its short explanation under the title; "N alerts" has none.
+{
+  reset()
+  const words = { itemMessage: () => 'Drive backup off', itemDetail: () => 'No off-site copy. Connect in Backup.', manyMessage: () => '2 alerts', open: () => {} }
+  popUpAlerts({ kind: 'each', items: [{ id: 'd1', tone: 'warning' }] }, words)
+  assert.equal(channel.getToastStack()[0].detail, 'No off-site copy. Connect in Backup.')
+  popUpAlerts({ kind: 'each', items: [{ id: 'd2', tone: 'warning' }] }, words)
+  assert.equal(channel.getToastStack()[0].detail, undefined)
+  reset()
+}
+assert.match(centerSource, /itemDetail: \(item\) =>/)
 // The pop-up text is the bell row's own text, from one shared function.
 assert.match(centerSource, /const itemText = useCallback/)
 assert.match(centerSource, /\.\.\.item, \.\.\.itemText\(item\)/)

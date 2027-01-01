@@ -3115,7 +3115,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
           }}>{translateOr('sale_bulk_discard', 'Discard retry')}</button>
         </div>
       ) : null}
-      {canBulkSales && selectedSales.length > 25 && (canChangeSaleStatus || canAmendSales || canChangeSaleCustomer) ? <p role="status" className="mb-2 text-sm text-red-600">{translateOr('sale_bulk_limit', 'Select at most 25 sales for one change.')}</p> : null}
+      {canBulkSales && selectedSales.length > 25 && (canChangeSaleStatus || canAmendSales || canChangeSaleCustomer) ? <p role="status" className="ui-error mb-2">{translateOr('sale_bulk_limit', 'Select at most 25 sales for one change.')}</p> : null}
       {canBulkSales && selectedSales.length > 0 ? (
           <div className="bulk-toolbar mb-2 flex flex-wrap items-center gap-1.5 rounded-xl border px-2.5 py-2 text-sm shadow-sm">
             <span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-900/40 dark:text-blue-200">{selectedSales.length}</span>
