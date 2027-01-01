@@ -1063,7 +1063,7 @@
    "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
   ],
   [
-   "dc9283c4e590",
+   "d9fcc195eac2",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
@@ -1109,7 +1109,7 @@
    "SELECT starts_at, ends_at FROM promotion_rules WHERE is_active = 1"
   ],
   [
-   "dd1e633dbf34",
+   "a6fb09d04b25",
    "WITH matched AS ( SELECT COALESCE(NULLIF(COALESCE(parent.name_key, p.name_key), ''), 'id:' || COALESCE(parent."
   ],
   [
