@@ -26,7 +26,7 @@ const ROWS = [
   asset(4, { logical_name: 'clip.mp4', original_name: 'clip.mp4', public_path: '/uploads/clip.mp4', media_type: 'video', mime_type: 'video/mp4' }),
 ]
 
-async function mountPage(options: { manage?: boolean; ai?: boolean; total?: number; usageStatus?: number } = {}) {
+async function mountPage(options: { manage?: boolean; ai?: boolean; total?: number; usageStatus?: number; usageCode?: string } = {}) {
   const { manage = true, ai = true, total = 74 } = options
   const asked: Query[] = []
   const renamed: unknown[][] = []
@@ -45,7 +45,7 @@ async function mountPage(options: { manage?: boolean; ai?: boolean; total?: numb
           const items = query.search ? ROWS.slice(1) : ROWS
           return { items, total, physicalStorage: { totalBytes: 980 * 1024 * 1024, fileCount: total, countsByType: { image: 70, video: 4, document: 0, file: 0 } } }
         },
-        getFileUsage: async () => options.usageStatus ? Promise.reject(Object.assign(new Error('Refused by the server.'), { status: options.usageStatus })) : ({ covers: [{ id: 5, name: 'Rose Serum' }], gallery: [], avatars: [], promotions: [], settings: [] }),
+        getFileUsage: async () => options.usageStatus ? Promise.reject(Object.assign(new Error('Refused by the server.'), { status: options.usageStatus, code: options.usageCode })) : ({ covers: [{ id: 5, name: 'Rose Serum' }], gallery: [], avatars: [], promotions: [], settings: [] }),
         renameFileAsset: async (...args: unknown[]) => { renamed.push(args); return { success: true } },
       },
       'api/actionHistoryTransport.ts': { getActionHistory: async () => ({ items: [] }) },
@@ -138,8 +138,8 @@ try {
   })
 
   await check('the details have no "Used by" for a person who may not see it, and say it when it could not be read', async () => {
-    for (const [status, shown] of [[403, false], [500, true]] as const) {
-      const { surface } = await mountPage({ manage: false, usageStatus: status })
+    for (const [status, shown, code] of [[403, false], [500, true], [403, true, 'edge_interference']] as const) {
+      const { surface } = await mountPage({ manage: false, usageStatus: status, usageCode: code })
       await surface.click(tiles(surface)[0].querySelector('[data-file-open]')!)
       await surface.waitFor(() => /photo-1\.webp/.test(surface.text()), 'the details')
       await surface.settle()

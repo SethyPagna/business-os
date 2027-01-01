@@ -360,7 +360,8 @@ function AssetPreviewModal({ asset, onClose, canManage, notify, filesApi, onRewi
     }).catch((error) => {
       if (cancelled) return
       // Not for this person: the details then have no "Used by" at all.
-      if ((error as { status?: number })?.status === 403) setUsageRefused(true)
+      const refusal = error as { status?: number; code?: string }
+      if (refusal?.status === 403 && refusal.code !== 'edge_interference') setUsageRefused(true)
       else setUsageError(getErrorMessage(error, tr('files_usage_failed', 'Could not load where it is used', 'មិនអាចផ្ទុកកន្លែងប្រើបានទេ')))
     })
     return () => { cancelled = true }
