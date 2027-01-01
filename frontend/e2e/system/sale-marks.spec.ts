@@ -66,6 +66,8 @@ test('a return on a Not Paid sale, a full return to confirm, and a sale without 
       await expect(marks('shift').first()).toHaveText(WORDS[lang].shift)
       const cut = await main.evaluate((node) => [...node.querySelectorAll('[data-sale-mark]')].filter((mark) => mark.getClientRects().length && mark.getBoundingClientRect().right > innerWidth).length)
       expect(cut, `${lang} ${width}: no mark is cut off`).toBe(0)
+      const tall = await main.evaluate((node) => Math.max(...[...node.querySelectorAll('[data-sale-mark]')].map((mark) => mark.getBoundingClientRect().height)))
+      expect(tall, `${lang} ${width}: a mark is two lines at most`).toBeLessThan(52)
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
       await shot(`${lang}-${width}-list`)
     }
@@ -87,4 +89,28 @@ test('a return on a Not Paid sale, a full return to confirm, and a sale without 
   expect((await selectRows(request, `SELECT return_review_state AS state FROM sales WHERE id=${Number(sales[1].id)}`))[0].state).toBe('confirmed')
   expect({ stock: await stock(), money: await money() }, 'confirming changes no stock and no money').toEqual(was)
   await shot('en-1440-confirmed')
+
+  // Shift history: from 1024 px the list stays and the shift stands at its right; below, the shift takes its place as before.
+  const opened = await adminCall(request, '/api/shifts/open', 'POST', { branch_id: 1, opening_float_usd: 20, opening_float_khr: 0 })
+  expect(opened.status, JSON.stringify(opened.body)).toBeLessThan(300)
+  for (const width of [1920, 1440, 1024, 768, 360]) {
+    await page.setViewportSize({ width, height: width < 800 ? 780 : 900 })
+    await open()
+    await main.getByRole('button', { name: 'Shift', exact: true }).filter({ visible: true }).first().click()
+    const win = page.getByRole('dialog').last(), list = win.locator('#shift-history-search')
+    await win.locator('li button').first().click({ timeout: 20_000 })
+    await win.locator('button.rounded-xl').first().click({ timeout: 20_000 })
+    const shift = win.getByRole('heading', { name: 'Amendment record', exact: true })
+    await expect(shift, String(width)).toBeVisible({ timeout: 20_000 })
+    if (width < 1024) await expect(list).toBeHidden()
+    else {
+      const at = [(await list.boundingBox())!, (await shift.boundingBox())!]
+      expect(at[0].x + at[0].width, `${width}: the list is left of the shift`).toBeLessThan(at[1].x)
+      await win.getByRole('button', { name: 'Edit', exact: true }).first().click()
+      await win.locator('textarea').filter({ visible: true }).first().fill('walk')
+      await expect(win.locator('[inert] #shift-history-search'), 'typed work holds the list').toHaveCount(1)
+    }
+    expect(await win.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+    await shot(`shift-${width}`)
+  }
 })

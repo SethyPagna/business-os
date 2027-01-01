@@ -270,6 +270,28 @@ await runTest('the count is hidden while today\'s shift is open for that drawer,
   } finally { await popup.page.unmount() }
 })
 
+await runTest('from 1024 px the list stays and the shift stands beside it; below, the shift takes its place', async () => {
+  const win = (globalThis as unknown as { window: { matchMedia: (query: string) => unknown } }).window, before = win.matchMedia
+  const first = forgottenRow(66, 'S-20261010-1300-dara', 9, 'dara'), second = forgottenRow(67, 'S-20261010-1400-sok', 10, 'sok')
+  const has = (page: Awaited<ReturnType<typeof mountPopup>>['page'], id: string) => page.findAll((node) => node.id === id).length
+  try {
+    for (const wide of [true, false]) {
+      win.matchMedia = (query: string) => ({ matches: wide && query.includes('min-width: 1024px'), media: query, onchange: null, addEventListener() {}, removeEventListener() {} })
+      const { page, historyReads } = await mountPopup(ADMIN, { list: [first, second] })
+      try {
+        await page.click(buttonsLabelled(page, first.shift_code)[0])
+        assert.ok(page.text().includes(en.shift_amendments), 'the shift is open')
+        assert.equal(has(page, 'shift-history-search'), wide ? 1 : 0, `wide ${wide}: the list ${wide ? 'stays' : 'makes room'}`)
+        assert.equal(buttonsLabelled(page, en.back).filter((node) => node.className.includes('min-h-11')).length, wide ? 0 : 1, 'Back only where the list is gone; the pager has its own')
+        if (wide) {
+          await page.click(buttonsLabelled(page, second.shift_code)[0])
+          assert.deepEqual(historyReads, [66, 67], 'another row opens at once')
+        }
+      } finally { await page.unmount() }
+    }
+  } finally { win.matchMedia = before }
+})
+
 if (failed) {
   console.error(`${failed} forgotten-list check(s) failed`)
   process.exit(1)
