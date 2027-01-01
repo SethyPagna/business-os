@@ -1935,8 +1935,9 @@ body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
   body[data-beside~='short'] main .beside-table { min-width: 0 !important; }
   /* Widths a person dragged are for the whole table. */
   body[data-beside~='short'] main .beside-table th[style] { width: auto !important; }
-  body[data-beside~='short'] main .beside-table :is(th, td) { left: 0 !important; padding-left: .5rem; padding-right: .5rem; }
-  body[data-beside~='tight'] main .beside-table :is(th, td) { padding-left: .25rem; padding-right: .25rem; }
+  body[data-beside~='short'] main .beside-table :is(th, td) { left: 0 !important; }
+  body[data-beside~='short'] main .beside-table :is(th, td):not(.px-0) { padding-left: .5rem; padding-right: .5rem; }
+  body[data-beside~='tight'] main .beside-table :is(th, td):not(.px-0) { padding-left: .25rem; padding-right: .25rem; }
   /* A long name takes two lines instead of pushing the others out. */
   body[data-beside~='short'] main .beside-table .detail-scroll-text:not(.font-mono) { white-space: normal; overflow-wrap: break-word; }
   body[data-beside~='short'] main .page-scroll:not([data-inventory-check-page]) { padding-right: .25rem; }
@@ -1948,6 +1949,11 @@ body.lang-km .chip-rail-item { line-height: var(--km-line-height, 1.6); }
   /* A tool row in one line leaves its search no width here: it breaks as it does on a phone. */
   body[data-beside~='short'] [data-beside-wrap] { flex-wrap: wrap; }
   body[data-beside~='short'] [data-beside-wrap] > [data-beside-line] { flex: 1 0 100%; order: 3; }
+
+  /* The pager takes its own line under the buttons, as on a phone (ToolbarPagerRow). */
+  body[data-beside~='tight'] [data-toolbar-pager-row] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body[data-beside~='tight'] [data-row-pager] { grid-area: 2 / 1 / auto / -1; }
+  body[data-beside~='tight'] [data-row-trailing] { grid-column: 2; }
 
   /* While the details are narrower than a tablet, two columns stand below each other, or words break in the middle. */
   .window-beside .modal-scroll, .beside-body { container: beside / inline-size; }

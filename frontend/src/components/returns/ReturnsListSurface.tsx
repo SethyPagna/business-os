@@ -248,7 +248,7 @@ export default function ReturnsListSurface({
         <div className="overflow-x-auto">
           <table className="dense-data-table min-w-[720px] beside-table">
             {/* Only beside open details: the columns that stay, then those that are hidden. */}
-            <colgroup className="hidden beside:table-column-group"><col className={selectionModeActive ? 'w-10' : '!w-0'} /><col className="w-[7rem]" /><col />{cols.isVisible('status') ? <col className="w-[5.5rem]" /> : null}<col className="w-[5.5rem]" /><HiddenColumns count={columnCount - (cols.isVisible('status') ? 5 : 4)} /></colgroup>
+            <colgroup className="hidden beside:table-column-group"><col className={selectionModeActive ? 'w-10' : '!w-0'} /><col className="w-[6.5rem]" /><col />{cols.isVisible('status') ? <col className="w-[6rem]" /> : null}<col className="w-[5rem]" /><HiddenColumns count={columnCount - (cols.isVisible('status') ? 5 : 4)} /></colgroup>
             <thead className="sticky top-0 z-10">
               <tr>
                 <th className={`${selectionModeActive ? 'w-10' : 'w-0'} ${selectCellPad} py-3`}>
@@ -384,7 +384,7 @@ export default function ReturnsListSurface({
                                   value={ret.return_number || ''}
                                   copyLabel={tr('copy_return_id', 'Copy return ID')}
                                   copiedLabel={tr('copied', 'Copied')}
-                                  valueClassName="font-mono text-xs font-semibold text-gray-900 xl:text-sm dark:text-white"
+                                  valueClassName="font-mono text-xs font-semibold text-gray-900 xl:text-sm beside:!text-xs beside:!break-normal dark:text-white"
                                 />
                                 {(ret.damaged_item_count || 0) > 0 ? (
                                   <span

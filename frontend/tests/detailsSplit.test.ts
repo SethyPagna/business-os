@@ -42,9 +42,9 @@ test('the details take about 60 per cent, and neither part gets narrower than it
   }
   // 1024 px with the menu: the list keeps its smallest width and the details give way.
   const small = splitFor(1024 - MENU, 0.6)
-  assert.deepEqual([small.width, small.room - small.width], [412, 392])
+  assert.deepEqual([small.width, small.room - small.width], [384, 420])
   for (const room of [1060, 1220, 1700]) {
-    assert.equal(splitFor(room, 0.99).width, room - 392, 'the list stays')
+    assert.equal(splitFor(room, 0.99).width, room - 420, 'the list stays')
     assert.equal(splitFor(room, 0.01).width, 384, 'the details stay')
   }
 })
@@ -105,7 +105,7 @@ test('a move is one layout, is kept on the device once for all pages, and can be
   moveSplit(20)
   assert.equal(styles.get('--beside-width'), '384px')
   moveSplit(5000)
-  assert.equal(styles.get('--beside-width'), `${1440 - MENU - 392}px`)
+  assert.equal(styles.get('--beside-width'), `${1440 - MENU - 420}px`)
   // A wide list has all its columns.
   page.innerWidth = 1920
   moveSplit(600)

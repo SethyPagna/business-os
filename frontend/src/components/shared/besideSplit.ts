@@ -2,7 +2,7 @@
 export const SPLIT_STORAGE_KEY = 'bos_details_share'
 const NORMAL_SHARE = 0.6
 const MIN_DETAILS_PX = 384
-const MIN_LIST_PX = 392
+const MIN_LIST_PX = 420
 // The list beside the details: below the first width its cells stand close together, from the second it shows all its columns.
 const TIGHT_LIST_PX = 425
 const FULL_LIST_PX = 960

@@ -1592,7 +1592,7 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
                       {isExpanded ? (
                         <div className="mt-4 border-t border-gray-100 pt-4 dark:border-gray-700">
                           <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                            <div className={`grid w-full min-w-0 grid-cols-3 gap-1.5 sm:max-w-3xl sm:gap-2 ${canViewCosts ? 'lg:grid-cols-6' : 'lg:grid-cols-5'}`}>
+                            <div className={`grid w-full min-w-0 grid-cols-3 gap-1.5 sm:max-w-3xl sm:gap-2 ${canViewCosts ? 'lg:grid-cols-6' : 'lg:grid-cols-5'} beside:!grid-cols-3`}>
                               {[
                                 { key: 'total', label: tr('total_short', 'Total'), value: totalProducts, color: 'text-gray-900 dark:text-white', detail: tr('branch_stock_total_detail', 'All products returned by this branch stock view (one per product group, matching the listing).') },
                                 // `stockCount` is already the combined healthy+low figure
@@ -1651,7 +1651,7 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
                               {/* One column on phones, wider row-cards after: the row layout
                                   (name left, qty right) needs the width; 4-5 skinny columns
                                   truncated every real product name. */}
-                              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 beside:!grid-cols-1">
                                 {/* preserveInputOrder while a term is in the box: this list is
                                     the server response from runBranchStockSearch, already ranked
                                     by relevance (exact barcode, then exact/prefix name, then
