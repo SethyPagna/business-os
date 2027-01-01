@@ -260,7 +260,8 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
   const refundIssue = refundAsked ? refundPartsIssue(refundAsked.rows, refundAsked.due, refundMethods) : null
   const refundAskedRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => setRefundAsked(null), [totalRefund])
-  useEffect(() => refundAskedRef.current?.scrollIntoView({ block: 'nearest' }), [refundAsked?.due])
+  // Braces: newer browsers answer scrollIntoView with a promise, which an effect must not return.
+  useEffect(() => { refundAskedRef.current?.scrollIntoView({ block: 'nearest' }) }, [refundAsked?.due])
 
   const clearPendingRequest = (): boolean => {
     try {

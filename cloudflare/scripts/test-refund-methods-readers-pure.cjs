@@ -91,6 +91,25 @@ async function suite(sourceEdits) {
       assert.ok(line('Refund: $12.50 (ABA)') && line('Refund: $5.00 (ABA) + 30,600៛ (Cash)') && line('Refund: 20,400៛ (Cash)'), JSON.stringify(sent))
       log('Telegram names the same parts')
 
+      const stored = world.rows('SELECT id,sale_id,refund_payments FROM returns ORDER BY id')
+      const sales = new Map(ok(await shop.call('GET', '/api/sales?page_size=50'), 'sales').map((row) => [row.id, row]))
+      const listed = new Map(ok(await shop.call('GET', '/api/returns?page_size=50'), 'returns').map((row) => [row.id, row]))
+      const exported = new Map(ok(await shop.call('GET', `/api/returns/export?startDate=${DAY}&endDate=${DAY}&scope=customer`), 'the export').rows.map((row) => [row.id, row]))
+      for (const row of stored) {
+        assert.equal(listed.get(row.id).refund_payments, row.refund_payments, 'the list row')
+        assert.equal(exported.get(row.id).refund_payments, row.refund_payments, 'the export')
+        assert.equal(ok(await shop.call('GET', `/api/returns/${row.id}`), 'details').refund_payments, row.refund_payments, 'the details')
+        assert.deepEqual(JSON.parse(sales.get(row.sale_id).refund_payments ?? 'null'), JSON.parse(row.refund_payments), 'the sale, for its receipt')
+      }
+      const twice = world.row('SELECT sale_id FROM returns WHERE id=?', byBank).sale_id
+      const again = await giveBack(twice, 1, [aba(2), cash(10.5)])
+      const held = async () => ok(await shop.call('GET', '/api/sales?page_size=50'), 'sales').find((row) => row.id === twice).refund_payments
+      assert.deepEqual(JSON.parse(await held()).map((row) => [row.method, row.amount_usd]), [['ABA', 12.5], ['ABA', 2], ['Cash', 10.5]], 'two returns of one sale: the parts of both')
+      world.exec(`UPDATE returns SET refund_payments=NULL,refund_rate=NULL,refund_cash_usd=NULL,refund_cash_khr=NULL WHERE id=${again}`); world.fresh()
+      assert.equal(await held(), undefined, 'one of them does not say: the receipt names no method rather than a part of them')
+      ok(await shop.call('POST', '/api/returns/bulk', { client_request_id: shop.key('no'), field: 'status', source: 'completed', target: 'cancelled', items: [{ id: again, expected_status: 'completed', expected_method: world.row('SELECT return_type FROM returns WHERE id=?', again).return_type, expected_updated_at: world.row('SELECT updated_at FROM returns WHERE id=?', again).updated_at }] }), 'cancel')
+      log('list, details, export and the receipt of the sale carry what was stored')
+
       const impact = async (from, to) => ok(await shop.call('GET', `/api/settings/payment-methods/impact?from=${from}&to=${encodeURIComponent(to)}`), 'impact')
       const rename = async (from, to) => ok(await shop.call('POST', '/api/settings/payment-methods/replace', { from, to, scope: 'linked', currentPassword: PASSWORD }), 'rename')
       assert.equal((await impact('ABA', 'ABA Bank')).live_snapshots.refunds, 2)
@@ -125,7 +144,8 @@ async function suite(sourceEdits) {
   await suite()
   for (const [name, edit] of [
     ['the rename leaves the refunds', ["{ sql: REFUND_RENAME_SQL, params: { from, target: to, stamp } }", "{ sql: 'SELECT 1', params: {} }"]],
-    ['the preview leaves the refunds out', ['impact.linkedSales + impact.linkedDetails + refunds', 'impact.linkedSales + impact.linkedDetails']],
+    ['the sale does not carry the methods', ["group.parts && typeof row.refund_payments === \"string\"", 'false']],
+    ['the preview leaves the refunds out',['impact.linkedSales + impact.linkedDetails + refunds', 'impact.linkedSales + impact.linkedDetails']],
   ]) {
     await assert.rejects(suite({ bundle: [edit] }), { code: 'ERR_ASSERTION' }, `control: ${name}: this test must fail`)
     console.log(`PASS control: ${name}`)

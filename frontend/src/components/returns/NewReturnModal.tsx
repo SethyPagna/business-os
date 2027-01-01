@@ -1866,7 +1866,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
             step's one main action is always on screen, and the screen before
             it is one icon away. */}
         {foundSale && step === 'items' ? (
-          <div className="sticky bottom-0 -mx-3 -mb-3 flex border-t border-gray-200 bg-white px-3 pb-3 pt-3 dark:border-gray-700 dark:bg-gray-800 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4">
+          <div className="sticky -bottom-3 sm:-bottom-4 -mx-3 -mb-3 flex border-t border-gray-200 bg-white px-3 pb-3 pt-3 dark:border-gray-700 dark:bg-gray-800 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4">
             <button onClick={reviewReturn} disabled={!pendingLoaded || !!pendingError || quoteBusy || unsupportedMoneyVersion} className="btn-primary inline-flex flex-1 items-center justify-center gap-1.5 text-sm disabled:opacity-50">
               {quoteBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
               {quoteBusy ? T('return_v1_quote_loading', 'Checking the net refund…') : T('return_review', 'Review')}
@@ -1875,7 +1875,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
           </div>
         ) : null}
         {step === 'confirm' ? (
-          <div className="sticky bottom-0 -mx-3 -mb-3 flex gap-2 border-t border-gray-200 bg-white px-3 pb-3 pt-3 dark:border-gray-700 dark:bg-gray-800 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4">
+          <div className="sticky -bottom-3 sm:-bottom-4 -mx-3 -mb-3 flex gap-2 border-t border-gray-200 bg-white px-3 pb-3 pt-3 dark:border-gray-700 dark:bg-gray-800 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4">
             <button onClick={() => setStep('items')} disabled={submitting} className="btn-secondary inline-flex w-11 shrink-0 items-center justify-center px-0 disabled:opacity-50" aria-label={T('back', 'Back')} title={T('back', 'Back')}>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>

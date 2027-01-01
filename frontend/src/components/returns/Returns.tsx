@@ -89,7 +89,7 @@ import { RETURN_BULK_LIMIT, type ReturnBulkPayload, type ReturnBulkResult } from
 import { parseOutstanding, takeBackReplacement, takeBackRequestId, validateTakeBack, type ReplacementLine, type ReplacementOutstanding, type TakeBackDeps } from './helpers/returnReplacementCancel.ts'
 import { businessDateTimeId } from '../../utils/timestampId.ts'
 import { returnRefusalText } from './helpers/returnRefusalError.ts'
-import { refundsAsked, storedRefundParts, type RefundPart } from './helpers/refundPartsText.ts'
+import { refundMethodNames, refundPartsText, refundsAsked, storedRefundParts, type RefundPart } from './helpers/refundPartsText.ts'
 import { RETURN_STATE_NAMES, SETTLEMENT_NAMES, codeName, returnTypeName } from './returnNames.ts'
 import type { PreparedReturnUpdateRequest } from '../../api/returnsTransport.ts'
 import { RETURN_RECORDS_ADAPTER } from '../../utils/entityRecords.ts'
@@ -164,6 +164,7 @@ interface ReturnRow extends Record<string, unknown> {
   total_refund_khr?: number | string | null
   /** How it was paid back (JSON); null on a return recorded before that was asked. */
   refund_payments?: string | null
+  owed_reduction_usd?: number | string | null
   // The one-step exchange (6.0.958): the replacement sale this return opened, and what it came to.
   replacement_sale_id?: number | string | null
   replacement_receipt_number?: string | null
@@ -325,7 +326,7 @@ function countActiveFlags(flags: boolean[] = []): number {
 // keys, so chooser and file can never disagree.
 export const RETURN_EXPORT_KEYS = [
   'Return_Number', 'Scope', 'Date', 'Receipt', 'Customer', 'Supplier', 'Reason',
-  'Type', 'Settlement', 'Refund_USD', 'Replacement_Receipt', 'Replacement_USD', 'Compensation_USD', 'Compensation_KHR', 'Business_Loss_USD', 'Business_Loss_KHR', 'Status',
+  'Type', 'Settlement', 'Refund_USD', 'Debt_Lowered_USD', 'Paid_Back_With', 'Replacement_Receipt', 'Replacement_USD', 'Compensation_USD', 'Compensation_KHR', 'Business_Loss_USD', 'Business_Loss_KHR', 'Status',
 ] as const
 
 // The name of each column, for the Columns step and the file: the pack's words, with the currency after an amount.
@@ -340,6 +341,8 @@ const RETURN_EXPORT_NAMES: Record<(typeof RETURN_EXPORT_KEYS)[number], [string, 
   Type: ['type', 'Type'],
   Settlement: ['settlement_method', 'Settlement Method'],
   Refund_USD: ['refund', 'Refund', 'USD'],
+  Debt_Lowered_USD: ['debt_lowered', 'Debt lowered', 'USD'],
+  Paid_Back_With: ['refund_paid_with', 'Paid back with'],
   Replacement_Receipt: ['replacement_sale_receipt', 'Replacement Sale Receipt'],
   Replacement_USD: ['replacement_sale_total', 'New sale total', 'USD'],
   Compensation_USD: ['supplier_compensation', 'Supplier Compensation', 'USD'],
@@ -354,7 +357,7 @@ function returnColumnLabel(key: (typeof RETURN_EXPORT_KEYS)[number], tr: Transla
   return currency ? `${tr(name, fallback)} (${currency})` : tr(name, fallback)
 }
 
-function exportReturnRows(rows: ReturnRow[] = [], tr: TranslateFn, canViewCosts = false): Array<Record<string, unknown>> {
+function exportReturnRows(rows: ReturnRow[] = [], tr: TranslateFn, canViewCosts: boolean, fmtUSD: (value: number) => string, fmtKHR: (value: number) => string): Array<Record<string, unknown>> {
   return rows.map((ret) => ({
     Return_Number: ret.return_number || '',
     Scope: normalizeScope(ret.return_scope) === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer'),
@@ -366,6 +369,9 @@ function exportReturnRows(rows: ReturnRow[] = [], tr: TranslateFn, canViewCosts 
     Type: returnTypeName(ret, tr),
     Settlement: codeName(SETTLEMENT_NAMES, ret.supplier_settlement || '', tr),
     Refund_USD: ret.total_refund_usd || 0,
+    // Both stay empty for a return recorded before the methods were asked.
+    Debt_Lowered_USD: storedRefundParts(ret.refund_payments) ? ret.owed_reduction_usd || 0 : '',
+    Paid_Back_With: refundPartsText(storedRefundParts(ret.refund_payments), fmtUSD, fmtKHR),
     Replacement_Receipt: ret.replacement_receipt_number || '',
     Replacement_USD: ret.replacement_total_usd ?? '',
     ...(canViewCosts ? { Compensation_USD: ret.supplier_compensation_usd ?? '', Business_Loss_USD: ret.supplier_loss_usd ?? '', Compensation_KHR: ret.supplier_compensation_khr ?? '', Business_Loss_KHR: ret.supplier_loss_khr ?? '' } : {}),
@@ -1525,7 +1531,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
   const canExportNow = (): boolean => mayExport(exportOpen)
 
   const readHeldRows = (held: ReturnRow[], whole: boolean) => async () => (
-    { rows: exportReturnRows(held, tr, canViewCosts), total: held.length, stopped: !whole }
+    { rows: exportReturnRows(held, tr, canViewCosts, fmtUSD, fmtKHR), total: held.length, stopped: !whole }
   )
 
   const readStatement = (type: string | null) => async ({ range, signal, onProgress }: ExportRequest) => {
@@ -1547,7 +1553,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       const stillCurrent = (): boolean => {
         try { assertCurrent(); return true } catch { notify(exportChangedText, 'error'); return false }
       }
-      return { rows: exportReturnRows(complete.rows, tr, canViewCosts), total: complete.rows.length, stopped: false, stillCurrent }
+      return { rows: exportReturnRows(complete.rows, tr, canViewCosts, fmtUSD, fmtKHR), total: complete.rows.length, stopped: false, stillCurrent }
     } catch (error) {
       if (error instanceof RangeError) throw new Error(tr('returns_export_dates_limit', 'Choose dates covering at most one year.'))
       if ((error as { name?: unknown } | null)?.name === 'AbortError') throw new Error(exportChangedText)
@@ -1670,7 +1676,13 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         </div>
       )
     }
-    return <span className="font-semibold text-gray-900 dark:text-white">{fmtUSD(ret.total_refund_usd || 0)}</span>
+    const paidWith = refundMethodNames(storedRefundParts(ret.refund_payments))
+    return (
+      <div className="text-right">
+        <div className="font-semibold text-gray-900 dark:text-white">{fmtUSD(ret.total_refund_usd || 0)}</div>
+        {paidWith ? <div data-return-paid-with="" className="text-xs text-gray-500 dark:text-gray-400">{paidWith}</div> : null}
+      </div>
+    )
   }
 
   if (loadError && !loading && !rows.length) {

@@ -54,6 +54,7 @@ function loadReceipt(): unknown {
     if (id.includes('utils/formatters')) return require('../src/utils/formatters.ts')
     if (id.includes('receiptLineMath')) return require('../src/utils/receiptLineMath.ts')
     if (id.includes('receiptTotals')) return require('../src/utils/receiptTotals.ts')
+    if (id.includes('refundPartsText')) return require('../src/components/returns/helpers/refundPartsText.ts')
     if (id.includes('receipt-settings/template')) return require('../src/components/receipt-settings/template.ts')
     if (id.includes('receiptAppliedConfig')) return require('../src/utils/receiptAppliedConfig.ts')
     if (id.includes('receiptTextContrast')) return require('../src/utils/receiptTextContrast.ts')

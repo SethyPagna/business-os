@@ -18,6 +18,7 @@ import {
   answerReady, composeCancelPayload, defaultAnswer, outstandingFromRefusal, rowsNeedingReplacementAnswer, toggleCancel, toggleLine,
   type ReplacementAnswer, type ReplacementLine, type ReplacementOutstanding, type TakenBack,
 } from './helpers/returnReplacementCancel.ts'
+import Sentences from '../shared/Sentences.tsx'
 import RefundParts from './RefundParts.tsx'
 import { initialRefundRows, refundPartsBody, refundPartsIssue, type RefundMethods } from './helpers/refundParts.ts'
 import { refundsAsked, storedRefundParts, type RefundAsked } from './helpers/refundPartsText.ts'
@@ -193,7 +194,7 @@ export default function ReturnsBulkActionModal({ rows, scope, tr, fmtUSD, fmtKHR
       alerts={rows.length > RETURN_BULK_LIMIT ? <p className="text-sm text-red-600">{tr('return_bulk_limit', `Select at most ${RETURN_BULK_LIMIT} returns.`, `ជ្រើសរើសការត្រឡប់មិនលើស ${RETURN_BULK_LIMIT}។`)}</p> : null}
       list={asked.length ? (
         <div data-refund-asked="" className="space-y-3">
-          <p role="alert" className="ui-error">{tr('return_refund_amount_changed', 'The refund amount changed. Choose how it is paid back.')}</p>
+          <p role="alert" className="ui-error"><Sentences text={tr('return_refund_amount_changed', 'The refund amount changed. Choose how it is paid back.')} /></p>
           {asked.map((item) => (
             <section key={item.id} data-refund-asked-return={item.id}>
               <div className="flex justify-between gap-3 text-sm font-semibold"><span className="min-w-0 break-all">{item.return_number || `#${item.id}`}</span><span className="shrink-0">{money(item.was_usd)} → {money(item.due_usd)}</span></div>

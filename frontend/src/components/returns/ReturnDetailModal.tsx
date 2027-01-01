@@ -14,6 +14,7 @@ import { DetailRow, DetailRowGroup, MoneyRow } from '../shared/DetailRows.tsx'
 import { getReturn as fetchReturnDetail, getReturnRecords as fetchReturnRecords } from '../../api/returnsReadTransport.ts'
 import { normalizeStockAction, stockActionOption, wentBackToDamagedStock } from './helpers/returnOptions.ts'
 import StockActionIcon from './StockActionIcon.tsx'
+import { refundPartAmount, storedRefundParts } from './helpers/refundPartsText.ts'
 
 const CUSTOMER_SCOPE = 'customer'
 const SUPPLIER_SCOPE = 'supplier'
@@ -64,6 +65,8 @@ interface ReturnDetail {
   supplier_loss_khr?: number | string | null
   total_refund_usd?: number | string | null
   total_refund_khr?: number | string | null
+  owed_reduction_usd?: number | string | null
+  refund_payments?: string | null
   replacement_items?: ReplacementLineItem[] | null
   settlement_mode?: string | null
   settlement_diff_usd?: number | string | null
@@ -174,6 +177,7 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
     : (fetched?.replacement_items || [])
   const scope = normalizeScope(ret.return_scope)
   const isSupplier = scope === SUPPLIER_SCOPE
+  const refundParts = storedRefundParts(ret.refund_payments)
 
   const typeLabel = returnTypeName(ret, tr)
 
@@ -322,13 +326,21 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
                     />
                   </>
                 ) : null) : (
-                  <MoneyRow
-                    labelSpan={2}
-                    strong
-                    label={tr('total_refunded', 'Total Refunded')}
-                    amount={fmtUSD(coerceMoney(ret.total_refund_usd))}
-                    sub={isPositiveMoney(ret.total_refund_khr) ? fmtKHR(coerceMoney(ret.total_refund_khr)) : null}
-                  />
+                  <>
+                    <MoneyRow
+                      labelSpan={2}
+                      strong
+                      label={tr('total_refunded', 'Total Refunded')}
+                      amount={fmtUSD(coerceMoney(ret.total_refund_usd))}
+                      sub={isPositiveMoney(ret.total_refund_khr) ? fmtKHR(coerceMoney(ret.total_refund_khr)) : null}
+                    />
+                    {refundParts && isPositiveMoney(ret.owed_reduction_usd) ? (
+                      <MoneyRow labelSpan={2} label={tr('debt_lowered', 'Debt lowered')} amount={fmtUSD(coerceMoney(ret.owed_reduction_usd))} />
+                    ) : null}
+                    {refundParts?.map((part, index) => (
+                      <MoneyRow key={index} labelSpan={2} marker="data-refund-part" label={`${tr('refund_paid_with', 'Paid back with')} ${part.method}`} amount={refundPartAmount(part, fmtUSD, fmtKHR)} />
+                    ))}
+                  </>
                 )}
               </tfoot>
             </table>

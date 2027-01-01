@@ -12,6 +12,7 @@ import { useApp as useAppHook } from '../../AppContext.tsx'
 import { fmtDateTime24 } from '../../utils/formatters.ts'
 import { receiptDeliveryFigures, receiptLineFigures, receiptLineSavingsUsd } from '../../utils/receiptLineMath'
 import { receiptTotalsFigures } from '../../utils/receiptTotals'
+import { refundPartsText, storedRefundParts } from '../returns/helpers/refundPartsText.ts'
 import { parseReceiptTemplate } from '../receipt-settings/template'
 import { RECEIPT_LANGUAGE_OPTIONS } from '../receipt-settings/constants'
 import { buildAppliedReceiptConfig, isReceiptCardPaper, receiptRenditionPrintSettings } from '../../utils/receiptAppliedConfig.ts'
@@ -117,6 +118,7 @@ interface ReceiptSale {
   change_khr?: number | string | null
   refund_usd?: number | string | null
   refund_khr?: number | string | null
+  refund_payments?: string | null
   sale_status?: string | null
   cashier_name?: string | null
   payment_method?: string | null
@@ -269,6 +271,7 @@ const LABELS = {
     balanceDue: 'Balance due:',
     change: 'Change:',
     refunded: 'Refunded:',
+    refundPaidWith: 'Paid back with:',
     thankYou: 'Thank you for your patronage!',
     qty: 'Qty',
     item: 'Item',
@@ -308,6 +311,7 @@ const LABELS = {
     balanceDue: 'នៅជំពាក់:',
     change: 'ប្រាក់អាប់:',
     refunded: 'បានសងវិញ:',
+    refundPaidWith: 'សងវិញតាម:',
     thankYou: 'សូមអរគុណសម្រាប់ការទិញទំនិញ!',
     qty: 'ចំនួន',
     item: 'ទំនិញ',
@@ -525,6 +529,7 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
   const changeKhr = totals.changeKhr
   const refundUsd = totals.refundUsd
   const refundKhr = totals.refundKhr
+  const refundPaidWith = refundPartsText(storedRefundParts(sale.refund_payments), fmtUSD, fmtKHR)
   // A return is a later event against the sale, so total_usd does not net it:
   // the refund prints BELOW the Total with the net beneath it, or the minus
   // sign describes a subtraction no printed row ever makes.
@@ -834,6 +839,7 @@ export default function Receipt({ sale, settings = {}, onClose, onReturn, return
     refund: refundUsd > 0 ? (
       <div key="refund">
         <Row label={labelFor(lang, 'refunded')} value={`-${fmtUSD(refundUsd)}`} subValue={refundKhr > 0 ? `-${fmtKHR(refundKhr)}` : ''} tone="text-orange-600" />
+        {refundPaidWith ? <Row label={labelFor(lang, 'refundPaidWith')} value={refundPaidWith} /> : null}
         <Row label={labelFor(lang, 'netTotal')} value={fmtUSD(netTotalUsd)} subValue={tpl.show_total_khr && netTotalKhr > 0 ? fmtKHR(netTotalKhr) : ''} bold />
       </div>
     ) : null,

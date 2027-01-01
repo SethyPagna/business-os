@@ -11,7 +11,7 @@ import { buildSync } from 'esbuild'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { initialRefundRows, refundBalance, refundInRiel, refundIssueCode, refundPartsBody, refundPartsIssue, salePaidParts } from '../src/components/returns/helpers/refundParts.ts'
-import { refundPartsText, refundsAsked, storedRefundParts } from '../src/components/returns/helpers/refundPartsText.ts'
+import { refundMethodNames, refundPartsText, refundsAsked, storedRefundParts } from '../src/components/returns/helpers/refundPartsText.ts'
 import { releaseRefusedReturnRequest } from '../src/components/returns/helpers/returnCashShiftRefusal.ts'
 import { returnRefusalText } from '../src/components/returns/helpers/returnRefusalError.ts'
 import { rowsWithMethod, type SettlementRow } from '../src/components/sales/saleSettlement.ts'
@@ -89,6 +89,7 @@ const stored = '[{"method":"ABA","amount_usd":5,"amount_khr":0,"cash":0},{"metho
 assert.equal(refundPartsText(storedRefundParts(stored), usd, khr), '$5.00 (ABA) + 20500៛ (Cash)')
 assert.deepEqual([storedRefundParts(null), storedRefundParts(undefined), storedRefundParts('[]'), storedRefundParts('not a list')], [null, null, [], null])
 assert.equal(refundPartsText(null, usd, khr), '')
+assert.deepEqual([refundMethodNames(storedRefundParts(stored)), refundMethodNames(null), refundMethodNames([{ method: 'ABA', amount_usd: 1, amount_khr: 0 }, { method: 'ABA', amount_usd: 2, amount_khr: 0 }])], ['ABA + Cash', '', 'ABA'])
 
 // A refusal: the saved request is released, the cashier reads a sentence, and a changed amount asks for the methods.
 for (const code of ['return_refund_parts_total', 'return_refund_method', 'return_refund_parts_invalid', 'riel_cash_not_hundreds']) {
@@ -114,6 +115,7 @@ assert.equal(windowSource.match(/\.\.\.refundBody,/g)?.length, 2, 'both ways a r
 assert.match(windowSource, /asksRefundMethods = !!foundSale && replacements\.length === 0/, 'an exchange names none')
 assert.match(windowSource, /disabled=\{[^}]*!!refundIssue/)
 assert.match(source('EditReturnModal.tsx'), /refundsAsked\(error\)/)
+assert.doesNotMatch(source('EditReturnModal.tsx'), /useEffect\(\(\) => [^{\n]*scrollIntoView/, 'scrollIntoView answers with a promise in newer browsers: returned from an effect it closes the page')
 assert.match(source('ReturnsBulkActionModal.tsx'), /refund_payments: named\.get\(item\.id\)/)
 assert.match(fs.readFileSync(path('../src/api/http.ts'), 'utf8'), /error\.refunds = /, 'the returns a refusal names reach the page')
 assert.match(source('RefundParts.tsx'), /<SaleSettlementEditor/, 'one payment editor')

@@ -28,6 +28,9 @@ export function refundPartsText(parts: readonly RefundPart[] | null, fmtUSD: Mon
   return (parts ?? []).filter((part) => part.amount_usd || part.amount_khr).map((part) => `${refundPartAmount(part, fmtUSD, fmtKHR)} (${part.method})`).join(' + ')
 }
 
+/** "ABA + Cash", for a list row. */
+export const refundMethodNames = (parts: readonly RefundPart[] | null): string => [...new Set((parts ?? []).map((part) => part.method))].join(' + ')
+
 /** The returns a refused save asks the methods for, or null for any other error. */
 export function refundsAsked(error: unknown): RefundAsked[] | null {
   const { code, refunds } = (error && typeof error === 'object' ? error : {}) as { code?: unknown; refunds?: unknown }
