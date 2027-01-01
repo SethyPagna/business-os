@@ -217,6 +217,8 @@ const PRINT = Boolean(process.env.PRINT_GOLDEN)
 const root = path.resolve(__dirname, '..')
 // The read switches are asked for again every few seconds, by whichever request comes then (lib/readSwitches.ts SWITCH_ROWS_SQL): not a cost of that request.
 const SWITCH_READ = /^SELECT key, value FROM system_flags WHERE key IN \(/
+// The search list names its header rows since 6.0.5142, in a field of its own; without that field each answer is the recorded one, byte for byte.
+const HEADER_ROWS = /"groupRows":\[[\d,]*\],/
 const COUNT_ONLY = /SELECT COUNT\(\*\) AS count FROM families/
 
 async function main() {
@@ -242,7 +244,8 @@ async function main() {
     let oldTotal = 0, newTotal = 0
     for (const label of Object.keys(ALL_ROUTES)) {
       const [hash, oldRows, ceiling] = GOLDEN[label]
-      assert.equal(sha(out[label].text), hash, `${label}: response differs from its recording (${RE_RECORDED.includes(label) ? 'the 04ab054cb output, re-recorded for the intra-family order' : 'the 04ab054cb output'})`)
+      if (label.startsWith('index_')) assert.match(out[label].text, HEADER_ROWS, label)
+      assert.equal(sha(label.startsWith('index_') ? out[label].text.replace(HEADER_ROWS, '') : out[label].text), hash, `${label}: response differs from its recording (${RE_RECORDED.includes(label) ? 'the 04ab054cb output, re-recorded for the intra-family order' : 'the 04ab054cb output'})`)
       assert.ok(out[label].rows <= ceiling, `${label}: ${out[label].rows} rows read, ceiling ${ceiling} (was ${oldRows} at 04ab054cb)`)
       oldTotal += oldRows
       newTotal += out[label].rows

@@ -60,8 +60,6 @@ const boundaries: Array<[string, string]> = [
   ['api/productSearchIndex.ts', 'product-search-index'],
   ['utils/searchCore.ts', 'product-search-index'],
   ['utils/rowSearch.ts', 'product-search-index'],
-  ['api/productConflictGroups.ts', 'product-conflict-groups'],
-  ['utils/productConflictGroups.ts', 'product-conflict-groups'],
   ['utils/filterPicks.ts', 'admin-shared-utils'],
   // The phone Draft chip body stays off app-shared so the public catalog budget holds (DRAFT-CHIP).
   ['components/shared/DraftChipFloat.tsx', 'draft-chip-float'],
