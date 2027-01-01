@@ -424,11 +424,11 @@ export async function audit(
 }
 
 // The change stands without its line, so the caller never fails for it; the shop is told once an hour (lib/systemAlarm.ts).
-async function tellLineLost(env: Env, action: string, entity: string, error: unknown): Promise<void> {
+async function tellLineLost(env: Env, action: string, entity: string, error: unknown, refusal = false): Promise<void> {
   try {
     console.error('[audit] a line could not be written', action, entity, String((error as Error)?.message || error).slice(0, 200))
-    // At the daily limit nothing can be changed either, and that has its own message.
-    if ((await import('./d1DailyLimit')).d1DailyLimitOf(error)) return
+    // A refusal changed nothing, and the day that used up its writes has its own message.
+    if (refusal && (await import('./d1DailyLimit')).d1DailyLimitOf(error)) return
     const { raiseSystemAlarmLater } = await import('./systemAlarm')
     await raiseSystemAlarmLater(env, { kind: 'job', job: 'audit-log' })
   } catch { /* an alarm never makes a failure worse */ }
@@ -448,7 +448,7 @@ export async function auditRefusalOnce(env: Env, userId: number | null, userName
     await getDb(env).prepare(statement.sql).run(statement.params)
   } catch (error) {
     // Like audit(): a record that cannot be written never changes the refusal the caller sends.
-    await tellLineLost(env, 'step_up_refused', route, error)
+    await tellLineLost(env, 'step_up_refused', route, error, true)
   }
 }
 
