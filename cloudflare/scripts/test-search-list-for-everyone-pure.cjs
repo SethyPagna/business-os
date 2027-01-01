@@ -36,7 +36,7 @@ async function shop(edits) {
   const add = raw.prepare('INSERT INTO products(id,name,brand,category,barcode,sku,is_active,cost_price_usd,supplier) VALUES(?,?,?,?,?,?,1,7.77,\'Secret Supplier\')')
   for (const row of ROWS) add.run(...row)
   const org = raw.prepare('SELECT id FROM organizations ORDER BY id LIMIT 1').get().id
-  Object.entries({ admin: '{"all":true}', till: '{"pos":true}', products: '{"products":true}', stock: '{"inventory":true}', sales: '{"sales":true}', guest: '{}' }).forEach(([name, permissions], i) => {
+  Object.entries({ admin: '{"all":true}', till: '{"pos":true}', products: '{"products":true}', stock: '{"inventory":true}', sales: '{"sales":true}', guest: '{}', pictures: '{"pos":true,"products_image_only":true}' }).forEach(([name, permissions], i) => {
     raw.prepare('INSERT INTO roles(id,name,code,permissions,is_system) VALUES(?,?,?,?,0)').run(901 + i, `Role ${name}`, name === 'admin' ? 'admin' : `role_${name}`, permissions)
     raw.prepare("INSERT INTO users(id,username,name,password,role_id,permissions,is_active,organization_id,must_change_password) VALUES(?,?,?,'x',?,'{}',1,?,0)").run(901 + i, name, name, 901 + i, org)
     raw.prepare("INSERT INTO user_sessions(user_id,token_hash,device_name,device_tz,expires_at,last_seen_at) VALUES(?,?,'Test','Asia/Phnom_Penh','2099-01-01T00:00:00.000Z',datetime('now'))").run(901 + i, createHash('sha256').update(name).digest('hex'))
@@ -51,7 +51,7 @@ async function check(edits) {
   assert.deepEqual(Object.keys(list).sort(), ['buckets', 'format', 'hash', 'page', 'pageIds', 'rows', 'version'])
   assert.deepEqual(list.rows, ROWS, 'id, name, brand, category, barcode and sku, and nothing else')
   assert.ok(!/7\.77|Secret Supplier/.test(admin.text))
-  for (const who of ['till', 'products', 'stock', 'sales']) {
+  for (const who of ['till', 'products', 'stock', 'sales', 'pictures']) {
     const own = await ask(who, LIST)
     assert.deepEqual(own, admin, `${who}: the administrator's list, text for text`)
     // A device that holds the emptied rows of before is sent the full ones, and then no more.
@@ -59,12 +59,19 @@ async function check(edits) {
     const held = JSON.parse((await ask(who, `${LIST}&have=${list.hash}`)).text)
     assert.deepEqual([held.unchanged, held.rows], [true, undefined], `${who}: what is current is not sent again`)
   }
+  // What the page does with the list: it asks for its finds by id, in its own order.
+  for (const [who, surface] of [['admin', ''], ['till', '&surface=pos'], ['products', ''], ['stock', '&surface=inventory'], ['pictures', ''], ['pictures', '&surface=pos']]) {
+    const found = await ask(who, `/api/products/search?rankIds=3,1&rankTiers=23&page=1&pageSize=20${surface}`)
+    assert.equal(found.status, 200, `${who}${surface}: ${found.text.slice(0, 200)}`)
+    assert.deepEqual(JSON.parse(found.text).items.map((item) => item.id), [3, 1], `${who}${surface}: the finds, and no others`)
+  }
   assert.match(admin.type, /^application\/json/)
   assert.match(admin.cache, /private, no-store/)
   assert.equal((await ask('guest', LIST)).status, 403, 'an account that may not search products gets no list')
 }
 
 const FAULTS = {
+  'a reader of pictures may not ask by id': { 'lib/productImageOnlyQuery.ts': [['...PLAIN_KEYS, ...RANKED_KEYS, ...gated', '...PLAIN_KEYS, ...gated']] },
   'the list goes through the cost wall': { 'routes/products.ts': [["return c.body(JSON.stringify(payload), 200, { 'Content-Type': 'application/json' })\n})\n\napp.get('/',", "return c.json(payload)\n})\n\napp.get('/',"]] },
   'the emptied list keeps its hash': { 'routes/products.ts': [['${SEARCH_INDEX_FORMAT}:all:${page}', '${SEARCH_INDEX_FORMAT}:${page}']] },
   'a cost is in the list': { 'routes/products.ts': [['text(row.barcode), text(row.sku)])', 'text(row.barcode), text(row.sku), 7.77])']] },
