@@ -155,7 +155,7 @@ await runTest('old client + new Worker: a deferred line is a retryable failure w
 
 await runTest('old client + new Worker: pressing Complete again sends only the lines that are not saved', () => {
   assert.match(performCommitBody(), /let lines = received\s*\n\s*const pending = lines\.filter\(\(line\) => line\.status !== 'saved'\)/)
-  assert.match(performCommitBody(), /const toCommit = lines\.filter\(\(line\) => line\.status !== 'saved' && !\(line\.quantityOnly && line\.needsRemoval\)\)/)
+  assert.match(performCommitBody(), /const toCommit = lines\.filter\(\(line\) => line\.status !== 'saved' && !\(line\.quantityOnly && \(line\.needsRemoval \|\| unread\)\)\)/)
 })
 
 await runTest('the modal folds each round durably before the next round, and returns never-attempted lines to queued', () => {

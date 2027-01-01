@@ -18,7 +18,7 @@ function Change({ label, before, after }: { label: string; before: string; after
  * The last step (spec 4.3): the session's facts, then before -> after per line.
  * It is the review the confirm-dialog rule asks for, so no popup follows it.
  */
-export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, summary, reviews, changed, onConfirm, onRemove, busy }: {
+export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, summary, reviews, changed = {}, onConfirm, onRemove, busy }: {
   tr: Translate
   usdSymbol: string
   canViewCosts: boolean
@@ -26,10 +26,10 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
   summary: string[]
   reviews: StockLineReview[]
   /** Lines whose stock changed after they were entered, by key: what to say. Each waits to be confirmed or removed. */
-  changed: Record<string, string>
-  onConfirm: (key: string) => void
-  onRemove: (key: string) => void
-  busy: boolean
+  changed?: Record<string, string>
+  onConfirm?: (key: string) => void
+  onRemove?: (key: string) => void
+  busy?: boolean
 }) {
   const stockLabel = tr('stock', 'Stock')
   const why = (review: StockLineReview): string => stockReasonWords(review.savedReason, tr)
@@ -72,8 +72,8 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
               {changed[review.key] ? (
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-1" data-stock-changed>
                   <p role="alert" className="ui-error-field min-w-0 flex-1 basis-48 break-words">{changed[review.key]}</p>
-                  <button type="button" disabled={busy} onClick={() => onConfirm(review.key)} className="btn-secondary min-h-10 px-3 py-1 text-sm">{tr('confirm', 'Confirm')}</button>
-                  <button type="button" disabled={busy} onClick={() => onRemove(review.key)} className="btn-secondary min-h-10 px-3 py-1 text-sm">{tr('remove', 'Remove')}</button>
+                  <button type="button" disabled={busy} onClick={() => onConfirm?.(review.key)} className="btn-secondary min-h-10 px-3 py-1 text-sm">{tr('confirm', 'Confirm')}</button>
+                  <button type="button" disabled={busy} onClick={() => onRemove?.(review.key)} className="btn-secondary min-h-10 px-3 py-1 text-sm">{tr('remove', 'Remove')}</button>
                 </div>
               ) : null}
             </li>
