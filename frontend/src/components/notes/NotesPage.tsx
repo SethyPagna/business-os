@@ -45,18 +45,18 @@ export default function NotesPage() {
   const isActive = useIsPageActive('notes')
   const destinations = getHubDestinations('notes', { getPermissionTier, hasPermission })
   const [section, setSection] = useHubSection<string>('notes', 'notes', destinations.map((item) => item.id), navigateTo)
-  // What waits for this person's answer. Read on opening the page and when a request changes, never on a clock.
-  const answers = getPermissionTier('review') === 'full'
-  const [waiting, setWaiting] = useState(0)
+  // What waits for this person: requests to answer, and their own sent back to them. Read on opening the page and when a
+  // request changes, never on a clock.
+  const [waiting, setWaiting] = useState({ count: 0, returned: 0 })
   const newsRef = useRef<unknown>(null)
   if (syncChannel?.channel === 'pendingActions') newsRef.current = syncChannel.ts
   const news = newsRef.current
   useEffect(() => {
-    if (!isActive || !answers) return
+    if (!isActive) return
     let stopped = false
-    getWaitingRequestCount().then((response) => { if (!stopped) setWaiting(response?.count || 0) }, () => {})
+    getWaitingRequestCount().then((response) => { if (!stopped) setWaiting({ count: response?.count || 0, returned: response?.returned || 0 }) }, () => {})
     return () => { stopped = true }
-  }, [isActive, answers, news])
+  }, [isActive, news])
   const {
     t,
     loading,
@@ -149,7 +149,7 @@ export default function NotesPage() {
 
   const tabs: HubSectionDef[] = destinations.map((item) => {
     const label = t(item.key)
-    return { id: item.id, label: label && label !== item.key ? label : item.label, badge: item.id === 'messages' && answers && waiting > 0 ? <span className="tabular-nums">({waiting})</span> : null }
+    return { id: item.id, label: label && label !== item.key ? label : item.label, badge: item.id === 'messages' && waiting.count > 0 ? <span className="tabular-nums">({waiting.count})</span> : null }
   })
 
   const notes = (
@@ -333,7 +333,7 @@ export default function NotesPage() {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <HubSectionNav sections={tabs} active={section} onChange={setSection} pageId="notes">
         {section === 'messages'
-          ? <Suspense fallback={<div className="p-3"><Skeleton rows={6} /></div>}><MessagesSection messages /></Suspense>
+          ? <Suspense fallback={<div className="p-3"><Skeleton rows={6} /></div>}><MessagesSection messages returned={waiting.returned} /></Suspense>
           : notes}
       </HubSectionNav>
     </div>

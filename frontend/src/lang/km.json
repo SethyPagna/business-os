@@ -9299,5 +9299,15 @@
   "on_this_sale": "លើការលក់នេះ៖ {value}",
   "customer_photo": "រូបភាពរបស់អតិថិជន",
   "contacts_import_would_empty": "ឯកសារនេះគ្មានអាសយដ្ឋាន ឬជម្រើសទំនាក់ទំនងដែលបានរក្សាទុកទេ ដូច្នេះការជំនួសនឹងលុបវាចោល។ សូមជ្រើសសកម្មភាពផ្សេង។",
-  "contacts_import_options_left_out": "ជម្រើសទំនាក់ទំនងក្នុងឯកសារនេះមិនត្រូវបាននាំចូលទេ។"
+  "contacts_import_options_left_out": "ជម្រើសទំនាក់ទំនងក្នុងឯកសារនេះមិនត្រូវបាននាំចូលទេ។",
+  "review_send_back": "ផ្ញើត្រឡប់វិញ",
+  "review_sent_back": "បានផ្ញើត្រឡប់វិញ",
+  "review_send_back_prompt": "ត្រូវកែអ្វី?",
+  "review_send_again": "ផ្ញើម្តងទៀត",
+  "review_sent_again": "បានផ្ញើម្តងទៀត",
+  "review_withdraw": "ដកសំណើ",
+  "review_withdrawn": "បានដកសំណើ",
+  "audit_send_back": "បានផ្ញើសំណើត្រឡប់វិញ",
+  "review_counts_waiting": "ការរាប់ស្តុករង់ចាំការអនុម័ត",
+  "review_count_since": "រង់ចាំតាំងពី {date}"
 }

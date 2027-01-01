@@ -9299,5 +9299,15 @@
   "on_this_sale": "on this sale: {value}",
   "customer_photo": "Customer photo",
   "contacts_import_would_empty": "This file does not hold the saved addresses or contact options, so replacing would empty them. Choose another action.",
-  "contacts_import_options_left_out": "Contact options in this file are not imported."
+  "contacts_import_options_left_out": "Contact options in this file are not imported.",
+  "review_send_back": "Send back",
+  "review_sent_back": "Sent back",
+  "review_send_back_prompt": "What should change?",
+  "review_send_again": "Send again",
+  "review_sent_again": "Sent again",
+  "review_withdraw": "Withdraw",
+  "review_withdrawn": "Withdrawn",
+  "audit_send_back": "Request sent back",
+  "review_counts_waiting": "Counts waiting for approval",
+  "review_count_since": "Waiting since {date}"
 }

@@ -18,6 +18,9 @@ import {
   markPendingActionApproved,
   markPendingActionRejected,
   resubmitPendingAction,
+  sendBackPendingAction,
+  withdrawPendingAction,
+  countSentBackPendingActions,
   REVIEW_REASON_MAX_LENGTH,
   type PendingActionStatus,
 } from '../lib/pendingActions'
@@ -142,8 +145,8 @@ app.use('*', acquisitionCostResponses)
 // one was turned down, and ask again -- without holding `review`, which
 // would let them approve other people's writes, including their own.
 //
-// Both scope strictly to the session's own user id. Neither takes a user id
-// from the request, and the resubmit guard is part of the UPDATE's WHERE
+// They all scope strictly to the session's own user id. None takes a user id
+// from the request, and the guard of each write is part of the UPDATE's WHERE
 // clause rather than a read-then-write check (see resubmitPendingAction),
 // so another person's row is not merely hidden here, it is unreachable.
 
@@ -252,9 +255,29 @@ app.post('/:id/resubmit', async (c) => {
   // Same channel the approve/reject handlers broadcast on, so an admin with
   // the Review page open sees it return to their queue without a refresh.
   c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id, status: 'open' }))
-  // Its UPDATE is guarded on the requester and on 'rejected', so only the request that reopened the row gets here.
+  // Its UPDATE is guarded on the requester and on the state it leaves, so only the request that reopened the row gets here.
   if (row) await announceReview(c.env, { kind: 'resubmitted', row })
   return c.json({ success: true, data: row })
+})
+
+app.post('/:id/withdraw', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isFinite(id)) return c.json({ error: 'Invalid id' }, 400)
+  const user = c.get('user')
+  if (!await withdrawPendingAction(c.env, id, Number(user.id))) return c.json({ error: 'That request is not yours, or was not sent back.' }, 404)
+  const row = await getPendingAction(c.env, id)
+  await audit(c.env, user.id, actorSnapshot(user), 'withdraw', 'pending_action', id, row)
+  c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id, status: 'rejected' }))
+  return c.json({ success: true, data: row })
+})
+
+// The number on the Messages tab: what this reviewer may answer and did not ask, and what was sent back to this person.
+app.get('/waiting-count', async (c) => {
+  const user = c.get('user')
+  const excludeCostMarks = !canViewAcquisitionCosts(user)
+  const returned = await countSentBackPendingActions(c.env, Number(user.id), { excludeCostMarks })
+  const waiting = hasPermission(user, 'review') ? await countWaitingPendingActions(c.env, Number(user.id), { excludeCostMarks, excludeDiscounts: !(await mayAnswerDiscounts(user)) }) : 0
+  return c.json({ success: true, count: waiting + returned, returned })
 })
 
 // --- reviewer routes -------------------------------------------------------
@@ -285,13 +308,6 @@ app.get('/', async (c) => {
   const options: ListPendingActionsOptions = { status, section, excludeCostMarks: !canViewAcquisitionCosts(user), page, ...(forMe ? { waitingFor: Number(user.id), excludeDiscounts: !(await mayAnswerDiscounts(user)) } : {}) }
   const rows = fields === 'targets' ? await listPendingActionTargets(c.env, options) : await rowsShown(await listPendingActions(c.env, options), user)
   return c.json(pageBody(rows, page))
-})
-
-// The number on the Messages tab: what this reviewer may answer and did not ask.
-app.get('/waiting-count', async (c) => {
-  const user = c.get('user')
-  const count = hasPermission(user, 'review') ? await countWaitingPendingActions(c.env, Number(user.id), { excludeCostMarks: !canViewAcquisitionCosts(user), excludeDiscounts: !(await mayAnswerDiscounts(user)) }) : 0
-  return c.json({ success: true, count })
 })
 
 app.get('/:id', async (c) => {
@@ -440,6 +456,30 @@ app.post('/:id/approve', async (c) => {
   })
   return c.json({ success: true, data: updatedRow && (await rowsShown([updatedRow], user))[0],
     ...(mergedInto ? { merged_into: { id: mergedInto.survivorId ?? null, name: mergedInto.survivorName ?? null }, rest_unapplied: restUnapplied } : {}) })
+})
+
+// The middle answer: not yet. The request stays open and goes back to the person who asked, with what to change.
+app.post('/:id/send-back', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isFinite(id)) return c.json({ error: 'Invalid id' }, 400)
+  const user = c.get('user')
+  if (!hasPermission(user, 'review')) return c.json({ error: 'Forbidden' }, 403)
+  const supplied = (await c.req.json<{ reason?: unknown }>().catch(() => null))?.reason ?? null
+  if (supplied !== null && typeof supplied !== 'string') return c.json({ error: 'The reason must be text.', code: 'invalid_reason' }, 400)
+  const reason = (supplied ?? '').trim()
+  if (!reason) return c.json({ error: 'Write what to change.', code: 'reason_required' }, 400)
+  if (reason.length > REVIEW_REASON_MAX_LENGTH) return c.json({ error: `Reason is too long (max ${REVIEW_REASON_MAX_LENGTH} characters)`, code: 'reason_too_long' }, 400)
+  const existing = await getPendingAction(c.env, id)
+  if (!existing || costMarkHiddenFrom(user, existing)) return c.json({ error: 'Not found' }, 404)
+  if (isDiscountRow(existing)) return c.json({ error: 'A discount request is answered, not sent back.', code: 'review_send_back_unsupported' }, 400)
+  if (existing.requested_by != null && Number(existing.requested_by) === Number(user.id)) return c.json({ error: 'This is your own request.', code: 'review_own_request' }, 403)
+  if (!await sendBackPendingAction(c.env, id, { reviewedBy: Number(user.id), reviewedByName: actorSnapshot(user), reason })) {
+    return c.json({ error: 'Already reviewed or not found', code: 'review_already_decided' }, 409)
+  }
+  const row = await getPendingAction(c.env, id)
+  await audit(c.env, user.id, actorSnapshot(user), 'send_back', 'pending_action', id, row)
+  c.executionCtx.waitUntil(broadcast(c.env, 'pendingActions', { id, status: 'open' }))
+  return c.json({ success: true, data: row })
 })
 
 app.post('/:id/reject', async (c) => {

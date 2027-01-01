@@ -82,7 +82,7 @@ async function main() {
   assert.strictEqual(ids.length, 39)
   for (const gone of [own, answered, expired, toOther]) assert.ok(!ids.includes(gone), `${gone} does not wait for me`)
   for (const here of [fresh, toMe, toAll, odd]) assert.ok(ids.includes(here), `${here} waits for me`)
-  assert.deepStrictEqual((await call(REVIEWER, '/waiting-count')).body, { success: true, count: 39 })
+  assert.deepStrictEqual((await call(REVIEWER, '/waiting-count')).body, { success: true, count: 39, returned: 0 })
   console.log('PASS for me and its count leave out my own, the answered, the run-out and a discount sent to somebody else')
 
   assert.strictEqual((await call(VIEWER, '/?scope=for_me&page=1')).body.data.length, 0)
@@ -90,7 +90,7 @@ async function main() {
   assert.strictEqual((await call(VIEWER, '/?status=all&page=1')).body.data.length, 30)
   assert.strictEqual((await call(CASHIER, '/?status=all&page=1')).status, 403)
   assert.strictEqual((await call(CASHIER, '/?scope=for_me&page=1')).status, 403)
-  assert.strictEqual((await call(CASHIER, '/waiting-count')).status, 403)
+  assert.deepStrictEqual((await call(CASHIER, '/waiting-count')).body, { success: true, count: 0, returned: 0 }, 'nobody else\'s requests are counted without the review right')
   console.log('PASS nobody is shown or counted more than the review right allows')
 
   const mine = await call(VIEWER, '/mine?page=1')
@@ -132,9 +132,8 @@ async function main() {
   await call(CASHIER, '/mine?page=1')
   const plans = statements.map(({ sql }) => db.prepare(`EXPLAIN QUERY PLAN ${sql.replace(/@\w+/g, '1')}`).all().map((row) => row.detail).join(' | '))
   for (const plan of plans) assert.ok(!/TEMP B-TREE/.test(plan), `no sort: ${plan}`)
-  assert.match(plans[1], /idx_pending_actions_status/)
-  assert.match(plans[2], /idx_pending_actions_status/)
-  assert.match(plans[3], /idx_pending_actions_requested_by/)
+  for (const plan of plans.slice(1, 4)) assert.match(plan, /idx_pending_actions_status/)
+  assert.match(plans[4], /idx_pending_actions_requested_by/)
   console.log('PASS each read walks an index or the key, without sorting', plans)
 }
 main().catch((error) => { console.error(error); process.exit(1) })

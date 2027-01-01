@@ -71,6 +71,9 @@ export const AUDIT_ACTION_LABELS: Record<string, [string, string]> = {
   discount_changed: ['audit_discount_changed', 'Another price approved'],
   discount_rejected: ['audit_discount_rejected', 'Discount rejected'],
   discount_withdrawn: ['audit_discount_withdrawn', 'Request withdrawn'],
+  // A request sent back to the person who asked, and one they dropped (cloudflare/src/routes/reviewQueue.ts).
+  send_back: ['audit_send_back', 'Request sent back'],
+  withdraw: ['audit_discount_withdrawn', 'Request withdrawn'],
   // 6.0.992: a locked return's money details were updated (never "format" on screen, owner 27 Oct 2026).
   return_money_convert: ['return_convert_title', 'Update money details'],
   // 6.0.1041: a read-switch flip (PUT /api/runtime/read-switches) writes this action under the 'read_switch' entity.
