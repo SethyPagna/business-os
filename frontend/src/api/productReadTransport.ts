@@ -311,6 +311,14 @@ export function getProductSalesDetail(productId: number | string, period: string
   const query = buildQueryString({ period, mode, branchIds })
   return apiFetch('GET', appendQuery(`/api/products/${encodeURIComponent(String(productId))}/sales-detail`, query))
 }
+/** A received date that names no supplier (Conflicts). */
+export type NoSupplierDate = { id: number; product_id: number; product_name: string | null; barcode: string | null; received_at: string | null; lot_code: string | null; batch_number: number | null; quantity: number }
+
+/** A page of them across all products, or (productId) every one of one product. */
+export function getNoSupplierDates(params: { after?: string; productId?: number } = {}): Promise<{ items: NoSupplierDate[]; next: string | null }> {
+  return apiFetch('GET', appendQuery('/api/products/no-supplier-dates', buildQueryString(params))) as Promise<{ items: NoSupplierDate[]; next: string | null }>
+}
+
 export function getProductSupplierPurchases(productId: number | string, supplierKey: string, branchIds = ''): Promise<unknown> {
   const query = buildQueryString({ supplierKey, branchIds })
   return apiFetch('GET', appendQuery(`/api/products/${encodeURIComponent(String(productId))}/supplier-purchases`, query))

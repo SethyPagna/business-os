@@ -7304,6 +7304,18 @@ function denyDataGaps(c: Context<{ Bindings: Env; Variables: { user: SessionUser
   return null
 }
 
+// Conflicts: the received dates of every product that name no supplier (lib/noSupplierDates.ts). Supplier names and their
+// gaps are for those who may see suppliers; giving one is POST /:id/suppliers/backfill, which asks for its own rights.
+app.get('/no-supplier-dates', async (c) => {
+  const denied = denyDataGaps(c)
+  if (denied) return denied
+  if (!canViewSupplier(c.get('user'))) return c.json(SUPPLIER_VIEW_REFUSAL, 403)
+  const { listNoSupplierDates, listProductNoSupplierDates } = await import('../lib/noSupplierDates')
+  const productId = Number(c.req.query('productId')) || 0
+  if (productId) return c.json({ success: true, items: await listProductNoSupplierDates(getDb(c.env), productId), next: null })
+  return c.json({ success: true, ...await listNoSupplierDates(getDb(c.env), { after: c.req.query('after') }) })
+})
+
 app.get('/data-gaps/counts', async (c) => {
   const denied = denyDataGaps(c)
   if (denied) return denied

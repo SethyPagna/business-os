@@ -9315,5 +9315,7 @@
   "stock_held_failed": "មិនអាចទាញទំនិញខូចបានទេ។",
   "stock_held_number": "{tag}៖ សូមបញ្ចូលចំនួនគត់។",
   "stock_held_choose": "{tag}៖ ជ្រើស បានបោះចោល ឬ ត្រឡប់ទៅស្តុក។",
-  "stock_held_too_many": "{tag}៖ ថ្ងៃនេះអាចបន្ថែមបានតែ {n} ប៉ុណ្ណោះ។"
+  "stock_held_too_many": "{tag}៖ ថ្ងៃនេះអាចបន្ថែមបានតែ {n} ប៉ុណ្ណោះ។",
+  "conflict_type_no_supplier": "គ្មានអ្នកផ្គត់ផ្គង់",
+  "no_supplier_dates_empty": "គ្រប់ថ្ងៃទទួលទំនិញមានអ្នកផ្គត់ផ្គង់ហើយ។"
 }

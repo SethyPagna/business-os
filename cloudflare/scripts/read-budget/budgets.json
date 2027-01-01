@@ -186,6 +186,7 @@
     {"method":"POST","route":"/api/products/bulk-delete-jobs","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/products/bulk-import","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/products/bulk-price-adjust","class":"N","reason":"write-not-measured"},
+    {"method":"GET","route":"/api/products/no-supplier-dates","class":"N","reason":"get-not-in-shapes"},
     {"method":"POST","route":"/api/products/data-gaps/dismiss","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/products/data-gaps/fill","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/products/data-gaps/proposals","class":"N","reason":"write-not-measured"},

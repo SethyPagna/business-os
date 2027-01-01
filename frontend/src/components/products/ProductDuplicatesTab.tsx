@@ -17,6 +17,7 @@ import { createRowSearch } from '../../utils/rowSearch.ts'
 import { toolbarIconButtonClassName } from '../shared/toolbarButtonStyles.ts'
 import { ProductImg } from './shared/primitives.tsx'
 import ProductDataGapsSection from './ProductDataGapsSection.tsx'
+import NoSupplierDatesSection from './NoSupplierDatesSection.tsx'
 import StockKindNote from '../inventory/StockKindNote.tsx'
 import {
   getPossiblySameProducts,
@@ -922,6 +923,8 @@ export default function ProductDuplicatesTab({ t, notify, canRemoveProduct, onMe
 
       {/* Unknown-cost and no-barcode products: edits, not merges (lib/productDataGaps.ts on the Worker). */}
       <ProductDataGapsSection t={t} notify={notify} onPreviewProduct={onPreviewProduct} refreshToken={gapsRefreshToken} />
+      {/* Received dates of any product that name no supplier (lib/noSupplierDates.ts on the Worker). */}
+      <NoSupplierDatesSection t={t} notify={notify} onPreviewProduct={onPreviewProduct} refreshToken={gapsRefreshToken} />
 
       {resolving && resolveAdapter ? (
         <ResolveModal

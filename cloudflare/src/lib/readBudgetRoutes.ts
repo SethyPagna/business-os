@@ -56,7 +56,7 @@ export const H_ROUTES: string[] = [
   ...group('suppliers', ['GET /reports/ap-invoices', 'GET /reports/stock-in-invoice-lines', 'GET /reports/stock-in-invoices', 'GET /duplicates', 'GET /export']),
   ...group('branches', ['GET /:id/stock', 'GET /stock-integrity', 'GET /summary']),
   ...group('inventory', ['GET /bootstrap', 'GET /stats', 'GET /summary', 'GET /products/:id/sales-figures']),
-  ...group('products', ['GET /:id/sales-detail', 'GET /data-gaps', 'GET /data-gaps/counts', 'GET /data-gaps/missing','GET /merge-duplicates/preview', 'POST /possible-duplicates/merge-batch/preview', 'GET /possible-duplicates', 'GET /possible-duplicates/merge-preview', 'GET /stock-in-session-lines', 'GET /stock-in-sessions', 'GET /zero-quantity-candidates']),
+  ...group('products', ['GET /:id/sales-detail', 'GET /data-gaps', 'GET /data-gaps/counts', 'GET /data-gaps/missing','GET /no-supplier-dates','GET /merge-duplicates/preview', 'POST /possible-duplicates/merge-batch/preview', 'GET /possible-duplicates', 'GET /possible-duplicates/merge-preview', 'GET /stock-in-session-lines', 'GET /stock-in-sessions', 'GET /zero-quantity-candidates']),
   ...group('settings', ['GET /payment-methods/impact']),
   ...group('inventory-checks', ['GET /sales-figures']),
   ...group('runtime', ['GET /catalog-integrity']),

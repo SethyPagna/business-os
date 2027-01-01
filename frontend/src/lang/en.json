@@ -9315,5 +9315,7 @@
   "stock_held_failed": "Could not load the damaged pieces.",
   "stock_held_number": "{tag}: enter a whole number.",
   "stock_held_choose": "{tag}: choose Thrown away or Back to stock.",
-  "stock_held_too_many": "{tag}: this date has only {n} to add."
+  "stock_held_too_many": "{tag}: this date has only {n} to add.",
+  "conflict_type_no_supplier": "No supplier",
+  "no_supplier_dates_empty": "Every received date names a supplier."
 }
