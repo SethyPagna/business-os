@@ -461,7 +461,7 @@ export function ContactTable<T extends ContactRow>({
       {pagerHost === undefined ? <div className="mb-2 flex justify-center"><TopPager>{pager}</TopPager></div> : null}
       {pagerHost ? createPortal(<TopPager>{pager}</TopPager>, pagerHost) : null}
       <div className="list-frame hidden overflow-x-auto md:block">
-        <table className={`beside-table list-table w-full text-xs ${sizing.tableClass}`}>
+        <table className={`list-table w-full text-xs ${sizing.tableClass} beside-table`}>
           <thead className="text-left">
             <tr ref={sizing.rowRef}>
               <th className={selectionModeActive ? 'w-10 px-3 py-2' : 'w-0 px-0 py-2'}>

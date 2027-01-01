@@ -120,7 +120,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
     for (const [name, path_, first, second] of pages) {
       await page.goto(`${MONEY_ORIGIN}${path_}`)
       const list = page.locator('main')
-      const panel = page.locator('body > .window-beside > *')
+      const panel = page.locator('body > .window-beside > :not(.beside-divider)')
       for (const row of [first, second]) {
         await list.getByText(row).filter({ visible: true }).first().click()
         await expect(panel, `${width} ${name} ${row}`).toBeVisible({ timeout: 15_000 })
@@ -150,7 +150,7 @@ test('the details of a sale, a product and a customer stand beside the list', as
   console.log('BESIDE', JSON.stringify(seen))
 
   // Leaving the page or its section closes the details; they never stand over the next page.
-  const panel = page.locator('body > .window-beside > *')
+  const panel = page.locator('body > .window-beside > :not(.beside-divider)')
   const main = page.locator('main')
   const open = async (path_: string, row: string) => {
     await page.goto(`${MONEY_ORIGIN}${path_}`)
@@ -263,7 +263,7 @@ test('the other pages open their details beside the list too, and under it where
       await page.goto(`${MONEY_ORIGIN}${url}`)
       await main.waitFor()
       await open()
-      const panel = page.locator('.window-beside > *').filter({ visible: true })
+      const panel = page.locator('.window-beside > :not(.beside-divider)').filter({ visible: true })
       if (width < 1024 && name === 'audit') { // its details stay under the row
         await expect(main.getByText(shows).first(), `${width} ${name}`).toBeVisible({ timeout: 15_000 })
         await expect(panel).toHaveCount(0)
@@ -284,7 +284,7 @@ test('the other pages open their details beside the list too, and under it where
   }
 
   // Another row takes the window over; the product names that arrive later are not typed work; typed work holds the list and a press on it asks.
-  const panel = page.locator('.window-beside > *').filter({ visible: true }), held = page.locator('.window-beside-held')
+  const panel = page.locator('.window-beside > :not(.beside-divider)').filter({ visible: true }), held = page.locator('.window-beside-held')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`${MONEY_ORIGIN}/promotions`)
   await row('Beside three percent')

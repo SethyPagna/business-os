@@ -242,7 +242,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                 the same chip switcher) already uses. Matching that sibling's
                 exact table/card split rather than inventing a third shape. */}
             <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-              <table className={`beside-table list-table w-full min-w-[860px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
+              <table className={`list-table w-full min-w-[860px] text-left text-xs tabular-nums ${sizing.tableClass} beside-table`}>
                 <thead>
                   <tr ref={sizing.rowRef}>
                     {head('date', tr('received_date', 'Received date'))}

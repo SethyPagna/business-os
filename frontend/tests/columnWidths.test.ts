@@ -49,7 +49,7 @@ test('Products and Expenses use the one piece; before a drag Expenses keeps the 
     assert.match(source, /useColumnWidths\(/, file)
   }
   const fees = read('fees/FeesPage.tsx')
-  for (const width of ["time: 'w-[4.5rem] lg:w-[5.5rem]'", "type: 'w-[8rem]'", "category: 'w-[9rem] lg:w-[11rem] xl:w-[12rem]'", "amount: 'w-[9rem]'"]) assert.ok(fees.includes(width), width)
+  for (const width of ["time: 'w-[4.5rem] lg:w-[5.5rem] ", "type: 'w-[8rem] ", "category: 'w-[9rem] lg:w-[11rem] xl:w-[12rem] ", "amount: 'w-[9rem] "]) assert.ok(fees.includes(width), width)
   // At 768 px the menu leaves the frame 498 px: every column up to the amount fits in it.
   const small = /FEE_COLUMN_CLASS = \{([^}]*)\}/.exec(fees)?.[1].match(/'w-\[([\d.]+)rem\]/g)?.map((width) => Number(/[\d.]+/.exec(width)?.[0])) ?? []
   assert.equal(small.length, 4)

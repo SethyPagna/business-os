@@ -353,7 +353,7 @@ export default function ProductsListSurface({
           stays visible while scrolling" behavior, just anchored one level up. */}
       <div className="card hidden min-w-0 max-w-full overflow-hidden xl:flex xl:flex-col">
         <div className="relative overflow-x-auto">
-          <table className="beside-table w-full table-fixed text-sm table-bordered" style={{ minWidth: `${productTableMinWidthRem(sizedColumns)}rem` }}>
+          <table className="w-full table-fixed text-sm table-bordered beside-table" style={{ minWidth: `${productTableMinWidthRem(sizedColumns)}rem` }}>
             {desktopColGroup}
             {renderDesktopTableHead()}
             <tbody className={showDesktopLoadingOverlay ? 'invisible' : ''}>

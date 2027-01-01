@@ -31,7 +31,7 @@ assert.match(stockSessions, /compact-action-row border-t/, 'stock-session modal 
 
 assert.match(returns, /matchMedia\('\(max-width: 767px\)'\)/, 'Returns must keep cards through the tablet-safe 767px breakpoint')
 assert.match(returns, /desktop-dense-only dense-data-shell/, 'Returns needs the shared compact desktop table shell')
-assert.match(returns, /className="dense-data-table min-w-\[720px\]"/, 'Returns desktop table must use the dense table contract')
+assert.match(returns, /className="dense-data-table min-w-\[720px\] beside-table"/, 'Returns desktop table must use the dense table contract')
 assert.match(returns, /mobile-cards-only space-y-2/, 'Returns must preserve a responsive card fallback')
 assert.match(returns, /data-clickable="true"/, 'Returns desktop rows must expose their clickable contract')
 assert.match(returns, /event\.key !== 'Enter' && event\.key !== ' '/, 'Returns rows must open from keyboard activation')

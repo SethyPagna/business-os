@@ -310,7 +310,7 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
                 drag sideways. Same split, and the same "click the row to open
                 the detail", as the Sales list. */}
             <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-              <table className={`beside-table list-table w-full min-w-[980px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
+              <table className={`list-table w-full min-w-[980px] text-left text-xs tabular-nums ${sizing.tableClass} beside-table`}>
                 <thead>
                   <tr ref={sizing.rowRef}>
                     {head('date', tr('invoice_date', 'Invoice date'))}

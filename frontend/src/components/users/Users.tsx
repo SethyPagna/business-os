@@ -1585,7 +1585,7 @@ export default function Users() {
         <>
           <div className="card hidden flex-col overflow-hidden sm:flex">
             <div className="overflow-auto">
-              <table className="beside-table w-full min-w-[1080px] text-sm table-bordered">
+              <table className="w-full min-w-[1080px] text-sm table-bordered beside-table">
                 <thead className="sticky top-0 z-10">
                   <tr>
                     <th className="px-4 py-3 text-left font-semibold text-gray-600 dark:text-gray-400">{tr('full_name', 'Name')}</th>

@@ -305,7 +305,7 @@ export default function ArInvoicesSection({ t, leading, onCustomer }: ArInvoices
                 an 820px table it has to drag sideways -- the same split the
                 Sales list uses. */}
             <div data-invoice-ledger-scroll className="list-frame hidden max-w-full overflow-x-auto overscroll-x-contain md:block">
-              <table className={`beside-table list-table w-full min-w-[820px] text-left text-xs tabular-nums ${sizing.tableClass}`}>
+              <table className={`list-table w-full min-w-[820px] text-left text-xs tabular-nums ${sizing.tableClass} beside-table`}>
                 <thead>
                   <tr ref={sizing.rowRef}>
                     {head('date', tr('invoice_date', 'Invoice date'))}

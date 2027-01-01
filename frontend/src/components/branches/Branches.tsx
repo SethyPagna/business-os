@@ -1832,7 +1832,7 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
 
         <div className="card hidden flex-col sm:flex">
           <div className="overflow-x-auto">
-            <table className="beside-table table-bordered w-full text-xs" style={{ minWidth: 680 }}>
+            <table className="table-bordered w-full text-xs beside-table" style={{ minWidth: 680 }}>
               <thead className="sticky top-0 z-10">
                 <tr>
                   <th data-tone="violet" className="whitespace-nowrap px-2.5 py-2 text-left">{tr('reference', 'Reference')}</th>

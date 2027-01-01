@@ -617,7 +617,7 @@ export default function PromotionsPage() {
             ) : (
               <>
                 <div className="list-frame hidden overflow-x-auto md:block">
-                  <table className="beside-table list-table w-full min-w-[760px] text-xs">
+                  <table className="list-table w-full min-w-[760px] text-xs beside-table">
                     <thead className="text-left">
                       <tr>
                         <th className="beside:hidden px-3 py-2 font-semibold">{t('ref_column') || 'Ref'}</th>
@@ -752,7 +752,7 @@ export default function PromotionsPage() {
             ) : (
               <>
                 <div className="list-frame hidden overflow-x-auto md:block">
-                  <table className="beside-table list-table w-full min-w-[680px] text-xs">
+                  <table className="list-table w-full min-w-[680px] text-xs beside-table">
                     <thead className="text-left">
                       <tr><th className="beside:hidden px-3 py-2 font-semibold">{t('ref_column') || 'Ref'}</th><th className="px-3 py-2 font-semibold">{t('product') || 'Product'}</th><th className="px-3 py-2 font-semibold">{t('price') || 'Price'}</th><th className="beside:hidden px-3 py-2 font-semibold">{t('promo_until') || 'Until'}</th><th className="px-3 py-2 font-semibold">{t('status') || 'Status'}</th><th className="beside:hidden px-2 py-2 text-right font-semibold">{t('actions') || 'Actions'}</th></tr>
                     </thead>

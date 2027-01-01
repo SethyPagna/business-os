@@ -1022,7 +1022,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
           {/* Rows open a single read-only detail surface. Mutating actions live
               there rather than competing with the record facts in this list. */}
           <div className="dense-data-shell hidden overflow-x-auto md:block">
-            <table className="beside-table dense-data-table min-w-[720px] table-fixed">
+            <table className="dense-data-table min-w-[720px] table-fixed beside-table">
               <colgroup>{FEE_COLUMNS.map((column) => <col key={column} className={FEE_COLUMN_CLASS[column]} style={widths[column] ? { width: `${widths[column]}rem` } : undefined} />)}<col className="beside:hidden" /><HiddenColumns count={1} /></colgroup>
               <thead>
                 <tr>

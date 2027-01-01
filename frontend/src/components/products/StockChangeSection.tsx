@@ -911,7 +911,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
   const renderDesktopRows = () => (
     <div className="desktop-dense-only dense-data-shell">
       <div className="scroll-x">
-        <table className="beside-table dense-data-table min-w-[980px]" aria-label={tr(t, 'stock_change_ledger', 'Stock Changes')}>
+        <table className="dense-data-table min-w-[980px] beside-table" aria-label={tr(t, 'stock_change_ledger', 'Stock Changes')}>
           {/* O3 (owner, Sep 6 2026: "barcode still placed very ugly in large
               screens"). The column budget, not the barcode line, was the
               problem: Product held 18% -- about 180px of a 1005px content
