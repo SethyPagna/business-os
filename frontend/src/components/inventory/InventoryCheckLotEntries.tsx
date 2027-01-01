@@ -125,7 +125,6 @@ function LotList({ product, rows, emptyRows, draftLots, canViewCounts, locked, t
   if (rows.length + emptyRows.length <= 1 && !typedAny) return null
   const datesLabel = tr('inventory_check_lot_dates', 'Received dates')
   const words = countCheckText(tr, check)
-  const off = check?.kind === 'missing' || check?.kind === 'too_many'
   return <div className="mt-1 min-w-0 border-t border-gray-100 pt-1 dark:border-gray-800">
   <div data-popover-dates className="flex min-w-0 items-center gap-x-1.5 tabular-nums">
     <button type="button" data-popover-action="toggle-dates" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}

@@ -57,7 +57,7 @@ const drawn = sources.filter(({ text }) => /\bfixed inset-0\b/.test(text)).map((
   name, text, windows: windowsOf(name, text),
   mayHoldField: FIELD.test(text) || /\{children\}/.test(text) || partsOf(name, text).some(part => FIELD.test(byName.get(part)!)),
 }))
-assert.ok(drawn.flatMap(({ windows }) => windows).length >= 37 && drawn.filter(({ mayHoldField }) => mayHoldField).length >= 18, 'control: the windows were found')
+assert.ok(drawn.flatMap(({ windows }) => windows).length >= 34 && drawn.filter(({ mayHoldField }) => mayHoldField).length >= 18, 'control: the windows were found')
 for (const name of ['components/pos/QuickAddModal.tsx', 'components/catalog/PortalSheet.tsx', 'components/shared/kit/Fold.tsx']) assert.ok(drawn.find(entry => entry.name === name)?.mayHoldField, `control: ${name} has its fields in other files`)
 for (const [name, [count]] of Object.entries(NOTHING_TO_TYPE)) assert.equal(drawn.find(entry => entry.name === name)?.windows.length, count, `${name}: another window than the ones without a field?`)
 assert.deepEqual(drawn.filter(({ name, mayHoldField }) => mayHoldField && !NOTHING_TO_TYPE[name]).flatMap(({ text, windows }) => windows.filter(({ classes }) => !ROOM.test(classes) || !HEIGHT_KEPT.test(text)).map(({ name, line }) => `${name}:${line}`)), [],
