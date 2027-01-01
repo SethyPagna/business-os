@@ -67,7 +67,7 @@ type LineEntryProps = {
   /** A scan arrived while the picked item holds typed values: it was kept and the code was not used. */
   onScanKept?: () => void
   picked: StockSessionProduct | null
-  /** The window stands alone, without a session page under it: its X closes all, and its button goes on to the next step. */
+  /** The window stands alone, without a session page under it: its X closes all. */
   closesAll?: { typed: boolean; close: () => void } | null
   pickedStock: number
   /** A Set being typed on one received date: what that date and the branch hold now and would hold, by the calculation of the last step. */
@@ -238,7 +238,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
       title={refusal || undefined}
       className={`btn-primary min-h-11 w-full px-3 text-sm sm:w-40 ${refusal ? 'opacity-50' : ''}`}
     >
-      {closesAll ? tr('next', 'Next') : editing ? tr('save', 'Save') : tr('add', 'Add')}
+      {editing ? tr('save', 'Save') : tr('add', 'Add')}
     </button>
   )
 

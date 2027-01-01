@@ -123,7 +123,7 @@ try {
     assert.deepEqual([closed, prompts(typed)], [0, 1], 'something was typed, so it asks first')
     await typed.unmount()
     const added = await open()
-    await added.click(added.find((node) => node.tagName === 'BUTTON' && /btn-primary/.test(node.className) && node.textContent === en.next && windows(added)[0].contains(node), 'Next in the product window')); await added.settle()
+    await added.click(added.find((node) => node.tagName === 'BUTTON' && /btn-primary/.test(node.className) && node.textContent === en.add && windows(added)[0].contains(node), 'Add in the product window')); await added.settle()
     assert.deepEqual([windows(added).length, shown(crosses(added)).length, closed], [0, 1, 0], 'the product window gives way to the one session window')
     assert.ok(added.text().includes(en.items_total), 'on its next step, the payment')
     await added.unmount()

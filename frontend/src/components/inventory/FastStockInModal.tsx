@@ -924,7 +924,7 @@ export default function FastStockInModal({
     setReceived(nextLines)
     setEditingKey('')
     setLinesInvalidKey('')
-    if (alone) { setAlone(false); goOnRef.current = true }
+    if (alone) goOnRef.current = true
     // A Qty 0 item is all free: its free row opens for the quantity.
     if (mode === 'add' && canReceive && qty === 0 && free === 0 && !heldPayload) setFreeEditKey(next.key)
     resetLine()
@@ -1465,11 +1465,13 @@ export default function FastStockInModal({
   const closeGuard = useCloseGuard({ dirty: closeDirty }, discardAndClose, onMinimize ? preserveAndMinimize : undefined)
   const requestCloseIfIdle = () => { if (!saving) closeGuard.requestClose() }
   const closeBackdropIfIdle = () => { if (!selectedGroup && !reasonsOpen) requestCloseIfIdle() }
+  // Once the product is let go (its line added, or a scan taking another) the session stays in sight.
+  useEffect(() => { if (!picked) setAlone(false) }, [picked])
   // Only while the product's window is really drawn: otherwise the session is what says why, and holds its buttons.
   const showsAlone = alone && currentStep === 'items' && Boolean(picked) && !entryLocked && !signInChanged
   const typedAlone = entryHasTypedValues || Boolean(conditionTag) || supplier.supplierName !== init.pristine.supplier.supplierName || receivedDate !== init.pristine.receivedDate
   useDialogKeyboard(parentPanelRef, {
-    enabled: !showsAlone,
+    enabled: true,
     promptOpen: closeGuard.promptOpen,
     onEscape: () => { if (!selectedGroup && !reasonsOpen) requestCloseIfIdle() },
     onPromptEscape: () => { if (!saving) closeGuard.dismissPrompt() },
@@ -1700,7 +1702,7 @@ export default function FastStockInModal({
                 pickedBranch={branchOptions.length > 1 ? String(branchOptions.find((option) => String(option.value) === branchId)?.label || '') : ''}
                 pickedIsNew={Boolean(createPayload) || (picked ? createdProductIds.includes(String(picked.id)) : false)}
                 closesAll={showsAlone ? { typed: typedAlone, close: discardAndClose } : null}
-                onClearPick={() => { setAlone(false); setEditingKey(''); resetLine(); init.pristine = { ...init.pristine, ...emptyEntry(mode) } }}
+                onClearPick={() => { setEditingKey(''); resetLine(); init.pristine = { ...init.pristine, ...emptyEntry(mode) } }}
                 quantity={quantity}
                 onQuantity={setQuantity}
                 unitCost={unitCost}
