@@ -118,7 +118,7 @@ await browser.run('PASS count tasks layout: board rows 2 or 3 lines on a phone /
       // below xl the row may wrap, so a phone row is two or three lines (number, state and actions, then the facts line); from xl it stays one
       if (phone) assert.ok(row.lines >= 2 && row.lines <= 3, `${where}: task ${row.id} is 2 or 3 lines (${JSON.stringify(row)})`)
       else assert.equal(row.lines, 1, `${where}: task ${row.id} is 1 line (${JSON.stringify(row)})`)
-      assert.deepEqual(row.wraps, [], `${where}: task ${row.id}: no cell wraps inside itself`)
+      assert.deepEqual(row.wraps, [], `${where}: task ${row.id}: no cell wraps inside itself (${JSON.stringify(row.wraps)})`)
       assert.ok(row.height >= min - 0.5,`${where}: task ${row.id} is a ${min}px target (${row.height})`)
     }
     await tapTargets(`${where} board`, '[data-inventory-check-tasks] button, [data-inventory-check-tasks-header] button', min)
