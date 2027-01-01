@@ -13,6 +13,7 @@ import { formatReportMoney, makeReportMoneyFormatter, type ReportMoneyDeps } fro
 import { actualUsdValue } from '../src/utils/financialPrecision.ts'
 import { normalizePriceValue } from '../src/utils/pricing.ts'
 import * as reportModel from '../src/components/sales/reports/reportModel.ts'
+import * as returnReasonPresets from '../src/components/returns/helpers/returnReasonPresets.ts'
 import { num, pct, round2 } from '../src/components/sales/reports/reportModel.ts'
 
 let failed = 0
@@ -253,6 +254,7 @@ function renderReturnsReport(response: unknown, fmtMoney: Fmt, search: string): 
     './ReportFrame.tsx': { __esModule: true, default: reportFrame, useReportData: () => ({ data: response, loading: false, error: null, reload: () => undefined }) },
     './ReportTable.tsx': { __esModule: true, default: reportTable, csvColumnsFor: table.csvColumnsFor },
     './reportModel.ts': reportModel,
+    '../../returns/helpers/returnReasonPresets.ts': returnReasonPresets,
     './reportTypes.ts': { tableLabels: () => ({ total: 'Total' }), exportMenuItems: () => [], rangeSubtitle: () => '' },
     './usePagedReport.ts': { usePagedReport: () => ({ rows: [], hasMore: false, loading: false, loadingMore: false, error: null, reload: () => undefined, loadMore: () => undefined }) },
   }

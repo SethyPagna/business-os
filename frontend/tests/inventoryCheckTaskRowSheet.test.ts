@@ -131,12 +131,12 @@ for (const language of ['en', 'km'] as const) {
   assert.equal(held.querySelector('[data-task-progress]')!.textContent, '2/4', `${language}: the ring carries the bare figure`)
   assert.ok(held.querySelector('[data-task-progress]')!.getAttribute('aria-label')?.includes(fill(words.inventory_check_task_progress, { done: 2, total: 4 })), `${language}: and names it in full`)
   const picker = held.querySelector('[data-task-picker]')!
-  const sentence = fill(words.inventory_check_task_picked_up_by, { name: '@dara' })
+  const sentence = fill(words.inventory_check_task_picked_up_by, { name: 'dara' })
   assert.equal(picker.getAttribute('title'), sentence, `${language}: the words are the tooltip`)
   assert.ok(picker.querySelectorAll('svg').length === 1, `${language}: a person icon`)
-  const seen = picker.querySelectorAll('span').filter(node => node.getAttribute('aria-hidden') === 'true' && node.textContent === '@dara')
+  const seen = picker.querySelectorAll('span').filter(node => node.getAttribute('aria-hidden') === 'true' && node.textContent === 'dara')
   const spoken = picker.querySelectorAll('span').filter(node => classOf(node).includes('sr-only') && node.textContent === sentence)
-  assert.ok(seen.length === 1 && spoken.length === 1, `${language}: seen "@dara", spoken "${sentence}"`)
+  assert.ok(seen.length === 1 && spoken.length === 1, `${language}: seen "dara", spoken "${sentence}"`)
   assert.equal(surface.findAll(node => node.getAttribute('data-task-issuer') !== null).length, 0, `${language}: nobody's "Created by" on a row`)
   assert.ok(!surface.text().includes(words.inventory_check_created_by), `${language}: and the words are not on the board`)
   await surface.unmount()
@@ -180,7 +180,7 @@ phone(false)
   }
   assert.deepEqual(sheet.querySelectorAll('[data-task-detail-row]').map(node => node.getAttribute('data-task-detail-row')), ['date', 'products', 'counted', 'picked_up', 'created_by', 'differences'], 'the facts, one line each')
   const fact = (id: string) => sheetOf(surface, 'held').querySelectorAll('[data-task-detail-row]').find(node => node.getAttribute('data-task-detail-row') === id)!.textContent
-  assert.ok(fact('products').includes('4') && fact('counted').includes('2/4') && fact('picked_up').includes('@dara') && fact('created_by').includes('@boss'), 'each fact says its figure')
+  assert.ok(fact('products').includes('4') && fact('counted').includes('2/4') && fact('picked_up').includes('dara') && fact('created_by').includes('boss'), 'each fact says its figure')
   assert.ok(sheetOf(surface, 'held').textContent.includes('T-7') || surface.text().includes('T-7'), 'the number heads the sheet')
   await surface.unmount()
 }

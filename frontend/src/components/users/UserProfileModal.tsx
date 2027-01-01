@@ -1184,7 +1184,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps) {
                   </span>
                 </div>
                 <div className="mt-0.5 detail-scroll-text text-[11px] text-gray-500 dark:text-gray-400">
-                  @{profile.username}
+                  {profile.username}
                 </div>
               </div>
               <input

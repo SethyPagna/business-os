@@ -77,7 +77,7 @@ export default function UserDetailSheet({ user, roles, canManage, canRecoverOtp,
             </div>
             <div>
               <div className="font-bold text-gray-900 dark:text-white">{user.name}</div>
-              <div className="text-xs text-gray-400">@{user.username}</div>
+              <div className="text-xs text-gray-400">{user.username}</div>
             </div>
           </div>
           <button

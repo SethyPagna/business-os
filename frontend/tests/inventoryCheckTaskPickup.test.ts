@@ -36,7 +36,7 @@ await surface.unmount()
 // ---- 409 with someone else: their name, and the board is read again ----
 reset(); world.failures.pickup = Object.assign(new Error('held'), { status: 409, code: 'inventory_check_task_picked_up', mine: false, pickedUpBy: 'dara' }); open('tasks')
 surface = await world.mount(); await pickUp(surface)
-assert.ok(world.notices.some(notice => notice.tone === 'warning' && notice.text === 'Picked up by @dara'), 'the notice names who has it')
+assert.ok(world.notices.some(notice => notice.tone === 'warning' && notice.text === 'Picked up by dara'), 'the notice names who has it')
 assert.equal(world.count('list'), 0, 'no view opens'); assert.equal(world.count('tasks'), 2, 'and the board is read again')
 await surface.unmount()
 

@@ -110,7 +110,7 @@ export default function InventoryCheckDetail({ product, observation, unavailable
   const amber = 'text-amber-700 dark:text-amber-300'
   const state = observation?.state
   const listStatus = moment
-  const lastBy = product.check_by ? `@${product.check_by}` : ''
+  const lastBy = product.check_by || ''
   // A promotion the product's own discount does not make (a rule's): the modal draws only the product's own, so this is the one price row Inventory adds, with the same rose tone.
   const row = product as unknown as Record<string, unknown>
   const ruleOnly = fields.price && priceText && !calculateProductDiscount(row).active ? priceFacts(row, promotionRules, exchangeRate).promotion : null

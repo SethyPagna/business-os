@@ -4,10 +4,10 @@ import { progressOrAllText, removedText } from './inventoryCheckTaskText.ts'
 
 type Translator = (key: string) => string | null | undefined
 const label = (t: Translator, key: string, fallback: string) => { const value = t(key); return value && value !== key ? value : fallback }
-const who = (name: string | null | undefined) => typeof name === 'string' && name ? `@${name}` : ''
+const who = (name: string | null | undefined) => typeof name === 'string' ? name : ''
 const join = (parts: Array<string | null | undefined>) => parts.filter(Boolean).join(' · ')
 
-/** How a closed task ended, with who and when: "Approved by @x · date", "Closed without approval · @x · date", "Closed by hand ...". */
+/** How a closed task ended, with who and when: "Approved by x · date", "Closed without approval · x · date", "Closed by hand ...". */
 export function closedHowText(t: Translator, closed: NonNullable<InventoryCheckTaskDetails['closed']>, approval: InventoryCheckTaskDetails['approval']): string {
   const at = fmtDateTime24(closed.at)
   if (closed.how === 'approval') return join([label(t, 'inventory_check_task_approved_by', 'Approved by {name}').replace('{name}', who(approval.approved_by ?? closed.by) || '—'), fmtDateTime24(approval.approved_at ?? closed.at)])
@@ -28,7 +28,7 @@ const EVENT_TEXT: Record<string, [string, string]> = {
   closed_without_approval: ['inventory_check_task_closed_unapproved', 'Closed without approval'],
 }
 
-/** One line of the history: "Picked up · @who · date" (a code this screen does not know is shown as its raw code, never dropped). */
+/** One line of the history: "Picked up · who · date" (a code this screen does not know is shown as its raw code, never dropped). */
 export function eventText(t: Translator, event: InventoryCheckTaskEvent): string {
   const known = EVENT_TEXT[event.code]
   const name = known ? label(t, known[0], known[1]) : String(event.code)

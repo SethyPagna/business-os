@@ -50,7 +50,7 @@ import StockConditionTagRow from '../inventory/StockConditionTagRow.tsx'
 import { DEFAULT_STOCK_CONDITION_TAG } from '../../utils/stockCondition.ts'
 import type { DamagedDisposition } from './helpers/returnOptions.ts'
 import { returnRefusalText } from './helpers/returnRefusalError.ts'
-import { normalizeReturnReasonList } from './helpers/returnReasonPresets.ts'
+import { normalizeReturnReasonList, returnReasonWords } from './helpers/returnReasonPresets.ts'
 import { useReturnReasonPresets } from './helpers/useReturnReasonPresets.ts'
 import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { formatMoneyNumber } from '../../utils/displayMoney.ts'
@@ -1127,7 +1127,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
       await transport.clearPendingReturnCreateV1(user?.id, pending, recovery)
       if (!current()) return
       setPendingV1(null)
-      notify(T('success', 'Return created successfully'), 'success')
+      notify(T('record_kind_return_created', 'Return recorded'), 'success')
       for (const channel of ['returns', 'inventory', 'sales']) window.dispatchEvent(new CustomEvent('sync:update', { detail: { channel } }))
       // Same close-before-refetch as handleSubmit above: the save already
       // succeeded, so the modal closes immediately and the list refetch runs
@@ -1681,7 +1681,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                   buttonClassName="h-10 w-full text-sm"
                   menuClassName="min-w-[14rem]"
                   optionClassName="text-sm"
-                  options={RETURN_REASONS.map((returnReason) => ({ value: returnReason, label: returnReason }))}
+                  options={RETURN_REASONS.map((returnReason) => ({ value: returnReason, label: returnReasonWords(returnReason, T) }))}
                 />
                 {reason === OTHER_LABEL && (
                   <input id="new-return-reason" className={`input text-sm ${reasonRefused && !finalReason ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(reasonRefused && !finalReason) || undefined} placeholder={T('reason_placeholder', 'Describe the reason…')} aria-label={T('reason_placeholder', 'Describe the reason…')}

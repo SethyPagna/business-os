@@ -44,7 +44,7 @@ for (const language of ['en', 'km'] as const) {
     assert.equal(world.count('tasks'), 1, `${where}: the board is ONE read`)
     assert.equal(taskRowOf(surface, 't6').getAttribute('data-task-status'), 'closed', `${where}: the closed task is drawn, marked closed`)
     // texts, in the viewer's language
-    assert.ok(text.includes(fill(words.inventory_check_task_picked_up_by, { name: '@dara' })), `${where}: "Picked up by @dara"`)
+    assert.ok(text.includes(fill(words.inventory_check_task_picked_up_by, { name: 'dara' })), `${where}: "Picked up by dara"`)
     assert.equal(progressName(surface, 't3'), fill(words.inventory_check_task_progress, { done: 1, total: 4 }), `${where}: "1/4 counted"`)
     assert.ok(taskRowOf(surface, 't3').textContent.includes('1/4'), `${where}: drawn as the figure`)
     assert.equal(progressName(surface, 't4'), words.inventory_check_task_all_counted, `${where}: "All counted" on the finished open task`)
@@ -55,9 +55,9 @@ for (const language of ['en', 'km'] as const) {
     // the picker marks my row
     assert.equal(taskRowOf(surface, 't3').getAttribute('data-task-mine') !== null, viewer === 'employee', `${where}: my own pickup is marked`)
     // the issuer: never on a row; the sheet names the creator where the Worker sends it
-    assert.ok(!text.includes('@boss') && !text.includes(words.inventory_check_created_by) && !text.includes('—') && !text.includes('undefined'), `${where}: no creator on the board, no placeholder`)
+    assert.ok(!text.includes('boss') && !text.includes(words.inventory_check_created_by) && !text.includes('—') && !text.includes('undefined'), `${where}: no creator on the board, no placeholder`)
     const creator = await fromSheet(surface, 't1', words.close, sheet => sheet.querySelectorAll('[data-task-detail-row]').find(node => node.getAttribute('data-task-detail-row') === 'created_by')?.textContent ?? null)
-    assert.equal(creator, viewer === 'employee' ? null : `${words.inventory_check_created_by}@boss`, `${where}: the sheet names the creator, labelled`)
+    assert.equal(creator, viewer === 'employee' ? null : `${words.inventory_check_created_by}boss`, `${where}: the sheet names the creator, labelled`)
     // the buttons: the row holds Pick up (when nobody holds the task), Hand back (for whoever the sheet offers it to) and "..."; the sheet holds the rest
     assert.equal(hasAction(surface, 't1', 'pickup'), viewer !== 'issuer', `${where}: Pick up only for someone who may work tasks`)
     assert.equal(hasAction(surface, 't2', 'pickup'), false, `${where}: nobody picks up what someone else holds`)

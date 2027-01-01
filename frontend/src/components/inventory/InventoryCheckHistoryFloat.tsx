@@ -39,13 +39,13 @@ function HistoryRow({ event, t }: { event: InventoryCheckHistoryEvent; t: Transl
   const told = handedBack ? event.before?.reason : event.after?.reason
   const reason = typeof told === 'string' ? countReasonWords(told, (key, fallback) => label(t, key, fallback)) : ''
   const figure = handedBack && typeof event.before?.counted_quantity === 'number' ? label(t, 'inventory_check_task_counted_line', 'counted {count}').replace('{count}', String(event.before.counted_quantity)) : ''
-  // dd/mm/yyyy HH:mm · @user · product · Not started → Issue · reason. A session-level event (create/close/resume) names the action instead of a state change.
+  // dd/mm/yyyy HH:mm · user · product · Not started → Issue · reason. A session-level event (create/close/resume) names the action instead of a state change.
   const change = handedBack ? <span><strong>{label(t, 'inventory_check_event_handed_back', 'Handed back')}</strong>{figure ? ` · ${figure}` : ''}</span>
     : event.product_id === null || !after
       ? historyActionLabel(t, event.action)
       : <span>{before ? <>{before}{' '}<span aria-hidden="true">→</span>{' '}</> : null}<strong>{after}</strong></span>
   const parts: ReactNode[] = [fmtDateTime24(event.created_at)]
-  if (event.actor_name) parts.push(`@${event.actor_name}`)
+  if (event.actor_name) parts.push(event.actor_name)
   if (event.product_name) parts.push(<strong key="product">{event.product_name}</strong>)
   parts.push(change)
   if (reason) parts.push(<span key="reason" className="text-amber-800 dark:text-amber-200">{reason}</span>)

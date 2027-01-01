@@ -1,6 +1,7 @@
 import Sentences from '../shared/Sentences.tsx'
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
+import { returnReasonWords } from './helpers/returnReasonPresets.ts'
 import { consumeLongPressClick, createLongPressHandlers, type LongPressState } from '../../utils/longPress.ts'
 import ColumnChooser from '../shared/ColumnChooser.tsx'
 import DayGroupHeader from '../shared/DayGroupHeader.tsx'
@@ -405,7 +406,7 @@ export default function ReturnsListSurface({
                                 ) : null}
                               </td>
                               <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text"><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} plain={selectionModeActive} /></span></td>
-                              <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{ret.reason || '-'}</span></td>
+                              <td className="text-gray-700 dark:text-gray-300"><span className="detail-scroll-text">{returnReasonWords(ret.reason || '-', tr)}</span></td>
                               <td>
                                 <span className="detail-scroll-text !w-fit rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-zinc-700 dark:text-gray-200">{typeLabel}</span>
                               </td>
@@ -566,7 +567,7 @@ export default function ReturnsListSurface({
                           <span aria-hidden="true" className="shrink-0">·</span>
                           <span className="shrink-0" aria-label={`${retScope === SUPPLIER_SCOPE ? tr('supplier', 'Supplier') : tr('customer', 'Customer')}: ${retScope === SUPPLIER_SCOPE ? supplierDisplay(ret.supplier_name, tr) : customerDisplayName(ret, tr('walk_in', 'General'))}`}><ReturnPartyLink ret={ret} supplier={retScope === SUPPLIER_SCOPE} tr={tr} plain={selectionModeActive} className="py-3" /></span>
                           <span aria-hidden="true" className="shrink-0">·</span>
-                          <span className="shrink-0" aria-label={`${tr('reason', 'Reason')}: ${ret.reason || '-'}`}>{ret.reason || '-'}</span>
+                          <span className="shrink-0" aria-label={`${tr('reason', 'Reason')}: ${returnReasonWords(ret.reason || '-', tr)}`}>{returnReasonWords(ret.reason || '-', tr)}</span>
                         </div>
                       </div>
                     )
