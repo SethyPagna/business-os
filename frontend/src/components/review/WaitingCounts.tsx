@@ -5,6 +5,7 @@ import { useApp as useAppHook } from '../../AppContext.tsx'
 import { readInventoryCheckSessions, readInventoryCheckTasks, type InventoryCheckSession, type InventoryCheckTask } from '../../api/inventoryChecksTransport.ts'
 import { getBranches } from '../../api/branchTransport.ts'
 import { askCountOpen } from '../../utils/countOpenRequest.ts'
+import { activeBranchRows } from '../../utils/branchCollapse.ts'
 import { fmtDateTime24 } from '../../utils/formatters.ts'
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import ExternalLink from 'lucide-react/dist/esm/icons/external-link.js'
@@ -20,6 +21,8 @@ type Waiting = {
   title: string
   products: number | null
   branch: string
+  /** The board is opened on it; '' for a branch no longer active, whose counts show with every branch. */
+  branchId: string
   who: string
   since: string | null
   ownCount: boolean
@@ -37,10 +40,12 @@ const useApp = useAppHook as unknown as () => App
 const MOST_BRANCHES = 10
 
 async function readWaiting(signal: AbortSignal): Promise<Read> {
-  const all = ((await getBranches()) as Array<{ id?: unknown; name?: unknown }>)
-    .map((row) => ({ id: Number(row.id), name: String(row.name ?? '') })).filter((row) => Number.isSafeInteger(row.id) && row.id > 0)
+  const rows = (await getBranches()) as Array<{ id?: unknown; name?: unknown; is_active?: unknown }>
+  const all = rows.map((row) => ({ id: Number(row.id), name: String(row.name ?? '') })).filter((row) => Number.isSafeInteger(row.id) && row.id > 0)
   const branches = all.slice(0, MOST_BRANCHES)
   const nameOf = (id: number) => branches.find((row) => row.id === id)?.name || ''
+  const active = new Set(activeBranchRows(rows).map((row) => Number(row.id)))
+  const boardOf = (id: number) => (active.has(id) ? String(id) : '')
   // Each list answers on its own, and a list that did not answer is said: it must not read as "none waits".
   let failed = false
   const lost = <Row,>(): Row[] => { failed = true; return [] }
@@ -54,11 +59,11 @@ async function readWaiting(signal: AbortSignal): Promise<Read> {
     rows: [
       ...tasks.filter((task) => task.status === 'open' && task.approval_state === 'waiting').map((task): Waiting => ({
         key: `task:${task.id}`, kind: 'task', id: task.id, title: [task.task_no ? `T-${task.task_no}` : '', task.title].filter(Boolean).join(' · '),
-        products: task.total, branch: nameOf(task.branch_id), who: task.picked_up_by || task.issued_by || '', since: task.waiting_at ?? null, ownCount: task.approve_blocked === 'own_count',
+        products: task.total, branch: nameOf(task.branch_id), branchId: boardOf(task.branch_id), who: task.picked_up_by || task.issued_by || '', since: task.waiting_at ?? null, ownCount: task.approve_blocked === 'own_count',
       })),
       ...counts.items.map((count): Waiting => ({
         key: `count:${count.id}`, kind: 'count', id: count.id, title: count.title, products: count.progress?.total ?? null,
-        branch: count.branch_name || nameOf(count.branch_id), who: count.creator_name || '', since: count.review?.waiting_at ?? count.updated_at, ownCount: false,
+        branch: count.branch_name || nameOf(count.branch_id), branchId: boardOf(count.branch_id), who: count.creator_name || '', since: count.review?.waiting_at ?? count.updated_at, ownCount: false,
       })),
     ],
   }
@@ -88,7 +93,7 @@ export default function WaitingCounts() {
   }, [isActive, may, open, stamp])
 
   const show = (row: Waiting) => {
-    askCountOpen({ kind: row.kind, id: row.id })
+    askCountOpen({ kind: row.kind, id: row.id, branchId: row.branchId })
     navigateTo('inventory', hubAnchor('inventory', 'tasks'))
   }
 
