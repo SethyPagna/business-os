@@ -9330,5 +9330,6 @@
   "review_asker_gone": "The person who asked can no longer answer. Approve or reject it.",
   "review_answer": "Answer",
   "review_your_answer": "Your answer",
-  "review_amount_hint": "To change the amount: Withdraw, then ask again."
+  "review_amount_hint": "To change the amount: Withdraw, then ask again.",
+  "stock_units_by_cost_editor": "Units are added by someone who can edit costs."
 }

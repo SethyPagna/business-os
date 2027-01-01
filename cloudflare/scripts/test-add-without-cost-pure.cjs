@@ -320,8 +320,40 @@ async function wholeNumbers(backend) {
   }
 }
 
+// The same person's "Add product": the product is made with no units, no cost and no received date. Units typed on it are
+// a new received date, which needs a cost, so every create road refuses them.
+async function addsProducts(backend) {
+  const { world, id, manager } = await shop(backend)
+  try {
+    const count = async (table) => Number((await world.all(`SELECT COUNT(*) AS n FROM ${table}`))[0].n)
+    const datesOf = async (name) => Number((await world.all('SELECT COUNT(*) AS n FROM product_batches b JOIN products p ON p.id=b.variant_product_id WHERE p.name=?', name))[0].n)
+    const create = async (path, over, cookie = manager) => world.send('POST', `/api/products${path}`, { name: 'Lip balm made blind', branch_id: 1, stock_quantity: 0, selling_price_usd: 4, client_request_id: id(), ...over }, { cookie })
+    const made = await create('', {})
+    assert.equal(made.status, 200, made.text)
+    assert.equal(await datesOf('Lip balm made blind'), 0, 'no received date')
+    assert.equal(Number((await world.all('SELECT stock_quantity AS n FROM products WHERE name=?', 'Lip balm made blind'))[0].n), 0)
+    assert.doesNotMatch(made.text, /"(?:cost_price|purchase_price|unit_cost|total_cost)_(?:usd|khr)":\s*[^n]/, 'no cost in the answer')
+    const before = [await count('products'), await count('product_batches'), await count('inventory_movements')]
+    for (const [road, path, name] of [['a new product', '', 'Balm with units'], ['an existing name', '', 'Lip balm made blind'], ['a variant', '/variant', 'Balm variant with units']]) {
+      const refused = await create(path, { name, stock_quantity: 3 })
+      assert.deepEqual([refused.status, refused.json.code], [403, 'product_cost_edit_required'], `${road}: ${refused.text}`)
+    }
+    assert.deepEqual([await count('products'), await count('product_batches'), await count('inventory_movements')], before, 'nothing written')
+    const priced = await create('', { name: 'Balm with a cost', cost_price_usd: 2 })
+    assert.deepEqual([priced.status, priced.json.code], [403, 'product_cost_edit_required'], priced.text)
+    // Someone with the cost right: as before, a product made with no units still gets its first date.
+    const byAdmin = await create('', { name: 'Balm by an administrator' }, world.builtInCookie)
+    assert.equal(byAdmin.status, 200, byAdmin.text)
+    assert.equal(await datesOf('Balm by an administrator'), 1)
+    console.log(`PASS ${backend}: a product made without the cost right has no units and no received date, and units are refused on every create road`)
+  } finally {
+    world.close()
+  }
+}
+
 async function run() {
   for (const backend of ['d1', 'turso']) {
+    await addsProducts(backend)
     await adds(backend)
     await heldWhileACountWaits(backend)
     await savedThenHeld(backend)

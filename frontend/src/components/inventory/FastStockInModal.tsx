@@ -667,12 +667,15 @@ export default function FastStockInModal({
   const lineAbove = received.find((line) => line.key !== editingKey)
   const duplicateRows = useMemo(() => received.map((line) => ({ ...line, name: line.productName, barcode: line.product.barcode })), [received])
 
+  // A new product by such a person is the product alone: nothing about units, a date or a cost is asked.
+  const productOnly = quantityOnly && Boolean(createPayload)
   let refusal: LineEntryRefusal | null = lineEntryRefusal({
     mode, hasProduct: Boolean(picked), branchId, quantity, unitCost, supplierName: supplier.supplierName,
     lotChoice: batchChoice, lot: chosenLot, canReceive, canEditCosts, branchQuantity,
   })
-  // No date to put units on (a new product has none): say who can enter one.
-  const noDateForUnits = quantityOnly && Boolean(picked) && !lotsFailed && lotsReady && !lotChoices.length
+  if (productOnly && Number(branchId) > 0) refusal = null
+  // No date to put units on: say who can enter one.
+  const noDateForUnits = quantityOnly && !productOnly && Boolean(picked) && !lotsFailed && lotsReady && !lotChoices.length
   if (noDateForUnits) refusal = { key: 'stock_add_no_date', fallback: 'No received date here, so a person who can edit costs must enter it.', field: 'lot' }
   if (quantityOnly && picked && lotsKey && !lotsReady) refusal = null
   if (!refusal && picked && lotsKey && !lotsReady) refusal = { key: 'loading', fallback: 'Loading...', field: 'lot' }
@@ -703,7 +706,7 @@ export default function FastStockInModal({
   const invalidField = refusal && addAttempted ? refusal.field : null
 
   // An Add onto an existing date asks the Note, which the rule above asks of no Add.
-  const addAsks = quantityOnly && picked ? 'note' as const : null
+  const addAsks = quantityOnly && picked && !productOnly ? 'note' as const : null
   const noteRefusal = kindRefusal ?? stockKindNoteRefusal({ reason: savedReason, note: reason }, addAsks)
 
   // What clearing the row would throw away: typed values, as opposed to what picking the product (or loading the line
@@ -860,7 +863,7 @@ export default function FastStockInModal({
     }
     // The fields turn red, say what is missing and take the focus themselves.
     if (noteRefusal) { setKindRefusals((count) => count + 1); return }
-    const qty = Math.floor(Number(quantity.trim() || 0)) || 0
+    const qty = productOnly ? 0 : Math.floor(Number(quantity.trim() || 0)) || 0
     const editingLine = editingKey ? received.find((line) => line.key === editingKey) : undefined
     const free = mode !== 'add' || quantityOnly ? 0 : canFree ? wholeUnits(freeUnits) : editingLine?.freeQuantity || 0
     // Kept on a Qty 0 item too: its free row shows it; the wire sends 0 (lineWireUnitCost).
@@ -868,7 +871,8 @@ export default function FastStockInModal({
     const lineCost = receives || (mode === 'set' && batchChoice === 'new') ? unitCost.trim() : ''
     const linePrice = receives ? sellingPrice.trim() : '', lineWholesale = receives ? wholesalePrice.trim() : ''
     // A product made in this session is created with the price and cost the line shows.
-    const heldPayload = createPayload ? {
+    // The product alone keeps the form's own prices: this row shows none.
+    const heldPayload = productOnly ? createPayload : createPayload ? {
       ...createPayload,
       ...(linePrice !== '' ? { selling_price_usd: Number(linePrice) } : {}),
       ...(lineWholesale !== '' || createPayload.wholesale_price_usd ? { wholesale_price_usd: Number(lineWholesale) } : {}),
@@ -892,6 +896,7 @@ export default function FastStockInModal({
       ...(quantityOnly ? { quantityOnly: true as const } : {}),
       batchChoice,
       batchLabel: lotLabelFor(batchChoice),
+      ...(productOnly ? { batchChoice: 'none' as const, batchLabel: '' } : {}),
       ...(mode === 'add' && String(chosenLot?.supplier_name || '').trim() ? { lotSupplierName: String(chosenLot?.supplier_name).trim() } : {}),
       ...(mode === 'add' && chosenLot?.source_known === false ? { lotSourceKnown: false } : {}),
       ...(mode === 'set' && chosenLot ? { setScope: 'lot' as const } : {}),
@@ -1029,11 +1034,11 @@ export default function FastStockInModal({
     }
     assertReceivingOwner()
     applyEntry({
-      picked: product, query: name, quantity: canReceive ? String(openingQuantity || 1) : '0',
+      picked: product, query: name, quantity: canReceive && !addsWithoutCost ? String(openingQuantity || 1) : '0',
       unitCost: canViewCosts && held.cost_price_usd != null ? String(held.cost_price_usd) : '', sellingPrice: priceText(held.selling_price_usd), wholesalePrice: wholesaleText(held.wholesale_price_usd), freeUnits: '',
       expiryDate: String(held.expiry_date || ''), createPayload: held, createRequestId: requestId, scannedBarcode: '',
     })
-    setBatchChoice('new')
+    setBatchChoice(addsWithoutCost ? 'none' : 'new')
     if (held.supplier && !supplier.supplierName.trim()) setSupplier({ supplierId: null, supplierName: String(held.supplier) })
   }
 
@@ -1638,6 +1643,7 @@ export default function FastStockInModal({
                 mode={mode}
                 quantityOnly={quantityOnly}
                 noDate={noDateForUnits}
+                unitsLater={productOnly}
                 busy={editLocked || entryLocked}
                 searchInputRef={searchInputRef}
                 query={query}

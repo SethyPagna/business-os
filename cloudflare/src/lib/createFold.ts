@@ -1,5 +1,6 @@
 import type { Env } from '../index'
 import type { SessionUser } from './auth'
+import { canEditAcquisitionCosts } from './acquisitionCostAccess'
 import { audit, buildAuditStatement } from './audit'
 import { actorId, actorSnapshot, type ActorLike } from './actorSnapshot'
 import { addressedStatements, type BranchEffect } from './branchRedirectWrite'
@@ -184,11 +185,14 @@ export type FoldStockInSummary = {
  * The refusal for a create-fold that carries a starting quantity, or null. A stock-in on an EXISTING product is
  * an inventory adjust, whatever door it came through (lib/stockSession.ts requires the same of a create_receive
  * line, and POST /api/batches of any receipt): Full on inventory:adjust. Refused, never dropped.
+ * Units typed on a product also make a new received date, so they need Edit product costs: the cost of that date.
  */
 export function foldStockInPermissionRefusal(user: SessionUser | null): { status: 403; body: Record<string, unknown> } | null {
-  if (user && getActionTier(user, 'inventory', 'adjust') === 'full') return null
+  if (user && getActionTier(user, 'inventory', 'adjust') === 'full') return canEditAcquisitionCosts(user) ? null : UNITS_NEED_COSTS
   return { status: 403, body: { error: 'No permission to receive stock. The starting quantity was not recorded and nothing was changed.', code: 'permission_denied' } }
 }
+
+const UNITS_NEED_COSTS = { status: 403 as const, body: { error: 'Units are added by someone who can edit costs. Nothing was changed.', code: 'product_cost_edit_required' } }
 
 type FoldStockInOptions = {
   /** The receipt claim's atomic mark (direct path). Absent on the approval path, which marks the request instead. */
