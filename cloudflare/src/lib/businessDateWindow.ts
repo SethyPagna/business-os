@@ -168,15 +168,6 @@ export function localDateRangeClause(col: string, startParam = '@startDate', end
 }
 
 /**
- * Whether an export that reads by id should walk the table itself. A closed range of 31 days or less is cheaper through its date
- * index; a longer or open one would be read again from that index at every step.
- */
-export function walksByIdThroughTable(startDate?: string, endDate?: string): boolean {
-  if (!startDate || !endDate) return true
-  return !((Date.parse(endDate) - Date.parse(startDate)) / 86_400_000 < 31)
-}
-
-/**
  * "`col` falls on the CURRENT local (UTC+7) day" -- the "today" boundary taken
  * in the business timezone (a 00:30-local sale, 17:30 UTC the previous day,
  * still counts as today). Exact date() equality plus the sargable date-only
