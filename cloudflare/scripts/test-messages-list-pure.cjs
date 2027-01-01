@@ -132,8 +132,8 @@ async function main() {
   await call(CASHIER, '/mine?page=1')
   const plans = statements.map(({ sql }) => db.prepare(`EXPLAIN QUERY PLAN ${sql.replace(/@\w+/g, '1')}`).all().map((row) => row.detail).join(' | '))
   for (const plan of plans) assert.ok(!/TEMP B-TREE/.test(plan), `no sort: ${plan}`)
-  for (const plan of plans.slice(1, 4)) assert.match(plan, /idx_pending_actions_status/)
-  assert.match(plans[4], /idx_pending_actions_requested_by/)
+  for (const plan of plans.slice(1, 3)) assert.match(plan, /idx_pending_actions_status/)
+  assert.match(plans[3], /idx_pending_actions_requested_by/)
   console.log('PASS each read walks an index or the key, without sorting', plans)
 }
 main().catch((error) => { console.error(error); process.exit(1) })

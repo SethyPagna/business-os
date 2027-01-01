@@ -239,6 +239,8 @@ anyone('GET /api/sales/discount-requests', [200], 'own requests for a discount, 
 anyone('GET /api/sales/discount-requests/:id', [404], 'own requests only')
 anyone('POST /api/sales/discount-requests/:id/end', [200], 'own requests only: another one is not ended')
 anyone('POST /api/review/:id/resubmit', [404], 'own requests only')
+anyone('POST /api/review/:id/withdraw', [404], 'own requests only')
+anyone('GET /api/review/waiting-count', [200], 'how many of the own requests were sent back; other people\'s are counted only with the review right')
 anyone('POST /api/users/avatar-upload', [400], 'own picture; nothing was sent', ['rate_limit_events'])
 anyone('PUT /api/users/:id/profile', [400], 'a request without a user name is turned away first')
 anyone('POST /api/users/:id/change-password', [400], 'a request without a new password is turned away first')

@@ -238,17 +238,14 @@ const WAITING_SQL = `status = 'open' AND reject_reason IS NULL AND requested_by 
 
 const NOT_DISCOUNT_SQL = "NOT (section = 'pos' AND action_type = 'discount')"
 
-export async function countWaitingPendingActions(env: Env, waitingFor: number, leave: Pick<ListPendingActionsOptions, 'excludeCostMarks' | 'excludeDiscounts'>): Promise<number> {
-  const row = await getDb(env).prepare(`SELECT COUNT(*) AS n FROM pending_actions WHERE ${WAITING_SQL}${leave.excludeCostMarks ? ` AND ${NOT_COST_MARK_SQL}` : ''}${leave.excludeDiscounts ? ` AND ${NOT_DISCOUNT_SQL}` : ''}`)
-    .get<{ n: number }>({ waitingFor })
-  return row?.n ?? 0
-}
-
-/** How many of this person's requests were sent back to them. The + keeps the read on the few open rows, not on every row the person ever made. */
-export async function countSentBackPendingActions(env: Env, requestedBy: number, leave: Pick<ListPendingActionsOptions, 'excludeCostMarks'>): Promise<number> {
-  const row = await getDb(env).prepare(`SELECT COUNT(*) AS n FROM pending_actions WHERE status = 'open' AND reject_reason IS NOT NULL AND +requested_by = @requestedBy${leave.excludeCostMarks ? ` AND ${NOT_COST_MARK_SQL}` : ''}`)
-    .get<{ n: number }>({ requestedBy })
-  return row?.n ?? 0
+/** What waits for this person's answer, and how many of their own requests were sent back to them: one walk of the few open rows. */
+export async function countWaitingPendingActions(env: Env, waitingFor: number, leave: Pick<ListPendingActionsOptions, 'excludeCostMarks' | 'excludeDiscounts'>): Promise<{ waiting: number; sentBack: number }> {
+  const row = await getDb(env).prepare(`SELECT
+      COALESCE(SUM(CASE WHEN ${WAITING_SQL}${leave.excludeDiscounts ? ` AND ${NOT_DISCOUNT_SQL}` : ''} THEN 1 ELSE 0 END), 0) AS waiting,
+      COALESCE(SUM(CASE WHEN reject_reason IS NOT NULL AND requested_by = @waitingFor THEN 1 ELSE 0 END), 0) AS sentBack
+    FROM pending_actions WHERE status = 'open'${leave.excludeCostMarks ? ` AND ${NOT_COST_MARK_SQL}` : ''}`)
+    .get<{ waiting: number; sentBack: number }>({ waitingFor })
+  return { waiting: Number(row?.waiting ?? 0), sentBack: Number(row?.sentBack ?? 0) }
 }
 
 /** Back to the person who asked, with what to change. Only a request that still waits, and never a discount (the till asks anew). */

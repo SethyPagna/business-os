@@ -227,6 +227,8 @@
     {"method":"POST","route":"/api/review/:id/approve","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/review/:id/reject","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/review/:id/resubmit","class":"N","reason":"write-not-measured"},
+    {"method":"POST","route":"/api/review/:id/send-back","class":"N","reason":"write-not-measured"},
+    {"method":"POST","route":"/api/review/:id/withdraw","class":"N","reason":"write-not-measured"},
     {"method":"DELETE","route":"/api/roles/:id","class":"N","reason":"write-not-measured"},
     {"method":"PUT","route":"/api/roles/:id","class":"N","reason":"write-not-measured"},
     {"method":"POST","route":"/api/roles","class":"N","reason":"write-not-measured"},

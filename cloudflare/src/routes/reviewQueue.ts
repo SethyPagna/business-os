@@ -20,7 +20,6 @@ import {
   resubmitPendingAction,
   sendBackPendingAction,
   withdrawPendingAction,
-  countSentBackPendingActions,
   REVIEW_REASON_MAX_LENGTH,
   type PendingActionStatus,
 } from '../lib/pendingActions'
@@ -274,10 +273,9 @@ app.post('/:id/withdraw', async (c) => {
 // The number on the Messages tab: what this reviewer may answer and did not ask, and what was sent back to this person.
 app.get('/waiting-count', async (c) => {
   const user = c.get('user')
-  const excludeCostMarks = !canViewAcquisitionCosts(user)
-  const returned = await countSentBackPendingActions(c.env, Number(user.id), { excludeCostMarks })
-  const waiting = hasPermission(user, 'review') ? await countWaitingPendingActions(c.env, Number(user.id), { excludeCostMarks, excludeDiscounts: !(await mayAnswerDiscounts(user)) }) : 0
-  return c.json({ success: true, count: waiting + returned, returned })
+  const reviewer = hasPermission(user, 'review')
+  const { waiting, sentBack } = await countWaitingPendingActions(c.env, Number(user.id), { excludeCostMarks: !canViewAcquisitionCosts(user), excludeDiscounts: !(reviewer && await mayAnswerDiscounts(user)) })
+  return c.json({ success: true, count: (reviewer ? waiting : 0) + sentBack, returned: sentBack })
 })
 
 // --- reviewer routes -------------------------------------------------------
