@@ -110,6 +110,12 @@ export function TaskMoreButton({ task, t, onMore }: { task: Pick<InventoryCheckT
   return <button type="button" data-task-action="more" className={MORE_CLASS} aria-label={name} title={name} onClick={event => { event.stopPropagation(); onMore() }}><MoreVertical className="h-5 w-5" aria-hidden="true" /></button>
 }
 
+/** Beside Approve on a narrow phone only the icon fits; the word is its name and tooltip. */
+function HandBackButton({ action, t, busy, iconOnPhone, onPress }: { action: 'recount' | 'release'; t: Translator; busy: boolean; iconOnPhone: boolean; onPress: () => void }) {
+  const handBack = label(t, 'inventory_check_task_release', 'Hand back')
+  return <button type="button" data-task-action={action} className={SECOND_CLASS} disabled={busy} aria-label={handBack} title={handBack} onClick={event => { event.stopPropagation(); onPress() }}><Undo2 className="h-4 w-4" aria-hidden="true" /><span className={iconOnPhone ? 'hidden sm:inline' : undefined}>{handBack}</span></button>
+}
+
 /**
  * The row's controls: the one main action (Approve, or Pick up when nobody holds the task), Hand back, and "...". Approve stays on the row, greyed, for an approver who counted the task:
  * the press opens the sheet, which says why. Hand back on a task that waits sends the count back for a recount (approvers and issuers only); on any other held task it lets go of the task.
@@ -127,13 +133,11 @@ function TaskRowActions({ task, t, busy, canWork, onApprove, onPickup, onRelease
 }) {
   const blocked = task.approve_blocked === 'own_count'
   const approve = task.can_approve === true || blocked
-  const handBack = label(t, 'inventory_check_task_release', 'Hand back')
-  const back = task.can_recount === true ? { action: 'recount', press: onRecount } : task.can_release && !isWaitingForApproval(task) ? { action: 'release', press: onRelease } : null
+  const back = task.can_recount === true ? { action: 'recount' as const, press: onRecount } : task.can_release && !isWaitingForApproval(task) ? { action: 'release' as const, press: onRelease } : null
   return <span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
     {approve ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} aria-disabled={blocked ? true : undefined} onClick={event => { event.stopPropagation(); if (blocked) onMore(); else onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button>
       : task.can_pickup && canWork ? <button type="button" data-task-action="pickup" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onPickup() }}><Hand className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_pickup', 'Pick up')}</button> : null}
-    {/* Beside Approve on a narrow phone only the icon fits; the word is its name and tooltip. */}
-    {back ? <button type="button" data-task-action={back.action} className={SECOND_CLASS} disabled={busy} aria-label={handBack} title={handBack} onClick={event => { event.stopPropagation(); back.press() }}><Undo2 className="h-4 w-4" aria-hidden="true" /><span className={approve ? 'hidden sm:inline' : undefined}>{handBack}</span></button> : null}
+    {back ? <HandBackButton action={back.action} t={t} busy={busy} iconOnPhone={approve} onPress={back.press} /> : null}
     <TaskMoreButton task={task} t={t} onMore={onMore} />
   </span>
 }
@@ -141,6 +145,9 @@ function TaskRowActions({ task, t, busy, canWork, onApprove, onPickup, onRelease
 /** Whether this viewer may approve the waiting count now. */
 // A count with a stock approval is approved inside the count, where its lines are: the plain approve would leave that approval pending.
 export const countApprovable = (count: InventoryCheckSession) => countWaiting(count) && !count.approval && count.review?.can_approve === true
+
+/** Whether this viewer may hand the waiting count back; not once an approval has set stock from it. */
+export const countRecountable = ({ approval, review }: { approval?: InventoryCheckSession['approval'] | null; review?: InventoryCheckSession['review'] }) => countWaiting({ approval: approval ?? undefined, review }) && !approval?.applied && review?.can_recount === true
 
 type Entry = { kind: 'task'; task: InventoryCheckTask } | { kind: 'count'; count: InventoryCheckSession } | { kind: 'failed' }
 const closedAt = (entry: Entry) => entry.kind === 'task' ? entry.task.closed_at ?? entry.task.issued_at : entry.kind === 'count' ? entry.count.closed_at ?? entry.count.updated_at : ''
@@ -174,7 +181,7 @@ function mergedEntries(tasks: readonly InventoryCheckTask[], counts?: OutsideCou
 const RowBranch = ({ name }: { name?: string }) => name ? <span data-row-branch className="ml-auto min-w-0 max-w-[7rem] truncate pl-1 text-[11px] font-normal leading-relaxed text-gray-500 dark:text-gray-400">{name}</span> : null
 
 /** A count made outside a task: the task row's design, with "Count" in the number's place. */
-function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: InventoryCheckSession; t: Translator; busy: boolean; branch?: string; onOpen: () => void; onApprove: () => void }) {
+function CountRow({ count, t, busy, branch, onOpen, onApprove, onRecount }: { count: InventoryCheckSession; t: Translator; busy: boolean; branch?: string; onOpen: () => void; onApprove: () => void; onRecount: () => void }) {
   const waiting = countWaiting(count)
   const word = label(t, 'inventory_check_count', 'Count')
   const name = [word, fmtDate(count.started_at)].join(' · ')
@@ -193,6 +200,7 @@ function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: Invent
       </button>
       <span className="shrink-0 xl:order-last xl:flex xl:w-60 xl:justify-end"><span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
         {countApprovable(count) ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button> : null}
+        {countRecountable(count) ? <HandBackButton action="recount" t={t} busy={busy} iconOnPhone={countApprovable(count)} onPress={onRecount} /> : null}
         <button type="button" data-task-action="more" className={MORE_CLASS} aria-label={more} title={more} onClick={event => { event.stopPropagation(); onOpen() }}><MoreVertical className="h-5 w-5" aria-hidden="true" /></button>
       </span></span>
       <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-relaxed text-gray-600 xl:contents xl:text-xs dark:text-gray-300">
@@ -206,7 +214,7 @@ function CountRow({ count, t, busy, branch, onOpen, onApprove }: { count: Invent
   </li>
 }
 
-export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onRelease, onRecount, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, states = '', branchName, countBranch }: {
+export default function InventoryCheckTasksList({ board, t, canWork, busy, onPickup, onApprove, onRelease, onRecount, onDetails, deviceCounts, counts, onCountOpen, onCountApprove, onCountRecount, states = '', branchName, countBranch }: {
   /** The chosen list states, a comma list ('' is All). */
   states?: string
   /** Given when several branches are shown: the name of each row's branch. */
@@ -231,6 +239,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
   counts?: OutsideCounts | null
   onCountOpen?: (count: InventoryCheckSession) => void
   onCountApprove?: (count: InventoryCheckSession) => void
+  onCountRecount?: (count: InventoryCheckSession) => void
 }) {
   const entries = listEntries(board.items, counts, states)
   if (!entries.length) {
@@ -243,7 +252,7 @@ export default function InventoryCheckTasksList({ board, t, canWork, busy, onPic
   return <ul className="min-w-0 space-y-2" aria-label={label(t, 'inventory_check_tasks', 'Tasks')} data-inventory-check-tasks>
     {entries.map(entry => {
       if (entry.kind === 'failed') return <li key="counts-failed" data-counts-failed className="min-w-0 py-1"><TasksReadError text={label(t, 'inventory_check_counts_load_failed', 'Counts not loaded. Try again.')} retry={label(t, 'retry', 'Retry')} onRetry={() => counts?.retry()} /></li>
-      if (entry.kind === 'count') return <CountRow key={`count-${entry.count.id}`} count={entry.count} t={t} busy={busy} branch={countBranch?.(entry.count)} onOpen={() => onCountOpen?.(entry.count)} onApprove={() => onCountApprove?.(entry.count)} />
+      if (entry.kind === 'count') return <CountRow key={`count-${entry.count.id}`} count={entry.count} t={t} busy={busy} branch={countBranch?.(entry.count)} onOpen={() => onCountOpen?.(entry.count)} onApprove={() => onCountApprove?.(entry.count)} onRecount={() => onCountRecount?.(entry.count)} />
       const task = entry.task
       const name = taskName(t, task)
       const number = taskNumberText(task)

@@ -2,6 +2,7 @@ import Sentences from '../shared/Sentences.tsx'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left.js'
 import Check from 'lucide-react/dist/esm/icons/check.js'
+import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import ClipboardPlus from 'lucide-react/dist/esm/icons/clipboard-plus.js'
 import Eye from 'lucide-react/dist/esm/icons/eye.js'
 import History from 'lucide-react/dist/esm/icons/history.js'
@@ -48,7 +49,7 @@ import InventoryCheckCountDetailsSheet from './InventoryCheckCountDetails.tsx'
 import BranchPick from '../shared/BranchPick.tsx'
 import { isMultiActive, parseMultiValues, toggleMultiValue } from '../../utils/multiSelect.ts'
 import { useInventoryCheckOutsideCounts } from './useInventoryCheckOutsideCounts.ts'
-import InventoryCheckTasksList, { TaskMoreButton, TaskNumber, TaskPicker, TasksHeader, TasksReadError, TaskStateChip } from './InventoryCheckTasksList.tsx'
+import InventoryCheckTasksList, { countRecountable, TaskMoreButton, TaskNumber, TaskPicker, TasksHeader, TasksReadError, TaskStateChip } from './InventoryCheckTasksList.tsx'
 import { inventoryCheckTasksOff, useInventoryCheckTasks } from './useInventoryCheckTasks.ts'
 import { filterScopeText, openTasksLimitText, progressOrAllText, taskSubmitOutcome, taskRefusalSentence, taskReview, taskScopeOf } from './inventoryCheckTaskText.ts'
 import { countDraftBaseKey, judgeRestored, keepsMovedMark, markStockMoved, movedAwaitingConfirmation, parseCountDraft, serializeCountDraft, type CountDraftEntry } from './inventoryCheckCountDrafts.ts'
@@ -1507,6 +1508,18 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
     const outcome = await tasks.recount(task, () => askRecount({ name: message ?? '', items: items ?? [], moved: moved() }))
     if (current() && (outcome.kind === 'refused' || outcome.kind === 'unknown')) toastOrError(outcome)
   }
+  /** The same for a count made without a task: it becomes a task of the person who counted. */
+  async function recountCount(target: InventoryCheckSession) {
+    if (!current()) return
+    setWriteError('')
+    const branchName = branchNameOf(target.branch_id) ?? target.branch_name ?? null
+    const progress = target.progress
+    const items = [...(progress ? [{ label: tr('inventory_check_counted', 'Counted'), value: `${progress.done + progress.issue}/${progress.total}` }] : []), { label: tr('branch', 'Branch'), value: branchName || '—' }]
+    const moved = () => access.fields.stock ? readInventoryCheckSessionUnits(target.id).then(answer => movedProducts(answer.units ?? []), () => 0) : Promise.resolve(0)
+    const outcome = await tasks.recountCount(target.id, () => askRecount({ name: `${tr('inventory_check_count', 'Count')} · ${sessionDisplayName(target, branchName)}`, items, moved: moved() }))
+    if (current() && outcome.kind !== 'cancelled') reloadAll()
+    if (current() && (outcome.kind === 'refused' || outcome.kind === 'unknown')) toastOrError(outcome)
+  }
   async function closeTask(task: InventoryCheckTask) {
     if (!current()) return
     setWriteError('')
@@ -1754,11 +1767,13 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
             onApprove={choices => { void decideApproval('approve', undefined, choices) }} onReject={() => { void decideApproval('reject') }} onClose={() => { void decideApproval('close') }}
             onAccept={(productId, choices) => { void decideApproval('approve', [productId], choices) }} onModify={(productId, figures) => decideLine({ productId, action: 'modify', ...figures })}
             onRejectLine={productId => { void decideLine({ productId, action: 'reject' }) }} onReopen={productId => { void decideLine({ productId, action: 'reopen' }) }} /></Suspense> : null}
-        {sessionId && fresh && !approval && session?.review && !session.review.task_open
+        {sessionId && fresh && session?.review && !session.review.task_open && (!approval || countRecountable({ approval, review: session.review }))
           ? <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs" data-count-approval={session.review.state}>
-            <ApprovalChip status={session.review.state === 'waiting' ? 'pending' : 'approved'} t={t} />
-            {session.review.state === 'waiting' && session.review.can_approve
-              ? <button type="button" className="btn-primary inline-flex min-h-10 items-center gap-1 px-3 text-xs" disabled={busy || tasks.busy || !canWriteToServer} onClick={() => { void approveCount(session) }}><Check className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_task_approve', 'Approve')}</button> : null}
+            {approval ? null : <ApprovalChip status={session.review.state === 'waiting' ? 'pending' : 'approved'} t={t} />}
+            {!approval && session.review.state === 'waiting' && session.review.can_approve
+              ? <button type="button" className="btn-primary inline-flex min-h-11 items-center gap-1 px-3 text-xs lg:min-h-10" disabled={busy || tasks.busy || !canWriteToServer} onClick={() => { void approveCount(session) }}><Check className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_task_approve', 'Approve')}</button> : null}
+            {countRecountable({ approval, review: session.review })
+              ? <button type="button" data-task-action="recount" className="btn-secondary inline-flex min-h-11 items-center gap-1 px-3 text-xs lg:min-h-10" disabled={busy || tasks.busy || !canWriteToServer} onClick={() => { void recountCount(session) }}><Undo2 className="h-4 w-4" aria-hidden="true" />{tr('inventory_check_task_release', 'Hand back')}</button> : null}
           </div> : null}
         {!taskBoard && !fresh && !error && !sessionError ? <ListSkeleton loadingText={t('loading')} /> : null}
         {taskBoard ? (!boardWord ? !branches.length ?(taskBranchesFailed ? <TasksReadError text={tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')} retry={t('retry')} onRetry={() => { setTaskBranchesFailed(false); setTaskBranchesTry(value => value + 1) }} />
@@ -1769,7 +1784,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         </div>
           : tasks.board ? <><InventoryCheckTasksList board={tasks.board} t={t} deviceCounts={draftCountOfTask} canWork={access.canWorkTasks} busy={tasks.busy}
             onPickup={task => { void pickupTask(task) }} onApprove={task => { void approveTask(task) }} onRelease={task => { void releaseTask(task) }} onRecount={task => { void recountTask(task) }} onDetails={task => openSheet('task', task.id)}
-            states={taskStates} branchName={severalBoards ? id => branches.find(branch => branch.id === id)?.name : undefined} countBranch={countBranchName} counts={outside}onCountOpen={count => openSheet('count', count.id)} onCountApprove={count => { void approveCount(count) }} />{!taskStates || isMultiActive(taskStates, 'closed') ? <InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /> : null}</>
+            states={taskStates} branchName={severalBoards ? id => branches.find(branch => branch.id === id)?.name : undefined} countBranch={countBranchName} counts={outside}onCountOpen={count => openSheet('count', count.id)} onCountApprove={count => { void approveCount(count) }} onCountRecount={count => { void recountCount(count) }} />{!taskStates || isMultiActive(taskStates, 'closed') ? <InventoryCheckTasksPager board={{ closed: closedPages }} t={t} onPage={tasks.setClosedPage} /> : null}</>
             : tasks.failed || tasks.off || tasks.refusal ? null : <ListSkeleton loadingText={t('loading')} />)
           : section === 'sessions' ? (fresh && sessions?.items.length ? <InventoryCheckSessionsList items={sessions.items} t={t} onOpen={item => {
             // A pickup holds no items: its row opens the task it is for, never a session sheet.
@@ -1810,7 +1825,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
           onPickup={() => { leaveSheet(); void pickupTask(sheetTask) }} onRelease={() => { leaveSheet(); void releaseTask(sheetTask) }} onRecount={task => { leaveSheet(); void recountTask(task) }} onCountHistory={id => { leaveSheet(); setHistoryTarget(id); setHistoryPage(1) }} onCloseTask={() => { leaveSheet(); void closeTask(sheetTask) }} /> : null}
         {sheetCount ? <InventoryCheckCountDetailsSheet key={sheetCount.id} count={sheetCount} t={t} compact={compact} busy={tasks.busy || controlsLocked} onClose={() => setCountId('')}
           onOpen={() => { leaveSheet(); setSection('products'); onSelect({ branchId: String(sheetCount.branch_id), sessionId: sheetCount.id, creatorName: sheetCount.creator_name ?? null, fromTasks: true }) }}
-          onApprove={() => { leaveSheet(); void approveCount(sheetCount) }} onHistory={() => { leaveSheet(); setHistoryTarget(sheetCount.id); setHistoryPage(1) }} /> : null}
+          onApprove={() => { leaveSheet(); void approveCount(sheetCount) }} onRecount={() => { leaveSheet(); void recountCount(sheetCount) }} onHistory={() => { leaveSheet(); setHistoryTarget(sheetCount.id); setHistoryPage(1) }} /> : null}
         {confirmDialog}
         {setCausesDialog}
         {recountDialog}

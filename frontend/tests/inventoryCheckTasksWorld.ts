@@ -183,6 +183,14 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         mark(id, { approval_state: null, done: 0, can_approve: false, can_recount: false })
         return { item: { id } }
       },
+      recountInventoryCheckCount: async (_scope: unknown, sessionId: string, requestId: string, reason: string) => {
+        record('recount-count', { sessionId, requestId, reason }); fail('recount-count')
+        // The Worker's answer: the count leaves the list and an open task of the counter stands for it.
+        world.outside.active = world.outside.active.filter(count => count.id !== sessionId)
+        world.board.unshift(task('back', { task_no: 9, picked_up_by: 'dara', can_pickup: false, can_release: true, reopened: { at: '2027-01-01T02:00:00.000Z', reason: 'recount', note: reason } } as never))
+        return { item: { id: 'back' } }
+      },
+      readInventoryCheckSessionUnits: async (id: string) => { record('units', { id }); return { units: (world.details.get(id)?.stock_differences ?? []) } },
       releaseInventoryCheckTask: async (_scope: unknown, id: string, requestId: string) => {
         record('release', { id, requestId }); fail('release')
         mark(id, { picked_up_by: null, mine: false, can_pickup: true, can_release: false })
