@@ -10,6 +10,7 @@ import { formatUsd4 } from '../src/utils/reportMoney.ts'
 import { canViewAcquisitionCosts } from '../src/utils/acquisitionCostAccess.ts'
 // The REAL words and figures of the losses; only the switch itself is a property of the test.
 import { lossCard, lossFiguresOf, lossLabels } from '../src/utils/lossView.ts'
+import { READ_BUDGET_EVENT, pausedUntilOf } from '../src/api/readBudgetShed.ts'
 
 const source = readFileSync(new URL('../src/components/sales/Sales.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const lifecycleStart = source.indexOf('  type SalesStripPayload =')
@@ -27,7 +28,10 @@ function render(hooks: any, props: any, api: any, helpers: any) {
   const { useState, useRef, useMemo, useCallback, useEffect } = hooks
   const { stripRange, isActive, user, canViewSales, canViewFees, getPermissionTier } = props
   const { getSalesStatsStrip, getFeesReport } = api
-  const { beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, buildEquation, revenueTerms, profitTerms, formatUsd4, canViewAcquisitionCosts, lossCard, lossFiguresOf, lossLabels } = helpers
+  const { beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, buildEquation, revenueTerms, profitTerms, formatUsd4, canViewAcquisitionCosts, lossCard, lossFiguresOf, lossLabels, READ_BUDGET_EVENT, pausedUntilOf } = helpers
+  // The header totals are another read, not part of this slice: nothing of theirs is paused here.
+  const currentSalesStatsRead = null as { pausedUntil?: string } | null
+  const loadSalesStats = async () => {}
   const useIncludeLosses = () => props.includeLosses === true
   const settings = props.settings
   const withLoaderTimeout = (load: () => unknown) => load()
@@ -98,7 +102,7 @@ function harness() {
   const enqueue = (queue: Pending[], params: Record<string, unknown>) => new Promise((resolve, reject) => queue.push({ params, resolve, reject }))
   const api = { getSalesStatsStrip: (params: Record<string, unknown>) => enqueue(requests.sales, params), getFeesReport: (params: Record<string, unknown>) => enqueue(requests.fees, params) }
   let view: View
-  const render = () => { cursor = 0; dirty = false; view = run(hooks, props, api, { beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, buildEquation, revenueTerms, profitTerms, formatUsd4, canViewAcquisitionCosts, lossCard, lossFiguresOf, lossLabels }); return view }
+  const render = () => { cursor = 0; dirty = false; view = run(hooks, props, api, { beginTrackedRequest, invalidateTrackedRequest, isTrackedRequestCurrent, buildEquation, revenueTerms, profitTerms, formatUsd4, canViewAcquisitionCosts, lossCard, lossFiguresOf, lossLabels, READ_BUDGET_EVENT, pausedUntilOf }); return view }
   const commit = () => {
     for (const [index, effect] of effects) { slots[index].cleanup?.(); slots[index].cleanup = effect() || undefined }
     effects.clear()
@@ -289,7 +293,8 @@ await test('availability and touch-safe retry use bilingual local fallbacks with
   }
   assert.doesNotMatch(source, /sales_strip_(?:period_scope|choose_range)/, 'the compact strip must not repeat range instructions already expressed by its controls')
   assert.match(source, /role="status" aria-live="polite"/)
-  assert.match(source, /stripStatus === 'error' \? \([\s\S]{0,200}min-h-\[44px\][\s\S]{0,120}onClick=\{\(\) => \{ void loadStatsStrip\(\)/)
+  // A paused read is not retried by hand: it is read again when the pause ends.
+  assert.match(source, /stripStatus === 'error' && !stripPausedUntil \? \([\s\S]{0,200}min-h-\[44px\][\s\S]{0,120}onClick=\{\(\) => \{ void loadStatsStrip\(\)/)
   assert.match(source, /loading=\{stripLoading\}/)
   assert.match(lifecycle, /withLoaderTimeout\(/, 'a stalled request must reach the retryable error state')
 })
