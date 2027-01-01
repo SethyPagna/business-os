@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supplierDisplay } from '../../utils/supplierDisplay.ts'
 import { useApp } from '../../AppContext'
-import { canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
+import { canEditAcquisitionCosts, canViewAcquisitionCosts } from '../../utils/acquisitionCostAccess.ts'
 import { canViewSupplier } from '../../utils/supplierAccess.ts'
 import { getStockLedger, getStockLedgerMovementBalance } from '../../api/productReadTransport.ts'
 import { StockLedgerPager, walkLedgerForExport } from './stockLedgerPaging.ts'
@@ -18,6 +18,8 @@ import StockRefusalLine from '../shared/StockRefusalLine.tsx'
 // The one Stock Session float, opened by the header Adjust and by resuming a
 // failed attempt; lazy so it loads only when opened.
 const FastStockInModal = lazy(() => import('../inventory/FastStockInModal'))
+// The same window Returns > Supplier Returns opens.
+const NewSupplierReturnModal = lazy(() => import('../returns/NewSupplierReturnModal'))
 import type { StockMode } from '../inventory/FastStockInModal'
 // The shared range step in front of an export -- defaults to this section's
 // own Start → End range (user, Aug 31: "do the date range for all the
@@ -267,9 +269,15 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
     notify: (message: string, type?: string) => void
     user?: { id?: string | number; username?: string } | null
     navigateTo?: (page: string, anchor?: string) => void
+    fmtUSD: (value: unknown) => string
+    fmtKHR: (value: unknown) => string
   }
   const canAdjust = app.can('inventory', 'adjust')
   const canViewCosts = canViewAcquisitionCosts(app.user)
+  // Return to supplier, offered here as on the Returns page, to the same people (owner, 1 Jan 2027): POST /api/returns/supplier
+  // asks for returns:add and the cost rights.
+  const canReturnToSupplier = app.can('returns', 'add') && canViewCosts && canEditAcquisitionCosts(app.user)
+  const [supplierReturnOpen, setSupplierReturnOpen] = useState(false)
   const [view, setView] = useState<LedgerView>('all')
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
@@ -341,7 +349,7 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
   const pagerRef = useRef<StockLedgerPager<LedgerRow> | null>(null)
   if (!pagerRef.current) pagerRef.current = new StockLedgerPager<LedgerRow>(getStockLedger)
   const lastPageRef = useRef(1)
-  const stockWorkflowOpen = fastStockInOpen
+  const stockWorkflowOpen = fastStockInOpen || supplierReturnOpen
   // The scanner gun fills the ledger search the camera and the keyboard fill
   // (setSearch). While the Stock Session is open it is a dialog above this
   // section and takes the scans itself.
@@ -1188,6 +1196,14 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
             mobileIconOnly
           />
         ) : null}
+        {/* The icon alone on a phone, so the row does not break. */}
+        {canReturnToSupplier ? (
+          <button type="button" data-ledger-supplier-return onClick={() => setSupplierReturnOpen(true)} aria-label={tr(t, 'return_to_supplier', 'Return to Supplier')} title={tr(t, 'return_to_supplier', 'Return to Supplier')}
+            className="btn-secondary inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 py-0 text-xs">
+            <Undo2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">{tr(t, 'return_to_supplier', 'Return to Supplier')}</span>
+          </button>
+        ) : null}
       </div>
       </div>
 
@@ -1577,6 +1593,18 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
             t={t}
             onClose={() => setExportRange(null)}
             onExport={runLedgerExport}
+          />
+        </Suspense>
+      ) : null}
+
+      {supplierReturnOpen && canReturnToSupplier ? (
+        <Suspense fallback={null}>
+          <NewSupplierReturnModal
+            onClose={() => setSupplierReturnOpen(false)}
+            onSuccess={() => { void load({ fresh: true }) }}
+            notify={(message: string, kind?: string) => app.notify(message, kind)}
+            fmtUSD={app.fmtUSD}
+            fmtKHR={app.fmtKHR}
           />
         </Suspense>
       ) : null}

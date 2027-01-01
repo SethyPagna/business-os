@@ -217,7 +217,7 @@ const clock = (start = 1_000_000) => { let t = start; return { now: () => t, tic
   assert.match(section, /new StockLedgerPager<LedgerRow>\(getStockLedger\)/, 'the list pages through the pager')
   assert.match(section, /pager\.load\(scope, page, PAGE_SIZE, options\)/)
   assert.match(section, /if \(movedForward\) void pager\.prefetch\(scope, page\)/, 'read-ahead starts after a step forward, not on open')
-  assert.equal((section.match(/void load\(\{ fresh: true \}\)/g) || []).length, 4, 'a revert, a reason edit, a stock-in and Retry read fresh')
+  assert.equal((section.match(/void load\(\{ fresh: true \}\)/g) || []).length, 5, 'a revert, a reason edit, a stock-in, a return to supplier and Retry read fresh')
   assert.equal((section.match(/void load\(\)/g) || []).length, 1, 'only the effect reads with the memory')
   assert.match(section, /walkLedgerForExport<LedgerRow>\(getStockLedger,/, 'the export walks through the shared walker')
   assert.doesNotMatch(section, /const pageSize = 1000/, 'no export page size literal left in the screen (the server decides)')
