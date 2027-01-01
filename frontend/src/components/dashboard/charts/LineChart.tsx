@@ -9,8 +9,10 @@ interface LineDefinition {
   key: string
   label?: string
   color?: string
-  /** SVG dash pattern: a sum is drawn dashed over the lines it is made of. */
+  /** SVG dash pattern. */
   dash?: string
+  /** Figures of a point said under this line in its hint, never drawn. */
+  parts?: Array<{ key: string; label: string }>
 }
 
 interface LineChartProps {
@@ -164,9 +166,14 @@ export default function LineChart({ data, lines }: LineChartProps) {
         >
           <div className="mb-1 font-bold">{String(tooltip.data.period_label || tooltip.data.period || '')}</div>
           {safeLines.map((line, index) => (
-            <div key={line.key} className="flex items-center gap-1.5">
-              <div className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ background: line.color || CHART_COLORS[index] }} />
-              <span className="font-medium">{line.label || line.key}: {fmtShort(Number(tooltip.data[line.key]) || 0)}</span>
+            <div key={line.key}>
+              <div className="flex items-center gap-1.5">
+                <div className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ background: line.color || CHART_COLORS[index] }} />
+                <span className="font-medium">{line.label || line.key}: {fmtShort(Number(tooltip.data[line.key]) || 0)}</span>
+              </div>
+              {line.parts?.filter((part) => Number(tooltip.data[part.key])).map((part) => (
+                <div key={part.key} data-chart-hint-part={part.key} className="pl-4 text-xs text-gray-300">{part.label}: {fmtShort(Number(tooltip.data[part.key]))}</div>
+              ))}
             </div>
           ))}
         </div>

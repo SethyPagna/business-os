@@ -19,7 +19,7 @@ Object.assign(globalThis, { window: Object.assign(target, { localStorage: { getI
 
 async function load() {
   const out = await build({
-    stdin: { contents: "export * from './utils/lossView.ts'\nexport { default as Switch } from './components/shared/IncludeLossesSwitch.tsx'\nexport { buildIncomeStatement, normalizeTotals, sumTotals } from './components/sales/reports/reportModel.ts'\nexport { shiftFigureRows } from './components/shifts/shiftReportModel.ts'", resolveDir: src.pathname.replace(/^\/([A-Za-z]:)/, '$1'), loader: 'ts' },
+    stdin: { contents: "export * from './utils/lossView.ts'\nexport { default as Switch } from './components/shared/IncludeLossesSwitch.tsx'\nexport { buildIncomeStatement, normalizeTotals, sumTotals } from './components/sales/reports/reportModel.ts'\nexport { shiftFigureRows } from './components/shifts/shiftReportModel.ts'\nexport { chartPeriods } from './components/dashboard/chartPeriods.ts'",resolveDir: src.pathname.replace(/^\/([A-Za-z]:)/, '$1'), loader: 'ts' },
     bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', external: ['react', 'react/jsx-runtime', 'react-dom'], logLevel: 'silent', define: { 'import.meta.env': '{}' },
   })
   const file = new URL(`./.include-losses-${process.pid}-${Math.random().toString(36).slice(2)}.mjs`, import.meta.url)
@@ -62,11 +62,41 @@ assert.equal(lib.chartRowsWithLosses(sold, undefined, true), sold, 'without the 
 const words = { revenue: 'Revenue', cogs: 'COGS', profit: 'Profit' }
 const lines = (rows: unknown, include: boolean, language = 'en') => lib.profitChartLines(rows, include, words, tr(language)).map((line: { key: string; label: string }) => `${line.key}: ${line.label}`)
 assert.deepEqual(lines(sold, true), ['revenue_usd: Revenue', 'cost_usd: COGS', 'profit_usd: Profit'], 'no loss figures: the graph of today')
-const always = ['removal_loss_broken_usd: Broken', 'removal_loss_lost_usd: Lost', 'removal_loss_usd: Losses (stock removed)']
+// Owner, 1 Jan 2027: one dashed red line of losses in both money graphs; Broken and Lost are said in the hint of a point, not drawn.
+const always = ['removal_loss_usd: Losses (stock removed)']
 assert.deepEqual(lines(lib.chartRowsWithLosses(sold, periods, false), false), ['shown_revenue_usd: Revenue', 'cost_usd: COGS', 'shown_profit_usd: Profit', ...always])
 assert.deepEqual(lines(lib.chartRowsWithLosses(sold, periods, true), true), ['shown_revenue_usd: Revenue incl. losses', 'cost_usd: COGS', 'shown_profit_usd: Profit incl. losses', ...always])
-assert.ok(lines(lib.chartRowsWithLosses(sold, [loss('2026-12-03', 1, 1, 2)], false), false).includes('removal_loss_unsorted_usd: Loss, not sorted'))
-assert.equal(new Set(lib.profitChartLines(lib.chartRowsWithLosses(sold, [loss('2026-12-03', 1, 1, 2)], false), false, words, tr('en')).map((line: { color: string }) => line.color)).size, 7, 'every line has its own colour')
+type Line = { key: string; color: string; label: string; dash?: string; parts?: Array<{ key: string; label: string }> }
+const graphs = (rows: unknown, include = false, language = 'en'): Line[][] => [lib.revenueChartLines(rows, include, { gross: 'Gross Sales', refunds: 'Refunds', net: 'Net Revenue' }, tr(language)), lib.profitChartLines(rows, include, words, tr(language))]
+for (const include of [false, true]) {
+  const both = graphs(lib.chartRowsWithLosses(sold, periods, include), include)
+  for (const graph of both) {
+    const loss_ = graph.filter((line) => line.key.startsWith('removal_loss'))
+    assert.deepEqual(loss_.map((line) => [line.key, line.color, line.dash]), [['removal_loss_usd', '#dc2626', '6 4']], 'one dashed red line')
+    assert.deepEqual(loss_[0].parts?.map((part) => part.label), ['Broken', 'Lost'], 'its groups are in the hint')
+    assert.equal(new Set(graph.map((line) => line.color)).size, graph.length, 'every line has its own colour')
+  }
+  assert.equal(both[0].length, 4)
+}
+assert.deepEqual(graphs(lib.chartRowsWithLosses(sold, [loss('2026-12-03', 1, 1, 2)], false))[0].at(-1)!.parts!.map((part) => part.label), ['Broken', 'Lost', 'Loss, not sorted'])
+assert.ok(graphs(sold).every((graph) => !graph.some((line) => line.key.startsWith('removal_loss'))), 'no loss figures, no line')
+assert.equal(graphs(lib.chartRowsWithLosses(sold, periods, false), false, 'km')[0].at(-1)!.label, packs.km.rpt_removal_loss)
+
+// The line adds up to the card: a day with a loss and no sale is there, by day and when a long range is drawn by week.
+const days = Array.from({ length: 600 }, (_, index) => new Date(Date.UTC(2026, 0, 1 + index)).toISOString().slice(0, 10))
+const dayLosses = days.filter((_, index) => index % 3 === 0).map((day, index) => loss(day, (index % 7) + 0.25, index % 5))
+const daySales = days.filter((_, index) => index % 4 === 1).map((day) => ({ period: day, revenue_usd: 10, profit_usd: 4, cost_usd: 6, count: 1 }))
+const cardSum = dayLosses.reduce((sum, row) => sum + row.removal_loss_usd, 0)
+const drawnRows = lib.chartRowsWithLosses(daySales, dayLosses, false)
+assert.ok(dayLosses.some((row) => !daySales.some((sale) => sale.period === row.period) && drawnRows.some((point: { period: string; removal_loss_usd: number }) => point.period === row.period && point.removal_loss_usd === row.removal_loss_usd)), 'a loss with no sale is a point of its own')
+const weeks = lib.chartPeriods(drawnRows)
+assert.ok(weeks.length < drawnRows.length, 'the long range is drawn by week')
+for (const points of [drawnRows, weeks]) assert.equal(points.reduce((sum: number, point: { removal_loss_usd?: number }) => sum + (point.removal_loss_usd ?? 0), 0), cardSum)
+assert.equal(lib.lossFiguresOf({ removal_loss_usd: cardSum }).usd, cardSum)
+// Screen, legend and export draw the same lists.
+const dashboard = read('components/dashboard/Dashboard.tsx')
+assert.equal(dashboard.match(/<(LineChart data=\{chartRenderData\}|ChartLegend) lines=\{(revenueLines|profitLines)\}/g)?.length, 4)
+assert.match(read('components/dashboard/dashboardExport.ts'), /lines: ctx\.revenueLines,[\s\S]*lines: ctx\.profitLines,/)
 
 // The revenue graph: an older server sends no losses per day, so revenue is drawn as sold under its own name, never a flat 0.
 const revenueLine = (rows: unknown, include: boolean) => { const line = lib.revenueChartLine(rows, include, 'Revenue', tr('en')); return `${line.key}: ${line.label}` }

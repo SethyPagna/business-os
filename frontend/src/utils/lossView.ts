@@ -174,9 +174,33 @@ export function revenueChartLine(rows: LossChartFields[], include: boolean, labe
   return { key: taken ? 'shown_revenue_usd' : 'revenue_usd', color: '#2563eb', label: taken ? lossLabels(tr).revenue : label }
 }
 
-export interface LossChartLine { key: string; color: string; label: string; dash?: string }
+/** `parts`: figures of a point that are said in its hint only, never drawn. */
+export interface LossChartLine { key: string; color: string; label: string; dash?: string; parts?: Array<{ key: string; label: string }> }
 
-/** The lines of the profit graph, for the screen, its legend and the export. Broken, Lost and their sum are drawn with the switch off or on. */
+/** The one line of losses, drawn in both money graphs with the switch off or on: the sum of the Losses card, its groups in the hint of a point. */
+function lossLines(rows: LossChartFields[], tr: Translate): LossChartLine[] {
+  if (!rows.some((row) => typeof row.removal_loss_usd === 'number')) return []
+  const label = lossLabels(tr)
+  return [{ key: 'removal_loss_usd', color: '#dc2626', label: label.losses, dash: '6 4', parts: [
+    { key: 'removal_loss_broken_usd', label: label.broken },
+    { key: 'removal_loss_lost_usd', label: label.lost },
+    ...(rows.some((row) => row.removal_loss_unsorted_usd) ? [{ key: 'removal_loss_unsorted_usd', label: label.unsorted }] : []),
+  ] }]
+}
+
+/** The lines of the revenue graph, for the screen, its legend and the export. */
+export function revenueChartLines(
+  rows: LossChartFields[], include: boolean, labels: { gross: string; refunds: string; net: string }, tr: Translate,
+): LossChartLine[] {
+  return [
+    { key: 'gross_sales_usd', color: '#0891b2', label: labels.gross },
+    { key: 'refund_usd', color: '#f97316', label: labels.refunds },
+    revenueChartLine(rows, include, labels.net, tr),
+    ...lossLines(rows, tr),
+  ]
+}
+
+/** The lines of the profit graph, for the screen, its legend and the export. */
 export function profitChartLines(
   rows: LossChartFields[], include: boolean, labels: { revenue: string; cogs: string; profit: string }, tr: Translate,
 ): LossChartLine[] {
@@ -185,11 +209,6 @@ export function profitChartLines(
     { key: seesLosses ? 'shown_revenue_usd' : 'revenue_usd', color: '#2563eb', label: taken ? label.revenue : labels.revenue },
     { key: 'cost_usd', color: '#64748b', label: labels.cogs },
     { key: seesLosses ? 'shown_profit_usd' : 'profit_usd', color: '#16a34a', label: taken ? label.profit : labels.profit },
-    ...(seesLosses ? [
-      { key: 'removal_loss_broken_usd', color: '#d97706', label: label.broken },
-      { key: 'removal_loss_lost_usd', color: '#7c3aed', label: label.lost },
-      ...(rows.some((row) => row.removal_loss_unsorted_usd) ? [{ key: 'removal_loss_unsorted_usd', color: '#be185d', label: label.unsorted }] : []),
-      { key: 'removal_loss_usd', color: '#dc2626', label: label.losses, dash: '6 4' },
-    ] : []),
+    ...lossLines(rows, tr),
   ]
 }
