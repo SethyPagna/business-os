@@ -579,19 +579,20 @@ async function renamedFromCash(env: Env, setting: PaymentMethodSettingSnapshot, 
   const kinds = parsePaymentMethodKinds(setting.kindsRaw)
   if (kinds[paymentMethodKey(from)] || renameKeepsDrawerKind(setting, from, to) || !isCashPaymentMethod(to, kinds)) return false
   const rows = await getDb(env).prepare("SELECT details FROM audit_logs WHERE entity='payment_method' AND action='replace' ORDER BY id DESC").all<{ details: string }>()
-  let name = paymentMethodKey(from)
+  // Back to the oldest name, which says what the method was; a rename that noted the kind settles it sooner.
+  let name = paymentMethodKey(from), renamed = false
   for (const row of rows) {
-    let rename: { from?: unknown; to?: unknown; configuredBefore?: unknown }
+    let rename: { from?: unknown; to?: unknown; kind?: unknown; configuredBefore?: unknown }
     try { rename = JSON.parse(row.details) || {} } catch { continue }
     const given = paymentMethodKey(rename.to) === name
     if (given === (paymentMethodKey(rename.from) === name)) continue
-    // Given away since: what has this name now was added later.
-    if (!given) return false
-    if (!Array.isArray(rename.configuredBefore) || rename.configuredBefore.some((method) => paymentMethodKey(method) === name)) return false
-    if (isCashPaymentMethod(rename.from)) return true
+    if (given && rename.kind) return rename.kind === 'cash'
+    // Given away since, or in the list already: the method began under this name.
+    if (!given || !Array.isArray(rename.configuredBefore) || rename.configuredBefore.some((method) => paymentMethodKey(method) === name)) break
     name = paymentMethodKey(rename.from)
+    renamed = true
   }
-  return false
+  return renamed && isCashPaymentMethod(name)
 }
 
 /**
@@ -928,6 +929,7 @@ app.post('/payment-methods/replace', async (c) => {
     from,
     to,
     scope,
+    kind: resolvePaymentMethodKind(to, parsePaymentMethodKinds(nextKinds ?? setting.kindsRaw)),
     configuredBefore: setting.methods,
     configuredAfter: next,
   }

@@ -80,7 +80,7 @@ async function suite(sourceEdits) {
       log('without past records the name decides, a stored kind goes along')
     })
     // Before kinds were stored: 25.00 cash, Cash renamed to Till (so Till reads as not cash), then back to Cash and 25.00 more.
-    const unpin = () => world.exec("DELETE FROM settings WHERE key='pos_payment_method_kinds'")
+    const unpin = () => world.exec("DELETE FROM settings WHERE key='pos_payment_method_kinds'; UPDATE audit_logs SET details=json_remove(details,'$.kind') WHERE entity='payment_method'")
     const sellMore = async (method) => {
       ok(await shop.sell({ items: [{ product: SERUM, quantity: 2 }], payment: [pay(method, 25)] }), 'sell')
       world.exec(`UPDATE sales SET created_at='${DAY} 02:00:00'`)
@@ -112,6 +112,22 @@ async function suite(sourceEdits) {
       assert.equal(await drawer(shift), 0)
       log('a method stored as not cash stays so under the name Cash')
     })
+    for (const noted of [true, false]) await world.run(async () => {
+      const shift = await shiftWith('Wing', false)
+      for (const [from, to] of [['Wing', 'Wing Cash'], ['Wing Cash', 'Wing']]) { ok(await rename(from, to), to); if (!noted) unpin() }
+      assert.equal((await rename('Wing', 'Cash')).json.code, 'payment_method_kind_differs', 'a name with cash in it on the way does not make Wing cash')
+      assert.equal(await drawer(shift), 0)
+      log(`Wing, for a while Wing Cash, into Cash is refused, ${noted ? 'kind noted' : 'renamed before kinds were noted'}`)
+    })
+    await world.run(async () => {
+      const shift = await shiftWith('Wing', false)
+      ok(await rename('Wing', 'Cash card'), 'not cash, whatever its name says')
+      world.exec("DELETE FROM audit_logs WHERE entity='payment_method'")
+      ok(await rename('Cash card', 'Card'), 'the kind is noted')
+      assert.equal((await rename('Card', 'Cash')).json.code, 'payment_method_kind_differs', 'the noted kind wins over the oldest name')
+      assert.equal(await drawer(shift), 0)
+      log('a noted kind wins over the oldest name')
+    })
   } finally { world.dispose() }
 }
 
@@ -122,6 +138,8 @@ async function suite(sourceEdits) {
     ['the kind does not go along', ['if (nextKinds !== null) {', 'if (false) {']],
     ['a guess is stored', ['if (!nameDecides && ', 'if (']],
     ['a method that was cash is refused', ['if (wasCash || ', 'if (']],
+    ['any cash name on the way counts', ['renamed = true;', 'renamed = true; if (isCashPaymentMethod(name)) return true;']],
+    ['the noted kind is not read', ['if (given && rename.kind)', 'if (false)']],
   ]) {
     await assert.rejects(suite({ bundle: [edit] }), { code: 'ERR_ASSERTION' }, `control: ${name}: this test must fail`)
     console.log(`PASS control: ${name}`)
