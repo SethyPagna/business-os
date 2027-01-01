@@ -508,7 +508,6 @@ const DELIBERATELY_CLIPPED: Record<string, Array<[string, Mechanism, string]>> =
   ],
   'components/pos/ProductCard.tsx': [
     ['text', 'reveal-attr', 'The B12 capped promotion badge; it now opts into the shared reveal controller, so the whole deal text is reachable by hover, click and long-press.'],
-    ["copy('Deal', 'ប្រូម៉ូសិន')", 'reveal-attr', 'A one-word badge from the pack whose title carries the promotion; the reveal opens that title on touch too.'],
   ],
   'components/pos/ProductDetailSheet.tsx': [
     ["batchesError || posCopy('Could not load received dates', 'មិនអាចផ្ទុកថ្ងៃចូលបានទេ')", 'static-label', 'A load-failure message, not a record; the retry control sits beside it.'],
