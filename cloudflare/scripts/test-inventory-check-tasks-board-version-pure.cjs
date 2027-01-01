@@ -36,6 +36,7 @@ const WRITERS = [
   { method: 'post', path: '/tasks/:id/recount', moves: true, why: 'a waiting task returns to open: its row changes state and figures' },
   { method: 'post', path: '/submissions', moves: true, why: 'a final count appears (and the waiting mark it carries)' },
   { method: 'post', path: '/sessions/:id/approve', moves: true, why: 'no task figure moves, but the Tasks page lists the counts beside the board and re-reads on its version' },
+  { method: 'post', path: '/sessions/:id/recount', moves: true, why: 'a handed back count leaves the counts and its open task appears on the board' },
   { method: 'post', path: '/sessions/:id/approval', moves: true, why: 'the decision that ends an approval changes the state the Tasks page lists for the count' },
   { method: 'post', path: '/sessions/:id/approval/lines', moves: true, why: 'the line decision that ends an approval, the same' },
   { method: 'patch', path: '/sessions/:id/items/:productId', moves: false, why: 'an observation: an open session count is not final' },
