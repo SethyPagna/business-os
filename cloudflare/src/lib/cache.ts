@@ -79,13 +79,12 @@ function noteCacheOutcome(outcome: 'hit' | 'miss'): void {
 // c.json, sends this text when that same object reaches it; a wall that builds another object on the way has it turned into text again.
 const answerTexts = new WeakMap<object, string>()
 
-export function answerTextOf(value: unknown): string | undefined {
-  return typeof value === 'object' && value !== null ? answerTexts.get(value) : undefined
+function rememberAnswerText(value: unknown, text: string): void {
+  if (typeof value === 'object' && value !== null) answerTexts.set(value, text)
 }
 
-function remembered<T>(value: T, text: string, keepText: boolean): T {
-  if (keepText && typeof value === 'object' && value !== null) answerTexts.set(value, text)
-  return value
+export function answerTextOf(value: unknown): string | undefined {
+  return typeof value === 'object' && value !== null ? answerTexts.get(value) : undefined
 }
 
 // cachedJsonResponse: for HIGH-CARDINALITY data keyed by request parameters
@@ -132,7 +131,9 @@ export async function cachedJsonResponse<T>(
     noteCacheOutcome('hit')
     if (!keepText) return cached.json<T>()
     const text = await cached.text()
-    return remembered(JSON.parse(text) as T, text, true)
+    const value = JSON.parse(text) as T
+    rememberAnswerText(value, text)
+    return value
   }
 
   noteCacheOutcome('miss')
@@ -146,7 +147,8 @@ export async function cachedJsonResponse<T>(
   // Workers requires ctx.waitUntil() to guarantee a background write
   // actually completes after the response is already sent.
   ctx.waitUntil(cache.put(cacheKey, response))
-  return remembered(value, text, keepText)
+  if (keepText) rememberAnswerText(value, text)
+  return value
 }
 
 // Namespace-versioned key builder. Call bumpVersion(kv, 'products') after any
