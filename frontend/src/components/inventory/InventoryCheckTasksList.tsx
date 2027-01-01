@@ -95,7 +95,7 @@ export function TaskPicker({ name, mine, t, className = '' }: { name: string; mi
 }
 
 const MORE_CLASS = 'inline-flex h-11 min-h-11 w-11 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 lg:h-10 lg:min-h-10 lg:w-10 dark:text-gray-300 dark:hover:bg-zinc-800'
-const MAIN_CLASS = 'btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs max-[389px]:px-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 lg:min-h-10'
+const MAIN_CLASS = 'btn-primary inline-flex min-h-11 shrink-0 items-center gap-1 px-3 text-xs max-[389px]:px-2 max-[389px]:[&>svg]:hidden aria-disabled:cursor-not-allowed aria-disabled:opacity-50 lg:min-h-10'
 const SECOND_CLASS = 'btn-secondary inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 px-3 text-xs disabled:opacity-50 lg:min-h-10'
 
 // One row, one card. `!p-0` keeps the density setting's card padding off: the row inside sets its own, or it would grow taller and move the columns from xl.
@@ -135,7 +135,7 @@ function TaskRowActions({ task, t, busy, canWork, onApprove, onPickup, onRelease
   const approve = task.can_approve === true || blocked
   const back = task.can_recount === true ? { action: 'recount' as const, press: onRecount } : task.can_release && !isWaitingForApproval(task) ? { action: 'release' as const, press: onRelease } : null
   return <span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
-    {approve ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} aria-disabled={blocked ? true : undefined} onClick={event => { event.stopPropagation(); if (blocked) onMore(); else onApprove() }}><Check className="h-4 w-4 max-[389px]:hidden" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button>
+    {approve ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} aria-disabled={blocked ? true : undefined} onClick={event => { event.stopPropagation(); if (blocked) onMore(); else onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button>
       : task.can_pickup && canWork ? <button type="button" data-task-action="pickup" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onPickup() }}><Hand className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_pickup', 'Pick up')}</button> : null}
     {back ? <HandBackButton action={back.action} t={t} busy={busy} iconOnPhone={approve} onPress={back.press} /> : null}
     <TaskMoreButton task={task} t={t} onMore={onMore} />
@@ -199,7 +199,7 @@ function CountRow({ count, t, busy, branch, onOpen, onApprove, onRecount }: { co
         <RowBranch name={branch} />
       </button>
       <span className="shrink-0 xl:order-last xl:flex xl:w-60 xl:justify-end"><span className="inline-flex shrink-0 items-center gap-0.5" data-task-actions>
-        {countApprovable(count) ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><Check className="h-4 w-4 max-[389px]:hidden" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button> : null}
+        {countApprovable(count) ? <button type="button" data-task-action="approve" className={MAIN_CLASS} disabled={busy} onClick={event => { event.stopPropagation(); onApprove() }}><Check className="h-4 w-4" aria-hidden="true" />{label(t, 'inventory_check_task_approve', 'Approve')}</button> : null}
         {countRecountable(count) ? <HandBackButton action="recount" t={t} busy={busy} iconOnPhone={countApprovable(count)} onPress={onRecount} /> : null}
         <button type="button" data-task-action="more" className={MORE_CLASS} aria-label={more} title={more} onClick={event => { event.stopPropagation(); onOpen() }}><MoreVertical className="h-5 w-5" aria-hidden="true" /></button>
       </span></span>
