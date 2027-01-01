@@ -1,7 +1,7 @@
-// Received dates of every product that name no supplier, for the Conflicts page (owner, 1 Jan 2027). A page walks
-// idx_product_batches_supplier_received (migration 0325) on from where the last one stopped, newest first, so it reads
-// about a page of rows however long the history is. Dates no longer in use are left out, as are those that name a
-// supplier in words only.
+// Received dates of every product that name no supplier, for the Conflicts page (owner, 1 Jan 2027): dates with pieces
+// left first, then those with none; in each, newest first and the ones that never had a date last. A page walks
+// idx_product_batches_supplier_received (migration 0325) on from where the last one stopped. Dates no longer in use are
+// left out, as are those that name a supplier in words only.
 import type { getDb } from './db'
 
 export interface NoSupplierDate {
@@ -23,34 +23,37 @@ const columns = `b.id, b.variant_product_id AS product_id, p.name AS product_nam
   (SELECT COALESCE(SUM(s.quantity), 0) FROM branch_batch_stock s WHERE s.batch_id = b.id) AS quantity`
 const noSupplier = `b.supplier_id IS NULL AND b.is_active = 1 AND +p.is_active = 1 AND trim(COALESCE(b.supplier_name, '')) = ''`
 const from = `FROM product_batches b INDEXED BY idx_product_batches_supplier_received CROSS JOIN products p ON p.id = b.variant_product_id`
+const piecesLeft = `EXISTS (SELECT 1 FROM branch_batch_stock h WHERE h.batch_id = b.id AND h.quantity > 0)`
 
-/** 'received_at~id' of the last row shown; the date is empty among the rows that have none. */
-export function parseNoSupplierCursor(value: unknown): { received: string | null; id: number } | null {
-  const match = /^([0-9T:.\- Z]{0,40})~(\d{1,15})$/.exec(String(value ?? ''))
-  return match ? { received: match[1] || null, id: Number(match[2]) } : null
+/** The list's four parts, in the order they are read. */
+const PARTS = [{ left: true, dated: true }, { left: true, dated: false }, { left: false, dated: true }, { left: false, dated: false }]
+
+/** 'part~received_at~id' of the last row shown; the date is empty among the rows that have none. */
+export function parseNoSupplierCursor(value: unknown): { part: number; received: string | null; id: number } | null {
+  const match = /^([0-3])~([0-9T:.\- Z]{0,40})~(\d{1,15})$/.exec(String(value ?? ''))
+  return match ? { part: Number(match[1]), received: match[2] || null, id: Number(match[3]) } : null
 }
 
 export async function listNoSupplierDates(db: ReturnType<typeof getDb>, input: { after?: unknown } = {}): Promise<{ items: NoSupplierDate[]; next: string | null }> {
   const after = parseNoSupplierCursor(input.after)
   const want = NO_SUPPLIER_PAGE_SIZE + 1
-  const rows: NoSupplierDate[] = []
-  // Dates first, newest first; then the rows that never had a date.
-  if (!after || after.received != null) {
-    rows.push(...await db.prepare(`SELECT ${columns} ${from}
-      WHERE b.received_at IS NOT NULL ${after ? 'AND (b.received_at, b.id) < (@received, @afterId)' : ''} AND ${noSupplier}
-      ORDER BY b.received_at DESC, b.id DESC LIMIT @limit`)
-      .all<NoSupplierDate>({ limit: want, ...(after ? { received: after.received, afterId: after.id } : {}) }))
+  const rows: { row: NoSupplierDate; part: number }[] = []
+  for (let part = after?.part ?? 0; part < PARTS.length && rows.length < want; part++) {
+    const { left, dated } = PARTS[part]
+    const on = after?.part === part ? after : null
+    const past = !on ? '' : dated ? 'AND (b.received_at, b.id) < (@received, @afterId)' : 'AND b.id < @afterId'
+    const found = await db.prepare(`SELECT ${columns} ${from}
+      WHERE b.received_at IS ${dated ? 'NOT NULL' : 'NULL'} ${past} AND ${noSupplier} AND ${left ? '' : 'NOT '}${piecesLeft}
+      ORDER BY ${dated ? 'b.received_at DESC, ' : ''}b.id DESC LIMIT @limit`)
+      .all<NoSupplierDate>({ limit: want - rows.length, ...(on ? { afterId: on.id, ...(dated ? { received: on.received } : {}) } : {}) })
+    rows.push(...found.map((row) => ({ row, part })))
   }
-  if (rows.length < want) {
-    const inUndated = after && after.received == null
-    rows.push(...await db.prepare(`SELECT ${columns} ${from}
-      WHERE b.received_at IS NULL ${inUndated ? 'AND b.id < @afterId' : ''} AND ${noSupplier}
-      ORDER BY b.id DESC LIMIT @limit`)
-      .all<NoSupplierDate>({ limit: want - rows.length, ...(inUndated ? { afterId: after.id } : {}) }))
+  const shown = rows.slice(0, NO_SUPPLIER_PAGE_SIZE)
+  const last = shown[shown.length - 1]
+  return {
+    items: shown.map((entry) => entry.row),
+    next: rows.length > NO_SUPPLIER_PAGE_SIZE && last ? `${last.part}~${last.row.received_at ?? ''}~${last.row.id}` : null,
   }
-  const items = rows.slice(0, NO_SUPPLIER_PAGE_SIZE)
-  const last = items[items.length - 1]
-  return { items, next: rows.length > NO_SUPPLIER_PAGE_SIZE && last ? `${last.received_at ?? ''}~${last.id}` : null }
 }
 
 /** One product's dates without a supplier: what the assign window ticks. */

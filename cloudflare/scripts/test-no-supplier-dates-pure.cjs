@@ -46,8 +46,9 @@ async function main() {
   assert.deepEqual(pages.map((items) => items.length), [30, 30, 10])
   const all = pages.flat()
   assert.deepEqual(all.map((row) => row.id).sort((a, b) => a - b), Array.from({ length: 70 }, (_, i) => 1000 + i), 'every date without a supplier, once')
-  const order = all.map((row) => `${row.received_at ?? ''}#${String(row.id).padStart(5, '0')}`)
-  assert.deepEqual(order, [...order].sort().reverse(), 'newest first, the undated last')
+  const order = all.map((row) => `${row.quantity > 0 ? 1 : 0}#${row.received_at ?? ''}#${String(row.id).padStart(5, '0')}`)
+  assert.deepEqual(order, [...order].sort().reverse(), 'dates with pieces left first, then those with none; in each, newest first and the undated last')
+  assert.equal(all.filter((row) => row.quantity > 0).length, 52)
   const first = all.find((row) => row.id === 1005)
   assert.deepEqual([first.product_id, first.product_name, first.barcode, first.quantity, first.lot_code], [102, 'Item 102', '88102', 1, 'L5'])
   assert.deepEqual(ok(await world.send('GET', `${url}?after=${encodeURIComponent('nonsense')}`)).items.length, 30, 'a broken cursor starts from the top')
@@ -58,7 +59,8 @@ async function main() {
   assert.ok(source.includes('INDEXED BY idx_product_batches_supplier_received'))
   for (const where of ["b.received_at IS NOT NULL AND (b.received_at, b.id) < ('2026-03-10 00:00:00', 1010) AND", 'b.received_at IS NULL AND b.id < 1002 AND']) {
     const plan = world.rows(`EXPLAIN QUERY PLAN SELECT b.id FROM product_batches b INDEXED BY idx_product_batches_supplier_received CROSS JOIN products p ON p.id = b.variant_product_id
-      WHERE ${where} b.supplier_id IS NULL AND b.is_active = 1 AND +p.is_active = 1 AND trim(COALESCE(b.supplier_name, '')) = '' ORDER BY b.received_at DESC, b.id DESC LIMIT 31`).map((row) => row.detail).join(' | ')
+      WHERE ${where} b.supplier_id IS NULL AND b.is_active = 1 AND +p.is_active = 1 AND trim(COALESCE(b.supplier_name, '')) = ''
+      AND EXISTS (SELECT 1 FROM branch_batch_stock h WHERE h.batch_id = b.id AND h.quantity > 0) ORDER BY b.received_at DESC, b.id DESC LIMIT 31`).map((row) => row.detail).join(' | ')
     assert.match(plan, /SEARCH b USING INDEX idx_product_batches_supplier_received \(supplier_id=\? AND received_at/, plan)
     assert.ok(!/TEMP B-TREE|SCAN/.test(plan), plan)
   }

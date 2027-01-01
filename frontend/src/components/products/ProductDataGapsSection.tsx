@@ -30,6 +30,8 @@ import { PRODUCT_FILL_FIELDS } from '../../utils/productFillDetails.ts'
 import ProductFillDetailsList, { FIELD_LABELS } from './ProductFillDetailsList.tsx'
 import ProductCategoryNames from './ProductCategoryNames.tsx'
 import ProductBrandDoubles from './ProductBrandDoubles.tsx'
+import NoSupplierDatesList from './NoSupplierDatesList.tsx'
+import { canViewSupplier } from '../../utils/supplierAccess.ts'
 import { useFillStep } from './ProductFillStep.tsx'
 
 // Products -> Conflicts, second block: the gaps no merge can settle, only an edit or a decision (owner, 14-15 Oct 2026, A277).
@@ -39,6 +41,7 @@ import { useFillStep } from './ProductFillStep.tsx'
 //   No brand, No category, No unit, No barcode (only zeros is none)  one line per product with only the boxes it lacks.
 //   Category names  a category's new name.
 //   Brand names     brands written two ways, merged into one.
+//   No supplier     received dates of any product that name none (lib/noSupplierDates.ts on the Worker).
 // The flag is per product row (a name group's child row): the row carries its own cost and barcode and is what gets edited. A tap opens
 // the same product preview a Products row opens, which has Edit; every decision is audited and undoable from History.
 
@@ -54,7 +57,7 @@ const PROPOSAL_REFUSALS: Record<string, [string, string]> = {
   proposals_unknown_products: ['product_proposals_unknown', 'Some lines name products this shop does not have'],
 }
 
-type View = 'cost' | 'missing' | 'names' | 'brands'
+type View = 'cost' | 'missing' | 'names' | 'brands' | 'supplier'
 
 export default function ProductDataGapsSection({ t, notify, onPreviewProduct, refreshToken = 0 }: {
   t: TranslateFn
@@ -271,6 +274,12 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
               {t('conflict_type_unknown_cost') || 'Unknown cost'}{state.counts?.unknown_cost ? ` · ${state.counts.unknown_cost}` : ''}
             </RailChip>
           ) : null}
+          {/* No count: nothing of this list is read until it is chosen. */}
+          {canViewSupplier(user) ? (
+            <RailChip data-product-data-gap-kind="no_supplier" selected={view === 'supplier'} onClick={() => setView('supplier')}>
+              {t('conflict_type_no_supplier') || 'No supplier'}
+            </RailChip>
+          ) : null}
           {counts.map(({ field, count }) => (count === 0 && !chosen.has(field) ? null : (
             <RailChip key={field} data-product-data-gap-kind={`no_${field}`} selected={view === 'missing' && chosen.has(field)} onClick={() => chooseField(field)}>
               {t(MISSING_CHIPS[field][0]) || MISSING_CHIPS[field][1]}{count ? ` · ${count}` : ''}
@@ -297,6 +306,7 @@ export default function ProductDataGapsSection({ t, notify, onPreviewProduct, re
       {step.view}
 
       {view === 'cost' ? unknownCost
+        : view === 'supplier' ? <NoSupplierDatesList t={t} notify={notify} onPreviewProduct={onPreviewProduct} refreshToken={refreshToken} />
         : missingFailed ? failure(reload)
           : !missing ? loading
             : view === 'missing' ? (
