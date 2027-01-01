@@ -265,9 +265,10 @@ async function seenBeforeBackup(c: any, db: ReturnType<typeof getDb>, tables: re
   const shifts: ResetStatement[] = !tables.includes('sales') || tables.includes('shift_sessions') ? [] : [{
     sql: `SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM shift_sessions WHERE closed_at IS NULL AND cancelled_at IS NULL) THEN 1 ELSE json_extract('[1]','$[reset_shift_open]') END`,
   }]
+  const figured = RESET_FIGURES.filter((table) => table !== 'delivery_contacts' && found.some(({ name }) => name === table))
   let answers: Array<{ results?: Array<Record<string, unknown>> }>
   try {
-    answers = await db.batch([...groups.map((group) => ({ sql: `SELECT ${group} AS seen` })), { sql: RESET_FIGURES_SQL }, ...shifts]) as typeof answers
+    answers = await db.batch([...groups.map((group) => ({ sql: `SELECT ${group} AS seen` })), ...shifts, ...(figured.length ? [{ sql: resetFiguresSql(figured) }] : [])]) as typeof answers
   } catch (error) {
     return resetFailed(c, error, 'Reset failed')
   }
@@ -279,14 +280,14 @@ async function seenBeforeBackup(c: any, db: ReturnType<typeof getDb>, tables: re
       params: { seen: texts[nth] },
     }))],
     counted: new Map(found.map(({ name }, nth) => [name, Number(facts[nth]?.split('/')[0])])),
-    figures: (answers[groups.length]?.results?.[0] || {}) as Record<string, number>,
+    figures: (figured.length ? answers[answers.length - 1]?.results?.[0] || {} : {}) as Record<string, number>,
   }
 }
 
 /** What the window of a reset says in figures before, and its line in the history after. */
 const RESET_FIGURES = ['sales', 'returns', 'products', 'customers', 'suppliers', 'delivery_contacts', 'fees'] as const
 /** As the pages count: a removed product keeps its row, and the general customer is nobody's. Of the drivers, those that no sale and no expense names. */
-const RESET_FIGURES_SQL = `SELECT ${RESET_FIGURES.map((table) => `(${
+const resetFiguresSql = (tables: readonly string[]) => `SELECT ${tables.map((table) => `(${
   table === 'delivery_contacts' ? RESET_UNUSED_DELIVERY_CONTACTS_SQL.replace(/^\s*DELETE/, 'SELECT COUNT(*)') : `SELECT COUNT(*) FROM ${table}${
     table === 'products' ? ' WHERE is_active = 1' : table === 'customers' ? ' WHERE COALESCE(is_anonymous, 0) = 0' : ''}`
 }) AS ${table}`).join(', ')}`
@@ -294,7 +295,7 @@ const RESET_FIGURES_SQL = `SELECT ${RESET_FIGURES.map((table) => `(${
 app.get('/reset-figures', async (c) => {
   const denied = await denyUnlessRestorePermission(c)
   if (denied) return denied
-  const figures = await getDb(c.env).prepare(RESET_FIGURES_SQL).get<Record<string, number>>()
+  const figures = await getDb(c.env).prepare(resetFiguresSql(RESET_FIGURES)).get<Record<string, number>>()
   return c.json({ success: true, figures })
 })
 
