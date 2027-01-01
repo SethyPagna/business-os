@@ -26,7 +26,7 @@ import CopyableId from '../shared/CopyableId.tsx'
 import EntityLink from '../shared/EntityLink.tsx'
 
 /** What tells two invoices apart beside open details. */
-const LEAD_COLUMNS: ReadonlySet<string> = new Set(['date', 'supplier', 'outstanding'])
+const LEAD_COLUMNS: ReadonlySet<string> = new Set(['date', 'supplier', 'invoice_no', 'outstanding'])
 
 type TranslateFn = (key: string) => string | undefined
 
@@ -337,7 +337,7 @@ export default function ApInvoicesSection({ t, leading, note, onSupplier }: ApIn
                       <td className="whitespace-nowrap px-3 py-2 text-gray-800 dark:text-gray-100"><time dateTime={row.invoice_date}>{fmtDate(row.invoice_date)}</time></td>
                       <td className="beside:hidden px-3 py-2 text-gray-500">{branchLabel(row.source_branch)}</td>
                       <td className="px-3 py-2 text-gray-800 dark:text-gray-100">{supplierName(row)}</td>
-                      <td className="beside:hidden whitespace-nowrap px-3 py-2 text-gray-500">
+                      <td className="whitespace-nowrap px-3 py-2 text-gray-500">
                         {row.invoice_no || '--'}
                         <span className="ml-1 text-[10px] text-gray-400">#{row.legacy_id}</span>
                       </td>

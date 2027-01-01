@@ -102,7 +102,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
   const totalInvoices = Number(data?.total_invoices) || 0
   const branchNameById = new Map(branches.map((branch) => [String(branch.id), String(branch.name || '')]))
 
-  const money = (value: number): string => `$${value.toLocaleString(undefined, { maximumFractionDigits: 4 })}`
+  const money = (value: number): string => `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
   const cost = (value: unknown, unknown = 0, lines = 0) => <CostValue value={lines > 0 && unknown >= lines ? null : value} unknownCount={unknown} fmt={money} t={t} />
   const groupCost = (group: InvoiceGroup) => cost(group.cost_usd, group.lines_without_cost, group.line_count)
   const qty = (value: unknown): string => (value == null ? '--' : String(Number(value) || 0))
@@ -415,7 +415,7 @@ export default function StockInInvoicesSection({ t, leading, note }: StockInInvo
                               <td data-card-name="" className="px-3 py-2 leading-6 text-gray-800 dark:text-gray-100">{productName(line)}</td>
                               <td className="px-3 py-2 leading-6 text-gray-500">
                                 {line.barcode ? (
-                                  <CopyableId value={line.barcode} copyLabel={tr('copy', 'Copy')} copiedLabel={tr('copied', 'Copied')} valueClassName="text-xs leading-5 text-gray-500" />
+                                  <CopyableId value={line.barcode} copyLabel={tr('copy', 'Copy')} copiedLabel={tr('copied', 'Copied')} valueClassName="whitespace-nowrap text-xs leading-5 text-gray-500" />
                                 ) : '--'}
                               </td>
                               <td className="px-3 py-2 leading-6 text-gray-500">{batchDisplayLabel({ id: line.id, lot_code: line.lot_code, received_at: line.received_at, batch_number: line.batch_number }, tr('batch', 'Received date'))}</td>
