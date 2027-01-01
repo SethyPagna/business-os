@@ -282,6 +282,23 @@ async function seenBeforeBackup(c: any, db: ReturnType<typeof getDb>, tables: re
   }
 }
 
+/** What the window of a reset says in figures before, and its line in the history after. */
+const RESET_FIGURES = ['sales', 'returns', 'products', 'customers', 'suppliers', 'delivery_contacts', 'fees'] as const
+
+app.get('/reset-figures', async (c) => {
+  const denied = await denyUnlessRestorePermission(c)
+  if (denied) return denied
+  const figures = await getDb(c.env).prepare(`SELECT ${RESET_FIGURES.map((table) => `(${
+    // Drivers that a sale or an expense names stay: only the others are counted, by the rule that deletes them.
+    table === 'delivery_contacts' ? RESET_UNUSED_DELIVERY_CONTACTS_SQL.replace(/^\s*DELETE/, 'SELECT COUNT(*)') : `SELECT COUNT(*) FROM ${table}`
+  }) AS ${table}`).join(', ')}`).get<Record<string, number>>()
+  return c.json({ success: true, figures })
+})
+
+/** Drivers that a sale or an expense still names stay (lib/contactDeleteGuard.ts). */
+const figuresGone = ({ counted }: SeenShop, keptDrivers = 0): Record<string, number> => Object.fromEntries(RESET_FIGURES
+  .map((table): [string, number] => [table, (counted.get(table) || 0) - (table === 'delivery_contacts' ? keptDrivers : 0)]).filter(([, rows]) => rows > 0))
+
 const RESET_DONE_KEY = 'reset_done'
 
 /** Deletes in one transaction, or nothing at all. */
@@ -634,6 +651,7 @@ app.post('/reset-data', async (c) => {
       if (includeImages) productResetLabelParts.push(`${imagesDeleted} image file(s) deleted`)
 
       await audit(c.env, user?.id ?? null, actorSnapshot(user), 'reset_data', 'system', null, {
+        ...figuresGone(seen),
         label: `Products reset - ${productResetLabelParts.join('; ')}`,
         mode,
         includeMovements,
@@ -803,7 +821,7 @@ app.post('/reset-data', async (c) => {
     const label = mode === 'all'
       ? 'Full data reset - sales, returns, products, and contacts cleared'
       : 'Sales reset - sales, returns, and stock cleared'
-    await audit(c.env, user?.id ?? null, actorSnapshot(user), 'reset_data', 'system', null, { label, mode, r2Errors: resetSweepErrors.length || undefined, kept_referenced: keptDrivers || undefined })
+    await audit(c.env, user?.id ?? null, actorSnapshot(user), 'reset_data', 'system', null, { label, mode, ...figuresGone(seen, keptDrivers), r2Errors: resetSweepErrors.length || undefined, kept_referenced: keptDrivers || undefined })
 
     // Notify every connected page/device (Dashboard, Products, Inventory,
     // Sales, POS, Branches, Returns) that their data just changed out from
@@ -934,6 +952,7 @@ app.post('/reset-section', async (c) => {
     await audit(c.env, user?.id ?? null, actorSnapshot(user), 'reset_data', 'system', null, {
       label: `${config.label} reset - ${config.tables.join(', ')} cleared`,
       mode: `section:${section}`,
+      ...figuresGone(seen, keptCount),
       ...(keptCount ? { kept_referenced: keptCount } : {}),
     })
 
@@ -1537,6 +1556,7 @@ app.post('/factory-reset', async (c) => {
     }
 
     await audit(c.env, user?.id ?? null, actorSnapshot(user), 'factory_reset', 'system', null, {
+      ...figuresGone(seen),
       label: 'Factory reset completed',
       droppedCustomTables: droppedCustomTables.length,
       deletedObjectCount,

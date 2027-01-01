@@ -181,6 +181,10 @@ export async function setDataPath(dir: string): Promise<unknown> {
   )
 }
 
+export function getResetFigures(): Promise<unknown> {
+  return route('data:resetFigures', () => apiFetch('GET', '/api/system/reset-figures'), null)
+}
+
 export async function resetDataPath(): Promise<unknown> {
   return route(
     'system:resetDataPath',

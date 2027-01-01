@@ -306,6 +306,26 @@ const GONE_TOO = { full: ['delivery_contacts: 0 of 1', 'file_assets: 0 of 1', 'p
   })
   console.log('ok - nothing is deleted that no backup would bring back; a lost answer is no failure')
 
+  // 6. The window says in figures what goes and stays; what is gone afterwards is that, and the history says the same.
+  const DRIVERS = ['reset-section', { section: 'delivery_contacts', confirm: 'RESET DELIVERY CONTACTS' }]
+  for (const [name, gone] of [['sales only', ['sales']], ['products', ['products']], ['full', ['sales', 'products', 'customers', 'suppliers']], ['factory', ['sales', 'products', 'customers', 'suppliers', 'fees']], ['drivers', ['delivery_contacts']]]) await w.run(async () => {
+    await sale(); await sale()
+    w.exec("INSERT INTO suppliers(name) VALUES('Synthetic'); INSERT INTO delivery_contacts(name) VALUES('Named'), ('Free'); INSERT INTO fees(amount_usd, fee_date) VALUES(3, '2026-12-28')")
+    w.exec("UPDATE fees SET delivery_contact_id = (SELECT id FROM delivery_contacts WHERE name = 'Named')")
+    const asked = await shop.call('GET', '/api/system/reset-figures'), drivers = count('delivery_contacts')
+    assert.equal(asked.status, 200, asked.text)
+    for (const table of ['sales', 'returns', 'products', 'customers', 'suppliers', 'fees']) assert.equal(asked.json.figures[table], count(table), table)
+    w.live().env.ASSETS = makeFakeR2()
+    const answer = name === 'drivers' ? await shop.call('POST', `/api/system/${DRIVERS[0]}`, { ...DRIVERS[1], acknowledged: true, currentPassword: ADMIN_PASSWORD }) : await ask(name)
+    assert.equal(answer.status, 200, `${name}: ${answer.text}`)
+    const line = JSON.parse(w.row("SELECT details FROM audit_logs WHERE action IN ('reset_data', 'factory_reset') ORDER BY id DESC LIMIT 1").details)
+    for (const table of gone) assert.deepEqual([line[table], asked.json.figures[table] > 0], [asked.json.figures[table], true], `${name}: ${table}`)
+    if (name === 'sales only') assert.equal(line.products, undefined, 'what stays is not in the line')
+    if (name === 'drivers') assert.deepEqual([line.delivery_contacts, line.kept_referenced], [drivers - count('delivery_contacts'), count('delivery_contacts')])
+  })
+  for (const as of ['clerk', 'nobody']) assert.equal((await shop.call('GET', '/api/system/reset-figures', undefined, { as })).status, 403, 'only who may reset sees them')
+  console.log('ok - the figures of the window, of the deletion and of the history are the same')
+
   // 3. a row in every table
   const fill = async () => {
     for (const work of Object.values(WORK)) await work()
