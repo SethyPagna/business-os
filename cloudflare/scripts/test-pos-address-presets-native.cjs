@@ -48,6 +48,7 @@ const route = loadReal('routes/pos.ts', {
 route.onError((_error, c) => c.json({ error: 'Internal Server Error' }, 500))
 const settingsRoute = loadReal('routes/settings.ts', {
   '../lib/portalSocialAccounts': loadReal('lib/portalSocialAccounts.ts'),
+  '../lib/portalTelegramGate': loadReal('lib/portalTelegramGate.ts', { './portalTelegramToken': loadReal('lib/portalTelegramToken.ts', { './phone': loadReal('lib/phone.ts'), './planTier': loadReal('lib/planTier.ts') }), './planTier': loadReal('lib/planTier.ts'), './readBudgetCount': {} }),
   '../lib/portalSocialAccountsStore': loadReal('lib/portalSocialAccountsStore.ts', { './portalSocialAccounts': loadReal('lib/portalSocialAccounts.ts') }),
   '../lib/addressPresets': addressPresets,
   '../lib/auditRetentionPolicy': loadReal('lib/auditRetentionPolicy.ts'),
