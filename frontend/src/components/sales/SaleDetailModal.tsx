@@ -40,6 +40,7 @@ import {
   type SaleAmendmentRow,
 } from '../../utils/saleAmendments.ts'
 import { receiptTotalsFigures, returnOwedReductionUsd } from '../../utils/receiptTotals.ts'
+import { refundPartAmount, storedRefundParts } from '../returns/helpers/refundPartsText.ts'
 import { recordedSaleOutstandingUsd, saleReadsNotPaid } from '../../utils/saleStatusResolution.ts'
 import { raiseHiddenByChange } from '../../utils/saleOwed.ts'
 import { saleStatusDestinations, saleStatusDisplay } from '../../utils/saleStatusDisplay.ts'
@@ -169,6 +170,7 @@ interface SaleDetail {
   total_khr?: number | string | null
   refund_usd?: number | string | null
   refund_khr?: number | string | null
+  refund_payments?: string | null
   return_owed_reduction_usd?: number | string | null
   membership_discount_usd?: number | string | null
   membership_discount_khr?: number | string | null
@@ -1565,6 +1567,7 @@ export default function SaleDetailModal({
   const totalUsd = totals.totalUsd
   const totalKhr = totals.totalKhr
   const refundUsd = totals.refundUsd
+  const refundParts = storedRefundParts(sale.refund_payments)
   // What the tender must cover: the total less the debt the returns lowered, as the Worker's settlement.
   const payableUsd = totals.owedReductionUsd > 0 ? subtractMoney4(totalUsd, totals.owedReductionUsd) : totalUsd
   const changeGivenUsd = keptChangeUsd(sale)
@@ -2720,6 +2723,9 @@ export default function SaleDetailModal({
                       sub={refundKhr > 0 ? `-${fmtKHR(refundKhr)}` : null}
                     />
                   ) : null}
+                  {refundUsd > 0 ? refundParts?.map((part, index) => (
+                    <MoneyRow key={`refund-${index}`} tone="refund" label={`${t('refund_paid_with') || 'Paid back with'} ${part.method}`} amount={refundPartAmount(part, fmtUSD, fmtKHR)} />
+                  )) : null}
                   {roundingDisplay ? <MoneyRow
                     label={t(roundingDisplay.labelKey)}
                     amount={roundingDisplay.amount}

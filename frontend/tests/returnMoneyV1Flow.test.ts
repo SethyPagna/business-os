@@ -4,6 +4,8 @@ import ts from 'typescript'
 import { beginSingleAction, finishSingleAction } from '../src/utils/actionGuards.ts'
 import { subtractDecimalSum } from '../src/utils/moneyPrecision.ts'
 import { returnEditLock } from '../src/components/returns/helpers/returnEditLock.ts'
+import { refundIssueCode } from '../src/components/returns/helpers/refundParts.ts'
+import { saleRefundDue } from '../src/components/returns/helpers/saleRefundDue.ts'
 import { releaseRefusedReturnRequest, returnRefusalCode } from '../src/components/returns/helpers/returnCashShiftRefusal.ts'
 
 // Execute shipping callback ASTs, not reimplementations/source regex claims.
@@ -39,6 +41,7 @@ function setup(options: { restored?: boolean; storageFailure?: boolean; timeout?
     setSubmitting: (value: boolean) => events.push('busy:' + value), loadReturnsTransport: async () => transport,
     pendingV1: null, pendingLoaded: true, reviewedPendingBody: options.restored ? pending.bodyJson : null, setReviewedPendingBody: () => {}, user: { id: 7 }, isV1Sale: true, quote: { sale_id: 11 }, reviewedIntentRef: { current: 'exact' }, quoteIntent: 'exact', pendingError: '',
     replacements: [], replacementLinesV1: [], exchangeActive: false, exchangeQuote: null, payRows: [], configuredMethods: ['Cash', 'ABA'], changeCurrency: 'USD', exchangePayIssue: null,
+    refundIssue: null, refundBody: { refund_payments: [{ method: 'ABA', amount_usd: 5, amount_khr: 0 }] }, refundIssueCode, setRefundRows: () => {}, showChangedRefundDue: async () => false,
     exchangePaymentBody: () => ({ details: [], change_currency: 'USD' }),
     activeItems: [{ id: 3, returnQty: 1, stock_action: 'none', branch_id: 2 }], finalReason: 'reason', itemsMissingLot: [],
     notes: '', returnType: 'refund', foundSale: { id: 11, branch_id: 2 }, setPendingV1: (value: unknown) => events.push(value ? 'pending' : 'unpending'),
@@ -59,6 +62,18 @@ function setup(options: { restored?: boolean; storageFailure?: boolean; timeout?
   assert.ok(h.events.indexOf('pending') < h.events.indexOf('POST'), 'durable prepare precedes POST')
   assert.ok(h.events.indexOf('clear') < h.events.indexOf('success'))
   assert.equal(h.events.filter(x => x === 'close').length, 1)
+}
+{
+  // How the money is paid back is frozen with the return; parts that do not add up freeze and send nothing.
+  const h = setup(); let frozen: any = null, told = ''
+  h.bindings.T = (key: string) => key; h.bindings.notify = (text: string) => { told = text }
+  const transport = await h.bindings.loadReturnsTransport(), prepare = transport.prepareReturnCreateV1
+  transport.prepareReturnCreateV1 = (_actor: unknown, payload: unknown) => { frozen = payload; return prepare() }
+  const run = h.handler()(); await new Promise(resolve => setTimeout(resolve, 0))
+  h.network.resolve({ id: 1 }); h.success.resolve(); await run
+  assert.deepEqual(frozen.refund_payments, [{ method: 'ABA', amount_usd: 5, amount_khr: 0 }])
+  h.events.length = 0; h.bindings.refundIssue = 'total'; await h.handler()()
+  assert.ok(!h.events.includes('prepare') && !h.events.includes('POST')); assert.ok(told, 'the cashier is told')
 }
 for (const outcome of ['success', 'error', 'unmount']) {
   const h = setup(), pending = h.handler()()
@@ -189,6 +204,36 @@ for (const outcome of ['success', 'error', 'unmount']) {
   await callback('../src/components/returns/NewReturnModal.tsx', 'submitNetReturn', h.bindings)()
   assert.ok(!h.events.includes('prepare') && !h.events.includes('POST'), 'nothing frozen, nothing sent')
   assert.deepEqual(notices, ['SHORT'], 'the operator is told the payment is short, in the language pack words')
+}
+for (const [name, read, shown] of [
+  ['the sale was paid meanwhile', async () => ({ id: 11, sale_status: 'completed', total_usd: 25, amount_paid_usd: 25, exchange_rate: 4100 }), true],
+  ['the sale owes what it owed', async () => ({ id: 11, sale_status: 'awaiting_payment', total_usd: 25, amount_paid_usd: 20, exchange_rate: 4100 }), false],
+  ['the sale cannot be read', async () => { throw Error('offline') }, false],
+] as const) {
+  // The Worker refuses the amount this page worked out: the sale is read again and the new amount is asked, with everything else left as it was.
+  const h = setup(), did: unknown[] = []
+  Object.assign(h.bindings, { refundDue: { dueUsd: 7.5, rate: 4100 }, totalRefund: 12.5, saleRefundDue, RETURN_SALE_SEARCH_TIMEOUT_MS: 1,
+    loadSaleById: (id: number, fresh?: boolean) => { assert.deepEqual([id, fresh], [11, true], 'asked of the Worker, not of the answer read a moment ago'); return read() },
+    setFoundSale: (sale: { amount_paid_usd: number }) => did.push(['sale', sale.amount_paid_usd]), setRefundRows: (rows: unknown) => did.push(['rows', rows]), setRefundDueChanged: (value: boolean) => did.push(['changed', value]) })
+  h.bindings.showChangedRefundDue = callback('../src/components/returns/NewReturnModal.tsx', 'showChangedRefundDue', h.bindings)
+  const run = h.handler()(); await new Promise(resolve => setTimeout(resolve, 0))
+  h.network.reject(Object.assign(Error('refused'), { code: 'return_refund_parts_total' })); await run
+  assert.deepEqual(did, shown ? [['sale', 25], ['rows', null], ['changed', true]] : [], name)
+  assert.ok(h.events.includes('unpending'), 'the saved request is released')
+  assert.equal(h.events.includes('notify'), !shown, `${name}: the sentence stands in the window or is told`)
+  assert.ok(!h.events.includes('close') && h.events.at(-1) === 'busy:false')
+}
+for (const offline of [false, true]) {
+  // Paid after the review: the Worker says the quote is stale, and the review starts again from the sale as it is now.
+  const did: unknown[] = [], note = (name: string) => (value: unknown) => did.push([name, value]), pendingV1 = { bodyJson: 'body' }
+  await callback('../src/components/returns/NewReturnModal.tsx', 'reviewReturnAgain', {
+    pendingV1, submitting: false, reviewedPendingBody: 'body', user: { id: 7 }, foundSale: { id: 11 }, lifecycle: { current: { alive: true, generation: 1 } }, reviewedIntentRef: { current: {} },
+    captureActorReadScope: () => ({}), isActorReadScopeCurrent: () => true, getLoaderErrorMessage: String,
+    loadReturnsTransport: async () => ({ authorizeReturnCreateRecovery: () => ({}), clearPendingReturnCreateV1: async () => { did.push(['released']) } }),
+    loadSaleById: async (id: number, fresh: boolean) => { if (offline) throw Error('offline'); return { id, fresh } },
+    setSubmitting: note('busy'), setFoundSale: note('sale'), setPendingV1: note('pending'), setPendingQuoteRejected: note('rejected'), setQuote: note('quote'), setStep: note('step'), notify: note('notify'),
+  })()
+  assert.deepEqual(did, [['busy', true], ['released'], ...(offline ? [] : [['sale', { id: 11, fresh: true }]]), ['pending', null], ['rejected', false], ['quote', null], ['step', 'items'], ['busy', false]])
 }
 {
   // A v1 return, and (6.0.990) a v0 return on a v1 sale, which the Worker's edit route refuses as well.

@@ -48,6 +48,7 @@ function loadReceiptComponent(source: string): unknown {
     if (id.includes('receiptLineMath')) return require('../src/utils/receiptLineMath.ts')
     if (id.includes('utils/pricing')) return require('../src/utils/pricing.ts') // priceText: a unit price shows rounded UP, the till's rule
     if (id.includes('receiptTotals')) return require('../src/utils/receiptTotals.ts')
+    if (id.includes('refundPartsText')) return require('../src/components/returns/helpers/refundPartsText.ts')
     if (id.includes('receipt-settings/template')) return require('../src/components/receipt-settings/template.ts')
     if (id.includes('receiptAppliedConfig')) return require('../src/utils/receiptAppliedConfig.ts')
     if (id.includes('receiptTextContrast')) return require('../src/utils/receiptTextContrast.ts')
@@ -71,7 +72,7 @@ const Receipt = loadReceiptComponent(receiptSource)
 const credit = { method: 'Cash', amount_usd: 10, amount_khr: 0, refund_credit: true }
 const cash = { method: 'Cash', amount_usd: 4, amount_khr: 0 }
 
-function render(paymentDetails: unknown, receiptLanguage: string, method = 'Cash'): string {
+function render(paymentDetails: unknown, receiptLanguage: string, method = 'Cash', refund: Record<string, unknown> = {}): string {
   const settings = {
     business_name: 'Shop',
     exchange_rate: 4065,
@@ -84,6 +85,7 @@ function render(paymentDetails: unknown, receiptLanguage: string, method = 'Cash
     subtotal_usd: 14, discount_usd: 0, tax_usd: 0, total_usd: 14, amount_paid_usd: paid,
     payment_details: JSON.stringify(paymentDetails),
     items: [{ product_name: 'Palette', quantity: 1, base_price_usd: 14, price_usd: 14, applied_price_usd: 14 }],
+    ...refund,
   }
   return renderToStaticMarkup(React.createElement(Receipt, { sale, settings, onClose: () => {}, _previewMode: true }))
 }
@@ -110,6 +112,16 @@ await runTest('a plain cash sale (no flagged row) still prints Cash, and an unfl
   const html = render([cash, { method: 'Cash', amount_usd: 10, amount_khr: 0 }], 'en')
   assert.ok(!html.includes('Refund credit'))
   assert.match(html, /Cash/)
+})
+
+await runTest('a refund prints how it was paid back; one recorded without its methods prints as before', () => {
+  const parts = JSON.stringify([{ method: 'ABA', amount_usd: 5, amount_khr: 0, cash: 0 }, { method: 'Cash', amount_usd: 0, amount_khr: 20300, cash: 1 }])
+  const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  const named = text(render([cash], 'en', 'Cash', { refund_usd: 10, refund_khr: 40650, refund_payments: parts }))
+  assert.match(named, /Refunded: .*-\$10\.00 .*Paid back with: \$5\.00 \(ABA\) \+ 20,300៛ \(Cash\)/)
+  assert.match(text(render([cash], 'km', 'Cash', { refund_usd: 10, refund_khr: 40650, refund_payments: parts })), /សងវិញតាម:/)
+  const old = text(render([cash], 'en', 'Cash', { refund_usd: 10, refund_khr: 40650 }))
+  assert.equal(old, named.replace('Paid back with: $5.00 (ABA) + 20,300៛ (Cash) ', ''), 'only that line differs')
 })
 
 await runTest('the sale detail names the flagged row the same way', () => {

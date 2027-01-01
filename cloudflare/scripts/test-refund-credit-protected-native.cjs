@@ -7,8 +7,7 @@
 // rewrote that row like any customer row, so the drawer lost the credit's cash while the refund's cash-out stayed.
 //   1. relabel          -> the customer's row moves, the credit row keeps its method, the drawer moves by the customer's money only;
 //   2. rename           -> a rename is the same method under a new name: cash to cash renames the credit too (flag and amounts untouched);
-//                          a rename that would change the drawer kind leaves the credit under its method, a sale whose only matching row is the
-//                          credit is neither counted nor written, and the missing-methods check never offers the old name back;
+//                          a free name that reads as the other kind takes the cash kind along, so the credit is renamed then too;
 //   3. cancel exchange  -> the credit leaves the tender and the refund is cancelled: the drawer does not move, relabelled and renamed or not;
 //   4. old data         -> a credit relabelled before this fix (method ABA) is still found by its flag and reversed, whatever its method.
 // MUTANT=<name> bundles ONE deliberate defect; BASE_COMMIT=<sha> runs the same checks against an older source (red on main b652a501c).
@@ -24,12 +23,10 @@ const MUTANTS = {
   correction_unprotected: [{ file: SALES, from: 'recordedRefundCreditRaw: paymentCorrection ? sale.payment_details : undefined,', to: '' }],
   // The relabel rewrites the credit row like any customer row.
   relabel_credit: [{ file: BULK, from: 'normalized(detail.method) === source && !isRefundCreditRow(detail) ? { ...detail, method: targetMethod } : detail)', to: 'normalized(detail.method) === source ? { ...detail, method: targetMethod } : detail)' }],
-  // The linked rename rewrites the credit row whatever the kind (its row test is dropped everywhere it is used).
-  rename_credit: [{ file: SETTINGS, from: "const REFUND_CREDIT_UNTOUCHED_SQL = `AND (@renameCredits=1 OR json_extract(detail.value,'$.refund_credit') IS NOT 1)`", to: 'const REFUND_CREDIT_UNTOUCHED_SQL = ``' }],
+  // The cash kind does not go along to a new name.
+  rename_kind_lost: [{ file: SETTINGS, from: 'if (nextKinds !== null) {', to: 'if (false) {' }],
   // The linked rename never renames the credit, even for a same-kind rename (the lane's first rule).
   rename_credit_never: [{ file: SETTINGS, from: "const REFUND_CREDIT_UNTOUCHED_SQL = `AND (@renameCredits=1 OR json_extract(detail.value,'$.refund_credit') IS NOT 1)`", to: "const REFUND_CREDIT_UNTOUCHED_SQL = `AND json_extract(detail.value,'$.refund_credit') IS NOT 1`" }],
-  // The missing-methods check reads credit rows again, so a kind-changing rename offers the old name back.
-  unregistered_reads_credit: [{ file: SETTINGS, from: "AND json_type(payment_details)='array' THEN 1 ELSE 0 END AS has_credit", to: "AND json_type(payment_details)='array' THEN 0 ELSE 0 END AS has_credit" }],
   // The cancel finds the credit row by reading the CURRENT row's method (only a cash row is taken for the credit), not by its flag alone.
   reverse_by_current_row: [{ file: RETURN_BULK, from: 'return rows.findIndex((row) => row && row.refund_credit === true)', to: "return rows.findIndex((row) => row && row.refund_credit === true && String(row.method) === 'Cash')" }],
 }
@@ -228,21 +225,25 @@ async function main() {
       assert.equal(eAfterKeep.find(row => row.refund_credit !== true).method, 'ABA')
     })
 
-    // ---- 6. a rename that would change the drawer kind leaves the credit alone ------------------------------------------------------------------
+    // ---- 6. a free name that reads as the other kind takes the cash kind along ------------------------------------------------------------------
     const F = await exchange('ABA')
     const G = await exchange('Cash USD')
     const fBefore = await cols(F.saleId)
+    const refused = await rename('Cash USD', 'ABA')
+    const fRefused = await cols(F.saleId)
     const kindChange = await rename('Cash USD', 'Bank transfer')
     const fAfter = await cols(F.saleId)
     const gAfter = await rowsOf(G.saleId)
+    const kinds = await h.all("SELECT value FROM settings WHERE key='pos_payment_method_kinds'")
     const unregistered = await h.call('GET', '/api/settings/payment-methods/unregistered', undefined, 'unregistered', { observe: true })
-    r.check(`rename that changes the kind (${kindChange.status}): F's credit keeps its cash method, and the missing-methods check does not offer it back`, () => {
+    r.check(`into ABA refused (${refused.status}), to a free name (${kindChange.status}): the credits are renamed and the new name is cash`, () => {
+      assert.deepEqual([refused.status, refused.body.code], [409, 'payment_method_kind_differs'])
+      assert.deepEqual(fRefused, fBefore)
       assert.equal(kindChange.status, 200, JSON.stringify(kindChange.body).slice(0, 300))
       assert.equal(JSON.parse(fBefore.payment_details).find(row => row.refund_credit === true).method, 'Cash USD')
-      assert.equal(JSON.parse(fAfter.payment_details).find(row => row.refund_credit === true).method, 'Cash USD')
-      // G pays its own $10 in Cash USD next to the credit: the customer's row is renamed, the credit is not.
-      assert.equal(gAfter.find(row => row.refund_credit === true).method, 'Cash USD')
-      assert.equal(gAfter.find(row => row.refund_credit !== true).method, 'Bank transfer')
+      assert.equal(JSON.parse(fAfter.payment_details).find(row => row.refund_credit === true).method, 'Bank transfer')
+      assert.deepEqual(gAfter.map(row => row.method), ['Bank transfer', 'Bank transfer'])
+      assert.deepEqual(kinds.map(row => JSON.parse(row.value)), [{ 'bank transfer': 'cash' }])
       assert.equal(unregistered.status, 200)
       assert.deepEqual(unregistered.body.missing, [], JSON.stringify(unregistered.body))
     })

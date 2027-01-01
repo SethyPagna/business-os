@@ -11,6 +11,9 @@ export interface ReturnBulkRow {
   updated_at?: string | null
   /** The replacement sale a one-step exchange opened (Returns list rows carry it). */
   replacement_sale_id?: number | string | null
+  branch_id?: number | string | null
+  /** How it was paid back (JSON); null when that was not asked yet. */
+  refund_payments?: unknown
 }
 
 export interface ReturnBulkItem {
@@ -23,6 +26,8 @@ export interface ReturnBulkItem {
    * Required by the Worker whenever replacement units are still with the customer (helpers/returnReplacementCancel.ts).
    */
   replacement?: { return_ids: number[]; /** Only on a dry run: the units about to be taken back, which the Worker judges the cancel as if already gone. */ planned?: Array<{ sale_item_id: number; quantity: number }> }
+  /** Bringing a return back that now pays back another amount: how it is paid (409 return_refund_amount_changed asks for it). */
+  refund_payments?: Array<{ method: string; amount_usd: number; amount_khr: number }>
 }
 
 export interface ReturnBulkPayload {

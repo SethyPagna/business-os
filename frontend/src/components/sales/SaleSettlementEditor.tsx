@@ -28,6 +28,8 @@ type Props = {
   cashShift?: { branchId: number | null; branchName?: string | null; direction?: 'in' | 'out' } | null
   /** R40: true while the cash check blocks this save, so the form's Save waits with the note's reason showing. */
   onCashShiftBlockedChange?: (blocked: boolean) => void
+  /** Money going back to the customer (returns/RefundParts.tsx): the words and the balance are those of a refund, and one tap turns what is left into riel. */
+  refund?: { loweredUsd: number; maxRows: number; balance: { label: string; text: string; wrong: boolean }; inRiel: { text: string; onClick: () => void } | null } | null
   translate: (key: string, english: string, khmer?: string) => string
   fmtUSD: (value: number | string) => string
   fmtKHR: (value: number | string) => string
@@ -37,7 +39,7 @@ type Props = {
 export const MAX_SETTLEMENT_ROWS = 12
 const noop = () => {}
 
-export default function SaleSettlementEditor({ rows, configuredMethods, exchangeRate, totalUsd, changeGivenUsd = 0, moneyPrecisionVersion, saving, error, recordedIssue, allowRecordedEdits = false, methodKinds = {}, cashShift = null, onCashShiftBlockedChange, translate, fmtUSD, fmtKHR, onChange }: Props) {
+export default function SaleSettlementEditor({ rows, configuredMethods, exchangeRate, totalUsd, changeGivenUsd = 0, moneyPrecisionVersion, saving, error, recordedIssue, allowRecordedEdits = false, methodKinds = {}, cashShift = null, onCashShiftBlockedChange, refund = null, translate, fmtUSD, fmtKHR, onChange }: Props) {
   const totals = settlementTotals(rows, exchangeRate)
   // Outstanding is the one definition of paid read as an amount: a tender
   // inside the half-cent band owes nothing (it completes the sale), so it is
@@ -73,10 +75,10 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
   return (
     <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-800/70 dark:bg-emerald-950/20">
       <div className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
-        {translate('record_payment', 'Record payment', 'កត់ត្រាការទូទាត់')}
+        {refund ? translate('refund_paid_with', 'Paid back with', 'សងវិញតាម') : translate('record_payment', 'Record payment', 'កត់ត្រាការទូទាត់')}
       </div>
       <p className="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-        <Sentences text={(allowRecordedEdits
+        <Sentences text={(refund ? '1 USD = {rate} KHR' : allowRecordedEdits
           ? translate('sale_payment_correction_hint', 'Correct the recorded tender method or amount. This creates an audited correction receipt.', 'កែវិធី ឬចំនួនទឹកប្រាក់ដែលបានកត់ត្រា។ វានឹងបង្កើតបង្កាន់ដៃកែតម្រូវដែលមានកំណត់ត្រា។')
           : translate('sale_settlement_rate_hint', 'Current rate: 1 USD = {rate} KHR. Recorded USD and KHR amounts stay in their original currency.', 'អត្រាបច្ចុប្បន្ន៖ 1 USD = {rate} រៀល។ ចំនួន USD និង KHR ដែលបានកត់ត្រា នៅតែរក្សារូបិយប័ណ្ណដើម។')).replace('{rate}', rateText)} />
       </p>
@@ -90,7 +92,7 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
               type="button"
               className={`min-h-8 max-w-full rounded-lg border px-2 py-1 text-xs font-medium leading-tight ${selected ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-gray-300 bg-white text-gray-700 hover:border-emerald-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'}`}
               aria-label={`${translate('add_payment_method', 'Add payment method', 'បន្ថែមវិធីទូទាត់')}: ${method}`}
-              disabled={saving || rows.length >= MAX_SETTLEMENT_ROWS}
+              disabled={saving || rows.length >= (refund?.maxRows ?? MAX_SETTLEMENT_ROWS)}
               onClick={() => addMethod(method)}
             >
               <span className="inline-flex min-w-0 items-center gap-1"><Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="detail-scroll-text">{method}</span></span>
@@ -159,12 +161,19 @@ export default function SaleSettlementEditor({ rows, configuredMethods, exchange
         })}
       </div>
 
-      <dl className="mt-3 grid gap-1 rounded-lg bg-white/80 p-3 text-xs dark:bg-gray-900/40">
+      {refund?.inRiel ? <button type="button" className="btn-secondary mt-2 min-h-9 px-3 py-1 text-xs" disabled={saving} onClick={refund.inRiel.onClick}>{refund.inRiel.text}</button> : null}
+      {refund ? (
+        <dl className="mt-3 grid gap-1 rounded-lg bg-white/80 p-3 text-xs dark:bg-gray-900/40">
+          {refund.loweredUsd > 0 ? <div className="flex items-center justify-between gap-3"><dt>{translate('debt_lowered', 'Debt lowered', 'បំណុលដែលបានកាត់')}</dt><dd className="text-right font-semibold">{fmtUSD(refund.loweredUsd)}</dd></div> : null}
+          <div className="flex items-center justify-between gap-3"><dt>{translate('refund_to_pay_back', 'To pay back', 'ត្រូវសងវិញ')}</dt><dd className="text-right font-semibold">{fmtUSD(totalUsd)}</dd></div>
+          <div data-refund-balance={refund.balance.wrong ? 'wrong' : 'ok'} role="status" className="flex items-center justify-between gap-3"><dt>{refund.balance.label}</dt><dd className={`text-right font-semibold ${refund.balance.wrong ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'}`}>{refund.balance.text}</dd></div>
+        </dl>
+      ) : <dl className="mt-3 grid gap-1 rounded-lg bg-white/80 p-3 text-xs dark:bg-gray-900/40">
         <div className="flex items-center justify-between gap-3"><dt>{translate('amount_paid', 'Amount paid', 'ចំនួនទូទាត់')}</dt><dd className="text-right font-semibold">{fmtUSD(totals.amountPaidUsd)} · {fmtKHR(totals.amountPaidKhr)}</dd></div>
         {changeGivenUsd > 0 ? <div data-change-given="" className="flex items-center justify-between gap-3"><dt>{translate('change_given', 'Change given', 'ប្រាក់អាប់ដែលឲ្យ')}</dt><dd className="text-right font-semibold">−{fmtUSD(changeGivenUsd)}</dd></div> : null}
         <div className="flex items-center justify-between gap-3"><dt>{translate('total', 'Total', 'សរុប')}</dt><dd className="text-right font-semibold">{fmtUSD(totalUsd)}</dd></div>
         <div className="flex items-center justify-between gap-3"><dt>{remaining > 0 ? translate('outstanding_balance', 'Outstanding', 'នៅជំពាក់') : translate('change', 'Change', 'ប្រាក់អាប់')}</dt><dd className={`text-right font-semibold ${remaining > 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-300'}`}>{balanceText}</dd></div>
-      </dl>
+      </dl>}
       {cashShift && settlementTakesCash(rows, methodKinds, allowRecordedEdits) ? <SettlementCashShiftNote rows={rows} cashShift={cashShift} onBlockedChange={onCashShiftBlockedChange ?? noop} /> : null}
       {error || reviewError ? <p className="ui-error mt-2" role="alert"><Sentences text={error || reviewError} /></p> : null}
     </div>

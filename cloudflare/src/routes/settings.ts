@@ -20,6 +20,8 @@ import {
   MAX_CONFIGURED_METHODS,
   MAX_METHOD_LENGTH,
   PAYMENT_METHOD_KINDS_SETTING,
+  hasConfiguredCashMethod,
+  isCashPaymentMethod,
   mergePaymentMethods,
   parseConfiguredMethods,
   parseConfiguredMethodsStrict,
@@ -344,6 +346,8 @@ type PaymentMethodImpactSummary = {
   sourceVariants: string[]
   identityVariants: string[]
   variantLimitExceeded: boolean
+  /** A sale already names the target. */
+  targetUsed: boolean
 }
 
 const PAYMENT_SUMMARY_SOURCE_MATCH_SQL = `EXISTS(
@@ -374,7 +378,7 @@ const VALID_PAYMENT_DETAILS_SQL = `(
 )`
 
 // An exchange refund credit row keeps the method it was booked under when a rename would change its drawer kind (the drawer reads the credit
-// by its own method). When the kind is kept (@renameCredits=1) it is the same method under a new name, so it is renamed with the rest. Appended to every row test below that decides what a rename rewrites or counts (alias `detail`).
+// by its own method). When the kind is kept (@renameCredits=1; since 1 Jan 2027 every rename that is allowed keeps it) it is the same method under a new name, so it is renamed with the rest. Appended to every row test below that decides what a rename rewrites or counts (alias `detail`).
 const REFUND_CREDIT_UNTOUCHED_SQL = `AND (@renameCredits=1 OR json_extract(detail.value,'$.refund_credit') IS NOT 1)`
 
 const PAYMENT_DETAILS_RENAME_SQL = `(
@@ -484,6 +488,15 @@ const PAYMENT_METHOD_MALFORMED_RELEVANT_SQL = `(
   )
 )`
 
+// The refunds that name the method (returns.refund_payments). Whether a part was cash is stored in the part, so the kind of the new name does not reach it.
+const refundPartNamedSql = (names: string) => `lower(trim(COALESCE(json_extract(part.value,'$.method'),''))) IN (${names})`
+const REFUND_RENAME_WHERE = `r.refund_payments IS NOT NULL AND EXISTS(SELECT 1 FROM json_each(r.refund_payments) part
+  WHERE ${refundPartNamedSql('lower(@from)')} AND trim(json_extract(part.value,'$.method'))<>@target)`
+const REFUND_RENAME_COUNT_SQL = `(SELECT COUNT(*) FROM returns r WHERE ${REFUND_RENAME_WHERE})`
+const REFUND_RENAME_SQL = `UPDATE returns AS r SET refund_payments=(
+    SELECT json_group_array(json(CASE WHEN ${refundPartNamedSql('lower(@from),lower(@target)')} THEN json_set(part.value,'$.method',@target) ELSE part.value END)) FROM json_each(r.refund_payments) part
+  ),updated_at=@stamp WHERE ${REFUND_RENAME_WHERE}`
+
 function validMethodName(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const method = value.trim()
@@ -558,6 +571,57 @@ function renameKeepsDrawerKind(setting: PaymentMethodSettingSnapshot, from: stri
   return resolvePaymentMethodKind(from, kinds) === resolvePaymentMethodKind(to, kinds)
 }
 
+/**
+ * Before 1 Jan 2027 a rename stored no kind, so a cash method given a name like "Till" has read as not cash since. True when the audit log shows that this
+ * name, whose kind was never stored, was given to a cash method, and it now gets a name that is cash again. A merge into a name already in the list proves nothing.
+ */
+async function renamedFromCash(env: Env, setting: PaymentMethodSettingSnapshot, from: string, to: string): Promise<boolean> {
+  const kinds = parsePaymentMethodKinds(setting.kindsRaw)
+  if (kinds[paymentMethodKey(from)] || renameKeepsDrawerKind(setting, from, to) || !isCashPaymentMethod(to, kinds)) return false
+  const rows = await getDb(env).prepare("SELECT details FROM audit_logs WHERE entity='payment_method' AND action='replace' ORDER BY id DESC").all<{ details: string }>()
+  // Back to the oldest name, which says what the method was; a rename that noted the kind settles it sooner.
+  let name = paymentMethodKey(from), renamed = false
+  for (const row of rows) {
+    let rename: { from?: unknown; to?: unknown; kind?: unknown; configuredBefore?: unknown }
+    try { rename = JSON.parse(row.details) || {} } catch { continue }
+    const given = paymentMethodKey(rename.to) === name
+    if (given === (paymentMethodKey(rename.from) === name)) continue
+    if (given && rename.kind) return rename.kind === 'cash'
+    // Given away since, or in the list already: the method began under this name.
+    if (!given || !Array.isArray(rename.configuredBefore) || rename.configuredBefore.some((method) => paymentMethodKey(method) === name)) break
+    name = paymentMethodKey(rename.from)
+    renamed = true
+  }
+  return renamed && isCashPaymentMethod(name)
+}
+
+/**
+ * Past sales are judged by the name of their method, so a rename into a method of the other drawer kind would move their money between drawer and bank,
+ * in closed shifts too. Where the new name is in use (in the list or on a sale) it is refused; where it is free it takes over the kind (kindsAfterRename).
+ */
+function renameKindRefusal(setting: PaymentMethodSettingSnapshot, from: string, to: string, usedBySales: boolean, wasCash: boolean) {
+  const target = paymentMethodKey(to)
+  if (wasCash || paymentMethodKey(from) === target || renameKeepsDrawerKind(setting, from, to)) return null
+  if (!usedBySales && !setting.methods.some((method) => paymentMethodKey(method) === target)) return null
+  return { error: 'Cash cannot be merged with a method that is not cash: use the right one for new sales, past sales keep theirs.', code: 'payment_method_kind_differs' }
+}
+
+/**
+ * The stored kinds after an allowed rename, or null when they stay. A new name of the other kind takes the old kind along when past sales take the name, or
+ * when the kind was stored. A name that no sale keeps loses its stored kind, so a method added under it later starts clean.
+ * A kind that was never stored is a guess: a new name that is cash decides when the method was cash before, or when the shop lists no cash method at all.
+ */
+function kindsAfterRename(setting: PaymentMethodSettingSnapshot, from: string, to: string, linked: boolean, wasCash: boolean): string | null {
+  const source = paymentMethodKey(from), target = paymentMethodKey(to)
+  const before = parsePaymentMethodKinds(setting.kindsRaw)
+  if (source === target || (!linked && !before[source])) return null
+  const after = { ...before }
+  if (linked) delete after[source]
+  const nameDecides = !before[source] && isCashPaymentMethod(to, before) && (wasCash || !hasConfiguredCashMethod(setting.methods, before))
+  if (!nameDecides && !renameKeepsDrawerKind(setting, from, to)) after[target] = resolvePaymentMethodKind(from, before)
+  return JSON.stringify(after) === JSON.stringify(before) ? null : JSON.stringify(after)
+}
+
 async function loadPaymentMethodCandidates(
   env: Env,
   from: string,
@@ -580,6 +644,7 @@ async function loadPaymentMethodCandidates(
     sourceVariants: [],
     identityVariants: [],
     variantLimitExceeded: false,
+    targetUsed: false,
   }
   // One D1 call per page (planTier.ts paymentMethodScanPageSize). Keyset on the
   // unique sales.id, so a page edge never splits a sale; only the three columns
@@ -615,6 +680,7 @@ async function loadPaymentMethodCandidates(
             sourceVariants.add(label)
           }
         } else if (key === target) {
+          summary.targetUsed = true
           identityVariants.add(label)
         }
       }
@@ -721,10 +787,14 @@ app.get('/payment-methods/impact', async (c) => {
   if (!setting) {
     return c.json({ error: 'Configured payment methods are unreadable. Repair them before renaming a method.', code: 'invalid_payment_methods_setting' }, 409)
   }
-  const impact = await loadPaymentMethodCandidates(c.env, from, to, renameKeepsDrawerKind(setting, from, to))
+  const impact = await loadPaymentMethodCandidates(c.env, from, to, true)
   if (impact.variantLimitExceeded) {
     return c.json({ error: 'Too many distinct historical spellings match this payment method. Repair the labels before renaming it.', code: 'payment_method_variant_limit' }, 409)
   }
+  const wasCash = await renamedFromCash(c.env, setting, from, to)
+  const kindRefused = renameKindRefusal(setting, from, to, impact.targetUsed, wasCash)
+  if (kindRefused) return c.json(kindRefused, 409)
+  const refunds = Number((await getDb(c.env).prepare(`SELECT ${REFUND_RENAME_COUNT_SQL} AS refunds`).get<{ refunds: number }>({ from, target: to }))?.refunds || 0)
   const sourceKey = paymentMethodKey(from)
   const targetKey = paymentMethodKey(to)
   return c.json({
@@ -740,9 +810,10 @@ app.get('/payment-methods/impact', async (c) => {
       summary_matches: impact.summaryMatches,
       split_summary_sales: impact.splitSummarySales,
       malformed_sales: impact.malformedSales,
+      refunds,
     },
     malformed_sale_ids: impact.malformedSaleIds,
-    linked_records: impact.linkedSales + impact.linkedDetails,
+    linked_records: impact.linkedSales + impact.linkedDetails + refunds,
     historical_snapshots_preserved: ['audit_logs', 'action history payloads'],
   })
 })
@@ -821,10 +892,13 @@ app.post('/payment-methods/replace', async (c) => {
     ? await db.prepare('SELECT COALESCE(SUM(revision),0) AS revision_sum FROM sale_write_revisions').get<{ revision_sum: number }>()
     : null
   const expectedSaleRevisionSum = Number(saleRevisionRow?.revision_sum || 0)
-  const impact = await loadPaymentMethodCandidates(c.env, from, to, renameKeepsDrawerKind(setting, from, to))
+  const impact = await loadPaymentMethodCandidates(c.env, from, to, true)
   if (impact.variantLimitExceeded) {
     return c.json({ error: 'Too many distinct historical spellings match this payment method. Repair the labels before renaming it.', code: 'payment_method_variant_limit' }, 409)
   }
+  const wasCash = await renamedFromCash(c.env, setting, from, to)
+  const kindRefused = renameKindRefusal(setting, from, to, impact.targetUsed, wasCash)
+  if (kindRefused) return c.json(kindRefused, 409)
   if (scope === 'linked' && impact.malformedSales > 0) {
     return c.json({
       error: `${impact.malformedSales} linked sale${impact.malformedSales === 1 ? '' : 's'} have unreadable payment allocations. Repair them before renaming this method.`,
@@ -837,7 +911,8 @@ app.post('/payment-methods/replace', async (c) => {
   const stamp = new Date().toISOString()
   const operationId = crypto.randomUUID()
   const nextRaw = JSON.stringify(next)
-  const renameCredits = renameKeepsDrawerKind(setting, from, to) ? 1 : 0
+  const renameCredits = 1
+  const nextKinds = kindsAfterRename(setting, from, to, scope === 'linked', wasCash)
   const sourceVariants = JSON.stringify(impact.sourceVariants)
   const identityVariants = JSON.stringify(impact.identityVariants)
   // The configured-methods before/after already existed, but only nested in
@@ -854,6 +929,7 @@ app.post('/payment-methods/replace', async (c) => {
     from,
     to,
     scope,
+    kind: resolvePaymentMethodKind(to, parsePaymentMethodKinds(nextKinds ?? setting.kindsRaw)),
     configuredBefore: setting.methods,
     configuredAfter: next,
   }
@@ -863,21 +939,22 @@ app.post('/payment-methods/replace', async (c) => {
       sql: `INSERT INTO sale_mutation_guards(id,guard_value)
             SELECT 1,CASE WHEN
               EXISTS(SELECT 1 FROM settings WHERE key='pos_payment_methods' AND value=@expectedRaw)
+              AND (SELECT value FROM settings WHERE key='${PAYMENT_METHOD_KINDS_SETTING}') IS @expectedKinds
               ${scope === 'linked' ? `AND COALESCE((SELECT SUM(revision) FROM sale_write_revisions),0)=@expectedSaleRevisionSum
               AND NOT EXISTS(SELECT 1 FROM sales s WHERE ${PAYMENT_METHOD_MALFORMED_RELEVANT_SQL})` : ''}
             THEN 1 ELSE 0 END`,
-      params: { expectedRaw: setting.raw, expectedSaleRevisionSum, sourceVariants, identityVariants, renameCredits },
+      params: { expectedRaw: setting.raw, expectedKinds: setting.kindsRaw, expectedSaleRevisionSum, sourceVariants, identityVariants, renameCredits },
     },
     {
       sql: `INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,old_value,new_value,device_name,device_tz,created_at)
             SELECT @userId,@userName,'replace','payment_method',@operationId,
-              json_set(@details,'$.linkedSales',${scope === 'linked' ? `(SELECT COUNT(*) FROM sales s WHERE ${PAYMENT_METHOD_RENAME_WHERE})` : '0'},
+              json_set(@details,'$.linkedRefunds',${scope === 'linked' ? REFUND_RENAME_COUNT_SQL : '0'},'$.linkedSales',${scope === 'linked' ? `(SELECT COUNT(*) FROM sales s WHERE ${PAYMENT_METHOD_RENAME_WHERE})` : '0'},
                 '$.linkedDetails',${scope === 'linked' ? `(SELECT COUNT(*) FROM sales s,json_each(CASE WHEN json_valid(s.payment_details) AND json_type(s.payment_details)='array' THEN s.payment_details ELSE '[]' END) detail WHERE trim(COALESCE(json_extract(detail.value,'$.method'),'')) IN (SELECT CAST(value AS TEXT) FROM json_each(@sourceVariants)) ${REFUND_CREDIT_UNTOUCHED_SQL})` : '0'}),
               'payment_method',@operationId,@old_value,@new_value,
               ${requestDeviceColumnSql('@userId', 'device_name', '(SELECT device_name FROM user_sessions WHERE user_id=@userId AND revoked_at IS NULL ORDER BY last_seen_at DESC,id DESC LIMIT 1)')},
               ${requestDeviceColumnSql('@userId', 'device_tz', '(SELECT device_tz FROM user_sessions WHERE user_id=@userId AND revoked_at IS NULL ORDER BY last_seen_at DESC,id DESC LIMIT 1)')},
               @stamp`,
-      params: { userId: user?.id ?? null, userName: actorSnapshot(user), operationId, details: JSON.stringify(auditDetails), sourceVariants, identityVariants, renameCredits, stamp, ...paymentMethodChange, ...requestDeviceParams() },
+      params: { userId: user?.id ?? null, userName: actorSnapshot(user), operationId, details: JSON.stringify(auditDetails), sourceVariants, identityVariants, renameCredits, from, target: to, stamp, ...paymentMethodChange, ...requestDeviceParams() },
     },
     {
       sql: `INSERT INTO settings(key,value,updated_at) VALUES('pos_payment_methods',@value,@stamp)
@@ -885,6 +962,13 @@ app.post('/payment-methods/replace', async (c) => {
       params: { value: nextRaw, stamp },
     },
   ]
+  if (nextKinds !== null) {
+    statements.push({
+      sql: `INSERT INTO settings(key,value,updated_at) VALUES('${PAYMENT_METHOD_KINDS_SETTING}',@value,@stamp)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`,
+      params: { value: nextKinds, stamp },
+    })
+  }
   if (scope === 'linked') {
     statements.push({
       sql: `UPDATE sales AS s SET
@@ -894,7 +978,7 @@ app.post('/payment-methods/replace', async (c) => {
               updated_at=@stamp
             WHERE ${PAYMENT_METHOD_RENAME_WHERE}`,
       params: { sourceVariants, identityVariants, renameCredits, target: to, stamp },
-    })
+    }, { sql: REFUND_RENAME_SQL, params: { from, target: to, stamp } })
   }
   statements.push({ sql: 'DELETE FROM sale_mutation_guards', params: {} })
   try {
@@ -906,12 +990,12 @@ app.post('/payment-methods/replace', async (c) => {
     throw error
   }
   const auditRow = await db.prepare('SELECT details FROM audit_logs WHERE entity_id=@operationId AND entity=\'payment_method\'').get<{ details: string }>({ operationId })
-  let committedCounts = { linkedSales: scope === 'linked' ? impact.linkedSales : 0, linkedDetails: scope === 'linked' ? impact.linkedDetails : 0 }
+  let committedCounts = { linkedSales: scope === 'linked' ? impact.linkedSales : 0, linkedDetails: scope === 'linked' ? impact.linkedDetails : 0, linkedRefunds: 0 }
   try {
-    const parsed = JSON.parse(auditRow?.details || '{}') as { linkedSales?: number; linkedDetails?: number }
-    committedCounts = { linkedSales: Number(parsed.linkedSales || 0), linkedDetails: Number(parsed.linkedDetails || 0) }
+    const parsed = JSON.parse(auditRow?.details || '{}') as { linkedSales?: number; linkedDetails?: number; linkedRefunds?: number }
+    committedCounts = { linkedSales: Number(parsed.linkedSales || 0), linkedDetails: Number(parsed.linkedDetails || 0), linkedRefunds: Number(parsed.linkedRefunds || 0) }
   } catch { /* the committed audit row remains the authoritative evidence */ }
-  await bumpVersions(c.env, ['settings', 'sales'])
+  await bumpVersions(c.env, ['settings', 'sales', 'returns'])
   c.executionCtx.waitUntil(broadcast(c.env, 'settings', { action: 'payment_method_replace', from, to, scope }))
   return c.json({ success: true, methods: next, scope, ...committedCounts, settings_updated_at: stamp })
 })

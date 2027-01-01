@@ -48,12 +48,20 @@ export const RETURN_REFUSAL_ERRORS: Readonly<Record<string, string>> = {
   'return_cancel_exchange_change': 'This exchange gave change back. Cancel its replacement sale in Sales first, then cancel this return.',
   'return_restore_exchange_credit': 'This exchange return was cancelled and its refund credit was moved to Not Paid. Undo that cancel from the history instead of restoring the return here. Nothing was changed.',
   'return_restore_sale_repriced': 'The sale was repriced after this return was recorded, so it cannot be restored. Record a new return instead. Nothing was changed.',
+  'return_refund_amount_changed': 'The refund amount changed. Choose how it is paid back.',
+  'return_refund_parts_total': 'The parts do not add up to the refund.',
+  'return_refund_parts_invalid': 'Check the refund amounts.',
+  'return_refund_method': "Choose one of the shop's payment methods.",
+  'return_refund_parts_exchange': 'An exchange does not ask how its refund is paid back.',
+  'riel_cash_not_hundreds': 'Cash riel must be whole 100៛ notes.',
 }
 
 //   return_restore_exchange_credit   409  POST /api/returns/bulk restoring an exchange return whose refund credit was moved to Not Paid by its cancel (6.0.963); Undo of the cancel is the way back
 //   return_restore_sale_repriced   409  POST /api/returns/bulk and its undo/redo bringing a cancelled return back after its sale was repriced (finding G, owner 12 Oct): record a new return instead
 //   return_exchange_line_no_lot   409  POST /api/returns an exchange of a sale line that has no received date (lot): a retry can never succeed, so it says what to do instead (6.0.965)
 //   return_cancel_exchange_change   409  POST /api/returns/bulk cancelling an exchange return that handed change back to the customer (6.0.964): the cash handed out would be unaccounted for
+//   return_refund_amount_changed   409  PATCH /:id and POST /bulk: a return that names how it was paid back now pays back another amount; the window asks for the methods
+//   return_refund_parts_total, return_refund_parts_invalid, return_refund_method, return_refund_parts_exchange, riel_cash_not_hundreds   400  the methods of a refund (lib/refundParts.ts)
 // A refusal whose sentence names values the Worker sends as `params`
 // (FX-exc1 item 4): with every value present it is restated through its
 // _detail key; with any missing it falls back to the plain key above.

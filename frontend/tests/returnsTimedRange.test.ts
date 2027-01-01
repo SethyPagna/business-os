@@ -7,6 +7,7 @@ import { reportQueryParams, REPORT_VIEWS } from '../src/components/sales/reports
 import { projectExportRows } from '../src/utils/exportOptions.ts'
 import { fmtTime } from '../src/utils/formatters.ts'
 import { RETURN_STATE_NAMES, SETTLEMENT_NAMES, codeName } from '../src/components/returns/returnNames.ts'
+import { refundPartsText, storedRefundParts } from '../src/components/returns/helpers/refundPartsText.ts'
 import { returnsStatementRangeOrDefault } from '../src/utils/returnsExportWindow.ts'
 
 const range = { startDate: '2026-09-20', endDate: '2026-09-21', startTime: '22:00', endTime: '02:00' }
@@ -85,7 +86,7 @@ for (const time of ['22:00', '23:00']) {
   assert.deepEqual(rows, suppliedRows); assert.equal(stats.count, 1)
   evaluate(resetEffect.arguments[0].getText(ast), { setReturnPage: (value: number) => { pageNumber = value } })()
   assert.equal(pageNumber, 1)
-  const readHeldRows = evaluate(variable('readHeldRows'), { exportReturnRows: (value: unknown) => value, tr: (key: string) => key, canViewCosts: true })
+  const readHeldRows = evaluate(variable('readHeldRows'), { exportReturnRows: (value: unknown) => value, tr: (key: string) => key, canViewCosts: true, fmtUSD: String, fmtKHR: String })
   assert.deepEqual(await readHeldRows(rows, true)(), { rows: suppliedRows, total: suppliedRows.length, stopped: false }, 'the held rows are exported exactly as loaded')
   // The statement's dates step opens on the same timed period as the list.
   assert.deepEqual(returnsStatementRangeOrDefault(returnsDateRange, '2026-09-21').range, returnsDateRange)
@@ -106,8 +107,15 @@ const declared = (name: string) => nodes(node => ts.isFunctionDeclaration(node) 
 const named = (_key: string, fallback: string) => fallback
 const exporter = evaluate(declared('exportReturnRows'), {
   normalizeScope: (value: unknown) => value, SUPPLIER_SCOPE: 'supplier', customerDisplayName: () => 'General', returnTypeName: () => 'refund',
-  codeName, SETTLEMENT_NAMES, RETURN_STATE_NAMES, fmtTime,
+  codeName, SETTLEMENT_NAMES, RETURN_STATE_NAMES, fmtTime, refundPartsText, storedRefundParts,
 })
+// How the refund was paid back: the debt and the parts make up the refund; a return from before says nothing.
+const paidBack = exporter([
+  { return_scope: 'customer', total_refund_usd: 20, owed_reduction_usd: 10, refund_payments: '[{"method":"ABA","amount_usd":5,"amount_khr":0},{"method":"Cash","amount_usd":0,"amount_khr":20400}]' },
+  { return_scope: 'customer', total_refund_usd: 20, owed_reduction_usd: 20, refund_payments: '[]' },
+  { return_scope: 'customer', total_refund_usd: 20, owed_reduction_usd: 10, refund_payments: null },
+], named, false, (value: number) => `$${value.toFixed(2)}`, (value: number) => `${value}៛`)
+assert.deepEqual(paidBack.map((row: Record<string, unknown>) => [row.Refund_USD, row.Debt_Lowered_USD, row.Paid_Back_With]), [[20, 10, '$5.00 (ABA) + 20400៛ (Cash)'], [20, 20, ''], [20, '', '']])
 const exportSamples = [{ return_scope: 'supplier', supplier_compensation_usd: null, supplier_compensation_khr: 0, supplier_loss_usd: -1.1234 }, { return_scope: 'supplier', supplier_compensation_usd: 0 }]
 const permitted = exporter(exportSamples, (key: string) => key, true)
 assert.equal(permitted[0].Compensation_USD, '')

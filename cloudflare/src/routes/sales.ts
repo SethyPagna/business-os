@@ -6501,19 +6501,22 @@ app.get('/', async (c) => {
         // hasColumn() memoizes the column set per isolate instead.
         const returnVersion = await hasColumn(db, 'returns', 'money_precision_version')
           ? 'money_precision_version' : '0 AS money_precision_version'
+        const refundParts = await hasColumn(db, 'returns', 'refund_payments') ? 'refund_payments' : 'NULL AS refund_payments'
         // Read recorded operands, never SQLite binary-money SUM. A bounded page
         // must refuse excessive linked history rather than silently omit refunds.
         // The + keeps the scope out of the index choice: its index is every customer return of the shop.
         const refundRows = await selectInChunks(saleIds, 0, (chunk) => db.prepare(`
-      SELECT id,sale_id,total_refund_usd,total_refund_khr,${returnDebtLoweredSql('returns')} AS debt_lowered_usd,${returnVersion}
+      SELECT id,sale_id,total_refund_usd,total_refund_khr,${returnDebtLoweredSql('returns')} AS debt_lowered_usd,${refundParts},${returnVersion}
       FROM returns
       WHERE sale_id IN (${chunk.map(() => '?').join(',')}) AND COALESCE(status, 'completed') != 'cancelled' AND +COALESCE(return_scope, 'customer') = 'customer'
       ORDER BY id LIMIT ${REPORT_MONEY_MAX_ROWS+1}
     `).all<Record<string,unknown>>(chunk))
         if(refundRows.length>REPORT_MONEY_MAX_ROWS)throw new ReportMoneyPrecisionError('too_many_rows')
-        const map=new Map<number,{count:number;usd:ReportExactDecimal;khr:ReportExactDecimal;debtLowered:unknown[]}>()
+        const map=new Map<number,{count:number;usd:ReportExactDecimal;khr:ReportExactDecimal;debtLowered:unknown[];parts:unknown[]|null}>()
         for(const row of refundRows){
-          const id=Number(row.sale_id),group=map.get(id)??{count:0,usd:ReportExactDecimal.zero(),khr:ReportExactDecimal.zero(),debtLowered:[]}
+          const id=Number(row.sale_id),group=map.get(id)??{count:0,usd:ReportExactDecimal.zero(),khr:ReportExactDecimal.zero(),debtLowered:[],parts:[]}
+          // One return without its methods: a list of the others would read as the whole, so the sale names none.
+          group.parts=group.parts&&typeof row.refund_payments==='string'?[...group.parts,...JSON.parse(row.refund_payments) as unknown[]]:null
           group.count++;group.usd=group.usd.add(stripMoney(row,'total_refund_usd'));group.khr=group.khr.add(stripMoney(row,'total_refund_khr'))
           group.debtLowered.push(row.debt_lowered_usd??0)
           map.set(id,group)
@@ -6580,6 +6583,8 @@ app.get('/', async (c) => {
         refund_khr: refundKhr.toNumber(4),
         // The debt the active returns lowered: what a Not Paid sale's balance subtracts (lib/returnRefundSplit.ts).
         return_owed_reduction_usd: Number(sumRefundsUsd((refund?.debtLowered??[]) as Array<number|string>)),
+        // How its returns were paid back, for the receipt and the sale's details.
+        ...(refund?.parts?.length ? { refund_payments: JSON.stringify(refund.parts) } : {}),
         return_count: refund?.count || 0,
         // Never 0: a sale always has at least the fact that it happened, and
         // that is the record every later one is relative to.

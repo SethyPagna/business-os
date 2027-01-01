@@ -59,6 +59,13 @@ runTest('the refusal codes the Worker answers with are translated in both packs'
   assert.match(settings, /STEP_UP_REFUSAL_CODES = \['current_password_required', 'incorrect_password', 'current_password_rate_limited'\]/)
 })
 
+runTest('a rename between cash and not cash that the Worker refuses is said in the language of the page', () => {
+  const code = 'payment_method_kind_differs'
+  assert.ok(route.includes(`error: '${en[code]}', code: '${code}'`), 'the Worker says the English sentence under the same code')
+  assert.ok(km[code] && km[code] !== en[code], 'and in Khmer')
+  assert.ok(settings.includes(`code === '${code}'`) && settings.includes(`copy('${code}', '${en[code]}')`))
+})
+
 if (failed) {
   console.error(`${failed} test(s) failed`)
   process.exit(1)

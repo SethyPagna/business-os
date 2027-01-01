@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { accessibleText, createHarness, type MemoryNode } from './mountedComponentHarness.ts'
 import { cloneHistorySnapshot } from '../src/utils/historyHelpers.ts'
+import { storedRefundParts } from '../src/components/returns/helpers/refundPartsText.ts'
 import { UNDO_HIDDEN_VALUE_FALLBACK, undoNeedsHiddenValue } from '../src/utils/hiddenValueUndo.ts'
 
 // A customer return must never be edited, undone or redone from a row whose
@@ -174,9 +175,9 @@ function pageCallback(name: string, scope: Record<string, unknown>): (...args: a
 }
 const hasLoadedReturnLines = moduleFunction('hasLoadedReturnLines')
 const tr = (key: string, fallback: string) => en[key] ?? fallback
-const buildReturnHistoryPayload = pageCallback('buildReturnHistoryPayload', { hasLoadedReturnLines, tr })
+const buildReturnHistoryPayload = pageCallback('buildReturnHistoryPayload', { hasLoadedReturnLines, storedRefundParts, tr })
 
-function restoreHarness() {
+function restoreHarness(current: Record<string, unknown> = {}) {
   const calls: string[] = []
   const submitted: unknown[] = []
   const restore = pageCallback('restoreReturnSnapshot', {
@@ -186,7 +187,7 @@ function restoreHarness() {
     beginSingleAction: (ref: { current: boolean }) => { if (ref.current) return false; ref.current = true; return true },
     finishSingleAction: (ref: { current: boolean }) => { ref.current = false },
     setHistoryRestoreSaving: () => {},
-    fetchReturnDetail: async () => { calls.push('read'); return { ...detail, updated_at: 'current-version' } },
+    fetchReturnDetail: async () => { calls.push('read'); return { ...detail, ...current, updated_at: 'current-version' } },
     prepareReturnRequest: async (_id: unknown, payload: Record<string, unknown>) => { calls.push('prepare'); return { ...payload, client_request_id: 'history-fixture' } },
     freezeDirectMutationBody: (body: unknown) => Object.freeze(body),
     savePendingHistoryRequest: () => { calls.push('save-pending') },
@@ -221,6 +222,16 @@ await runTest('a snapshot with its lines is still replayed whole', async () => {
   const body = submitted[0] as { items: Array<Record<string, unknown>>; expected_updated_at: string }
   assert.deepEqual(body.items.map((item) => [item.sale_item_id, item.product_id, item.quantity]), [[11, 5, 1], [12, 6, 1]])
   assert.equal(body.expected_updated_at, 'current-version')
+  assert.ok(!('refund_payments' in body), 'a return that never said how it was paid back sends nothing about it')
+})
+
+await runTest('undoing an edit sends back how the money was paid, only when the edit changed it', async () => {
+  const bank = '[{"method":"ABA","amount_usd":10,"amount_khr":0,"cash":0}]', less = '[{"method":"ABA","amount_usd":5,"amount_khr":0,"cash":0}]'
+  for (const [now, sent] of [[less, [{ method: 'ABA', amount_usd: 10, amount_khr: 0 }]], [bank, undefined]] as const) {
+    const { submitted, restore } = restoreHarness({ refund_payments: now })
+    await restore({ ...structuredClone(detail), refund_payments: bank }, 'Undo return edit', history)
+    assert.deepEqual((submitted[0] as { refund_payments?: unknown }).refund_payments, sent, `the return now says ${now}`)
+  }
 })
 
 function recorderHarness(latestRead: () => Promise<unknown>) {

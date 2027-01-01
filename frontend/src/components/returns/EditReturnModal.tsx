@@ -36,6 +36,12 @@ import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { ReturnLegacyLockPanel } from './ReturnLegacyConvert.tsx'
 import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import type { PreparedReturnUpdateRequest } from '../../api/returnsTransport.ts'
+import RefundParts from './RefundParts.tsx'
+import { initialRefundRows, refundPartsBody, refundPartsIssue, type RefundDue } from './helpers/refundParts.ts'
+import { refundsAsked, storedRefundParts } from './helpers/refundPartsText.ts'
+import { configuredSettlementMethods, type SettlementRow } from '../sales/saleSettlement.ts'
+import { parsePaymentMethodKinds } from '../../utils/paymentMethodKind.ts'
+import { roundMoney4 } from '../../utils/moneyPrecision.ts'
 
 const RETURN_UPDATE_TIMEOUT_MS = 15000
 
@@ -88,6 +94,8 @@ interface ExistingReturn {
   return_type?: ReturnType | null
   notes?: string | null
   branch_id?: number | string | null
+  /** How it was paid back (JSON); null on a return recorded before that was asked. */
+  refund_payments?: unknown
   items?: ExistingReturnItem[] | null
   updated_at?: string | null
 }
@@ -132,6 +140,8 @@ interface ConflictLikeError {
 const useApp = useAppHook as () => {
   user?: AppUser | null
   t?: TranslateFn
+  settings?: { pos_payment_methods?: unknown; pos_payment_method_kinds?: unknown } | null
+  fmtKHR: MoneyFormatter
 }
 
 type ReturnsTransportModule = typeof import('../../api/returnsTransport.ts')
@@ -170,7 +180,7 @@ function isWriteConflict(error: unknown): boolean {
 }
 
 export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLatest, onLegacyConverted, fmtUSD, notify }: EditReturnModalProps) {
-  const { user, t } = useApp()
+  const { user, t, settings, fmtKHR } = useApp()
   useNoApprovalPopups()
   const editLock = returnEditLock(ret)
   const T = (key: string, fallback: string): string => {
@@ -244,6 +254,14 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
   const emptyEditText  = T('return_edit_empty', 'A return must keep at least one line. To undo the whole return, cancel it instead.')
   const totalRefund    = activeItems.reduce((sum, it) => sum + toNumber(it.applied_price_usd) * it.returnQty, 0)
   const totalRefundKhr = activeItems.reduce((sum, it) => sum + toNumber(it.applied_price_khr) * it.returnQty, 0)
+  // A return that names how it was paid back and now pays back another amount: the Worker says how much, and the methods are entered here.
+  const refundMethods = { configured: configuredSettlementMethods(settings?.pos_payment_methods), kinds: parsePaymentMethodKinds(settings?.pos_payment_method_kinds) }
+  const [refundAsked, setRefundAsked] = useState<{ due: RefundDue; rows: SettlementRow[] } | null>(null)
+  const refundIssue = refundAsked ? refundPartsIssue(refundAsked.rows, refundAsked.due, refundMethods) : null
+  const refundAskedRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => setRefundAsked(null), [totalRefund])
+  // Braces: newer browsers answer scrollIntoView with a promise, which an effect must not return.
+  useEffect(() => { refundAskedRef.current?.scrollIntoView({ block: 'nearest' }) }, [refundAsked?.due])
 
   const clearPendingRequest = (): boolean => {
     try {
@@ -298,6 +316,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
             ? { condition_tag: it.condition_tag || DEFAULT_STOCK_CONDITION_TAG, damaged_disposition: it.damaged_disposition || 'keep' }
             : null),
         })),
+        ...(refundAsked ? { refund_payments: refundPartsBody(refundAsked.rows, refundMethods.configured) } : {}),
       }
       const prepared = activePendingRequest?.body || freezeDirectMutationBody(await prepareReturnRequest(ret.id, {
         ...payload,
@@ -326,6 +345,12 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
         return
       }
       if (!directMutationOutcomeIsUnknown(error) && (error as { code?: unknown } | null)?.code !== 'pending_request_persistence_failed') clearPendingRequest()
+      const asked = refundsAsked(error)?.find((row) => row.id === Number(ret.id))
+      if (asked) {
+        const due = { dueUsd: asked.due_usd, rate: asked.exchange_rate }
+        setRefundAsked({ due, rows: initialRefundRows(due, storedRefundParts(ret.refund_payments) ?? [], refundMethods) })
+        return
+      }
       notify((T('error','Error') || 'Error') + ': ' + (returnRefusalText(error, T) ?? getLoaderErrorMessage(error)), 'error')
     } finally {
       finishSingleAction(submitInFlightRef)
@@ -546,6 +571,13 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
               <span>{fmtUSD(totalRefund)}</span>
             </div>
           )}
+          {refundAsked ? (
+            <div data-refund-asked="" ref={refundAskedRef}>
+              <p role="alert" className="ui-error"><Sentences text={T('return_refund_amount_changed', 'The refund amount changed. Choose how it is paid back.')} /></p>
+              <RefundParts due={refundAsked.due} loweredUsd={Math.max(0, roundMoney4(totalRefund - refundAsked.due.dueUsd))} rows={refundAsked.rows} methods={refundMethods} branchId={toNumber(ret.branch_id) || null}
+                saving={submitting} t={t} fmtUSD={fmtUSD} fmtKHR={fmtKHR} onChange={(rows) => setRefundAsked({ due: refundAsked.due, rows })} />
+            </div>
+          ) : null}
 
         </div>
         </fieldset>
@@ -571,7 +603,7 @@ export default function EditReturnModal({ ret, onClose, onSuccess, onReloadLates
             </>
           ) : (
             <button onClick={handleSubmit}
-              disabled={submitting || !finalReason.trim() || keepsNoLine}
+              disabled={submitting || !finalReason.trim() || keepsNoLine || !!refundIssue}
               className="btn-primary text-sm flex-1 disabled:opacity-50">
               {submitting ? `⏳ ${T('saving_label','Saving…')}` : `✓ ${T('save','Save Changes')}`}
             </button>
