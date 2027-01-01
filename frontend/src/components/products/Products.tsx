@@ -1064,8 +1064,8 @@ function ProductDesktopRowComponent({ product: p, indented = false, open = false
             without a tag, so the tag never changes the cell's box; it only
             reads the shared store, so the memoised row does not re-render when
             the pending list changes. Beside open details the picture steps back
-            and the column keeps no width; the tag stays. */}
-        <td className={`px-2 py-2 ${pinClass}`} style={{ left: pinnedLeft('image', selectionModeActive) }}>
+            and the column keeps no width; the tag stays, above the name cell. */}
+        <td className={`px-2 py-2 ${pinClass} beside:!z-[6]`} style={{ left: pinnedLeft('image', selectionModeActive) }}>
           <PendingReviewTag section="products" entityType="product" ids={rowScopeIds} className="-left-px top-1" />
           {indented ? null : (
             <button

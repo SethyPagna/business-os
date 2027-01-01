@@ -278,3 +278,18 @@ test('a press on a value that can be copied opens its row; a double click copies
     }
   }
 })
+
+test('beside open details a product still shows that a change of it waits for approval', async ({ page }) => {
+  await page.route(/\/api\/review\?/, (route) => route.fulfill({ json: { success: true, data: [{ id: 1, status: 'open', section: 'products', entity_type: 'product', entity_id: String(seed.products[1].id) }] } }))
+  await go(page, '/products')
+  const main = page.locator('main')
+  const row = main.locator('tbody tr').filter({ hasText: seed.products[1].name, visible: true }).first(), mark = row.locator('[role="img"]').first()
+  // A cell of the row may lie over it: what a person sees at its place has to be the mark.
+  const seen = () => mark.evaluate((node) => { const box = node.getBoundingClientRect(); return document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2).find((at) => getComputedStyle(at).pointerEvents !== 'none')?.closest('td') === node.closest('td') })
+  await expect(mark).toBeVisible({ timeout: 60_000 })
+  expect(await seen(), 'alone').toBe(true)
+  await main.getByText(seed.products[0].name).filter({ visible: true }).first().click()
+  await expect(panel(page)).toBeVisible({ timeout: 15_000 })
+  await expect(mark).toBeVisible()
+  expect(await seen(), 'beside open details').toBe(true)
+})
