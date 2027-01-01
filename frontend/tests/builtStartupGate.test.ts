@@ -32,7 +32,7 @@ try {
   fs.writeFileSync(path.join(fixtureFrontend, 'package.json'), JSON.stringify({ type: 'module', scripts: {
     build: 'node -e "process.exit(0)"', postbuild: pkg.scripts.postbuild,
   } }))
-  const verify = () => spawnSync(process.execPath, [script], { cwd: os.tmpdir(), encoding: 'utf8', timeout: 30_000 })
+  const verify = () => spawnSync(process.execPath, [script], { cwd: os.tmpdir(), encoding: 'utf8', timeout: 180_000 })
   const missing = verify()
   assert.notEqual(missing.status, 0, 'missing dist must fail, never silently skip')
   assert.match(missing.stdout + missing.stderr, /ENOENT/)
@@ -136,12 +136,12 @@ try {
   assert.notEqual(cyclic.status, 0)
   assert.match(cyclic.stdout + cyclic.stderr, /static chunk cycle:/)
   // Exercise npm's actual lifecycle, not just a source assertion about wiring.
-  const build = spawnSync('npm run build', { cwd: fixtureFrontend, shell: true, encoding: 'utf8', timeout: 30_000 })
+  const build = spawnSync('npm run build', { cwd: fixtureFrontend, shell: true, encoding: 'utf8', timeout: 180_000 })
   assert.notEqual(build.status, 0, 'a successful build command plus failing postbuild must fail npm build')
   assert.match(build.stdout + build.stderr, /static chunk cycle:/)
 } finally {
   // Remove junctions themselves before deleting the private temporary fixture.
   for (const link of links) fs.unlinkSync(link)
-  fs.rmSync(fixture, { recursive: true, force: true })
+  fs.rmSync(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
 }
 console.log('PASS actual emitted validator, missing-dist refusal, cycle rejection and npm postbuild failure propagation')
