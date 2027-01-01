@@ -116,7 +116,9 @@ const rankParams = (result, limit = 1500) => {
       h.setUser({ id: 10, username: 'none', name: 'None', permissions: JSON.stringify({}) })
       assert.equal((await h.request('GET', '/search-index?page=0')).status, 403)
       h.setUser({ id: 11, username: 'till', name: 'Till', permissions: JSON.stringify({ pos: true }) })
-      assert.equal((await h.request('GET', '/search-index?page=0')).status, 200, 'a POS user may hold it')
+      const held = await h.request('GET', '/search-index?page=0')
+      assert.equal(held.status, 200, 'a POS user may hold it')
+      assert.ok(held.json.rows.every((row) => typeof row[1] === 'string' && row[1]), 'with its names')
     } finally {
       h.setActionTier(() => 'full')
       h.setUser(ADMIN)
