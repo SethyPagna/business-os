@@ -151,7 +151,7 @@ runTest('F2: the modal portals, guards mid-save closes, and Done refreshes only 
   assert.match(modalSource, /return createPortal\(/)
   assert.match(modalSource, /const requestCloseIfIdle = \(\) => \{ if \(!saving\) closeGuard\.requestClose\(\) \}/)
   assert.match(modalSource, /const closeGuard = useCloseGuard\(\{ dirty: closeDirty \}, discardAndClose, onMinimize \? preserveAndMinimize : undefined\)/)
-  assert.match(modalSource, /if \(received\.some\(\(line\) => line\.status === 'saved'\)\) onDone\(\)\s+onClose\(\)/)
+  assert.match(modalSource, /if \(received\.some\(\(line\) => line\.status === 'saved'\)\) onDone\(\)\s+if \(isActorWriteIdentityCurrent\(receivingIdentity\)\) clearWorkDraft/)
 })
 
 runTest('F2: Inventory launches it from the Manage menu (Adjust) and reloads after', () => {

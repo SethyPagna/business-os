@@ -1457,9 +1457,10 @@ export default function FastStockInModal({
   }
   const discardAndClose = () => {
     // After the account changed, the draft is the original owner's: never this account's to discard.
+    // The page behind asks the draft which products were saved, so it is told before the draft goes.
+    if (received.some((line) => line.status === 'saved')) onDone()
     if (isActorWriteIdentityCurrent(receivingIdentity)) clearWorkDraft(fastStockInDraftKey)
     else notify(tr('stock_session_kept_for_owner', 'Closed. This session is kept for the account that started it and opens again when that account signs in. Changes made after the account changed were not saved.'), 'info')
-    if (received.some((line) => line.status === 'saved')) onDone()
     onClose()
   }
   const closeGuard = useCloseGuard({ dirty: closeDirty }, discardAndClose, onMinimize ? preserveAndMinimize : undefined)
@@ -1469,6 +1470,12 @@ export default function FastStockInModal({
   useEffect(() => { if (!picked) setAlone(false) }, [picked])
   // Only while the product's window is really drawn: otherwise the session is what says why, and holds its buttons.
   const showsAlone = alone && currentStep === 'items' && Boolean(picked) && !entryLocked && !signInChanged
+  // The product's window gives the focus back to the page behind, because the session was hidden when it opened: the session takes it.
+  const stoodAlone = useRef(showsAlone)
+  useEffect(() => {
+    if (stoodAlone.current && !showsAlone) parentPanelRef.current?.querySelector<HTMLElement>('[role="region"]')?.focus()
+    stoodAlone.current = showsAlone
+  }, [showsAlone])
   const typedAlone = entryHasTypedValues || Boolean(conditionTag) || supplier.supplierName !== init.pristine.supplier.supplierName || receivedDate !== init.pristine.receivedDate
   useDialogKeyboard(parentPanelRef, {
     enabled: true,

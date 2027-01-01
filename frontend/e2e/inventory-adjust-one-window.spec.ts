@@ -89,6 +89,8 @@ for (const language of ['en', 'km'] as const) {
       await expect(page.locator('[data-stock-session-review]')).toBeVisible()
       await expect(dialogs(page)).toHaveCount(1)
       await expect(closeButtons(page)).toHaveCount(1)
+      // The keyboard is in the session, not on the product's row behind it.
+      expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="region"]')))).toBe(true)
       await shot('3-review')
       // Any appearance of the line counts, however short.
       await page.evaluate(() => {
