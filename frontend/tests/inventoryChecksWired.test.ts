@@ -346,7 +346,10 @@ try {
       const surface = await mount(FIELDS, [entry])
       await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Waiting product', 'product button'))
       sessionsOpened.length = 0
-      await surface.click(surface.find(node => node.getAttribute('data-check-open-request') !== null, 'Open request chip'))
+      // The window of a product is loaded when it is first opened, so on a busy machine it comes later than the press.
+      const isChip = (node: { getAttribute: (name: string) => string | null }) => node.getAttribute('data-check-open-request') !== null
+      await surface.waitFor(() => surface.findAll(isChip).length > 0, 'the Open request chip')
+      await surface.click(surface.find(isChip, 'Open request chip'))
       const opened = [...sessionsOpened]; await surface.unmount(); return opened
     }
     assert.deepEqual(await openFrom({ ...waiting, pending_session_id: 'session-12-nov' }), ['session-12-nov'], 'the session that holds the request, not the latest count')
