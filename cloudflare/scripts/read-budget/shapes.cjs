@@ -220,6 +220,9 @@ function getEntries(ctx) {
     ['portal/catalog/products', '/api/portal/catalog/products?page=1&pageSize=24', { anon: true }], ['portal/catalog/products category', '/api/portal/catalog/products?page=1&pageSize=24&category=Category%203', { anon: true }],
     ['portal/catalog/products/search', '/api/portal/catalog/products/search?q=serum&page=1&pageSize=24', { anon: true }], ['portal/promotions', '/api/portal/promotions', { anon: true }],
     // The storefront's own requests with no typed text: page 2 and every filter change send these. Default order, one brand, one category, one letter; first, second and a deep valid page.
+    // The website's typed text with its switch on, as in the live shop: one run over the finds (lib/familyPagination.ts paginateFoundFamilies).
+    ['portal/catalog/products/search serum, one run (web_list ON)', '/api/portal/catalog/products/search?q=serum&page=1&pageSize=24', { anon: true, switches: ['web_list'] }],
+    ['portal/catalog/products/search every product, one run (web_list ON)', '/api/portal/catalog/products/search?q=product&page=1&pageSize=24', { anon: true, switches: ['web_list'] }],
     ['portal/catalog/products/search browse page 1', '/api/portal/catalog/products/search?page=1&pageSize=24', { anon: true }],
     ['portal/catalog/products/search browse page 2', '/api/portal/catalog/products/search?page=2&pageSize=24', { anon: true }],
     ['portal/catalog/products/search browse page 200', '/api/portal/catalog/products/search?page=200&pageSize=24', { anon: true }],

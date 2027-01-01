@@ -26,7 +26,7 @@ import { ADMIN_MAX_IMAGES_PER_PRODUCT } from '../lib/importImageMatch'
 import { limitSearchTermGroups, normalizeSearchText, SEARCH_MAX_GROUPS, SEARCH_MAX_WORDS, runFuzzyFallbackMatch, tokenizeSearchWords } from '../lib/searchMatch'
 import { buildFamilyRelevanceOrderSql, buildProductSearchQuery, PRODUCT_SEARCH_CANDIDATE_ALIAS, searchCandidateRead } from '../lib/productSearchQuery'
 import { loadActivePromotionRules, productPromotedSql, singleRuleAppliesSql } from '../lib/promotionRulesSql'
-import { pageFamiliesByKeys, paginateProductFamilies, type FamilyPaginationOptions } from '../lib/familyPagination'
+import { pageFamiliesByKeys, paginateFoundFamilies, paginateProductFamilies, type FamilyPaginationOptions } from '../lib/familyPagination'
 import { readWebsiteList, websiteMenuSql, type WebsiteList } from '../lib/websiteList'
 import { PORTAL_CONSENT_VERSION, signupPortalAccount, signinPortalAccount, renewPortalConsent, loadPortalMemberView } from '../lib/portalAccounts'
 import { createPortalSessionReplacingPresented, setPortalCookie, clearPortalCookie, revokePortalSession, getPortalAccountState, portalActorLabel } from '../lib/portalSession'
@@ -3151,6 +3151,10 @@ export function buildPortalProductFilters(query: Record<string, string>, allowSt
 // cachedJsonResponse's own docstring says the Cache API suits and KV does not.
 // `query` is canonicalPortalQuery's output -- the object the cache key was
 // built from -- never the raw request.
+// What the letter bar counts: the distinct names under each brand initial.
+const PORTAL_LETTER_SQL = 'upper(substr(trim(p.brand), 1, 1))'
+const PORTAL_CARD_SQL = "COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))"
+
 async function runPortalProductSearch(env: Env, query: Record<string, string>, keep: PortalKeep): Promise<PortalBodyResult> {
   const db = getDb(env)
   const page = Math.max(1, Number.parseInt(query.page || '1', 10) || 1)
@@ -3288,14 +3292,16 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>, k
   const initialsFilters = buildPortalProductFilters({ ...query, initial: 'all' }, allowStockStateFilter, showOutOfStockProducts, stockRule)
   const { where: initialsWhere, joins: initialsJoins, params: initialsParams } = initialsFilters
   const initialsCandidates = searchCandidateRead(initialsFilters, initialsWhere)
-  const railSelectSql = `SELECT upper(substr(trim(p.brand), 1, 1)) AS value,
-             COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count
+  const railSelectSql = `SELECT ${PORTAL_LETTER_SQL} AS value,
+             COUNT(DISTINCT ${PORTAL_CARD_SQL}) AS count
       FROM ${initialsCandidates ? `(${initialsCandidates.idsSql}) ${PRODUCT_SEARCH_CANDIDATE_ALIAS} CROSS JOIN products p ON p.id = ${PRODUCT_SEARCH_CANDIDATE_ALIAS}.id` : 'products p'}
       ${initialsJoins.join('\n')}
       WHERE ${(initialsCandidates ? initialsCandidates.where : initialsWhere).join(' AND ')} AND trim(COALESCE(p.brand, '')) <> ''
       GROUP BY value
       ORDER BY value ASC`
-  const railInPage = Boolean(candidateRead?.cteSql && candidateRead.cteSql === initialsCandidates?.cteSql && Object.entries(initialsParams).every(([key, value]) => Object.is(params[key], value)))
+  const railParams = Object.entries(initialsParams).every(([key, value]) => Object.is(params[key], value))
+  const railInPage = Boolean(candidateRead?.cteSql && candidateRead.cteSql === initialsCandidates?.cteSql && railParams)
+  const railIsPage = railParams && !postFilterClauses.length && where.join(' AND ') === initialsWhere.join(' AND ') && joinSql === initialsJoins.join('\n')
   const listOptions: FamilyPaginationOptions = {
     db,
     selectColumns: selectColumnsSql,
@@ -3334,7 +3340,14 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>, k
     ...listOptions, joinSql: initialsJoins.join('\n'), whereSql: `WHERE ${initialsWhere.join(' AND ')}`, params: initialsParams, promotedRankSql: `CASE WHEN ${productPromotedSql(searchRules, initialsParams)} THEN 1 ELSE 0 END`,
   })
   // A rail that cannot be answered inside the page statement never fails the page: the statement runs again without it and the rail is read on its own below.
-  const paged = ordered ? await portalListPage(listOptions, ordered.list) : railInPage ? await paginate(true).catch(() => paginate(false)) : await paginate(false)
+  // web_list: the finds of a typed text are read once. Their letters are the bar's only while nothing narrows the page (a letter, a promotion, one product).
+  const found = candidateRead && await readSwitch(env, 'web_list')
+    ? await paginateFoundFamilies<Record<string, unknown>>({ ...listOptions, candidateSql: candidateRead.idsSql, foundOnce: { letterSql: PORTAL_LETTER_SQL, cardSql: PORTAL_CARD_SQL } })
+      .then(({ rail, ...rest }) => (railIsPage ? { ...rest, rail } : { ...rest, rail: undefined })).catch((error: unknown) => {
+        console.error('[portal] the one pass over the finds failed, using the default statements', error instanceof Error ? error.message.slice(0, 200) : 'non-error throw')
+        return null
+      }) : null
+  const paged = ordered ? await portalListPage(listOptions, ordered.list) : found ?? (railInPage ? await paginate(true).catch(() => paginate(false)) : await paginate(false))
   let items = paged.items
   let total = paged.total
 
@@ -3415,7 +3428,7 @@ async function runPortalProductSearch(env: Env, query: Record<string, string>, k
   // Fan the two independent D1 round trips out together, same shape as
   // buildPortalCatalog's rail above.
   // The rail came back with the page rows, or the page is empty under the very same WHERE the rail uses (no letter, promo or product filter), so no product can be under any letter.
-  const railFromPage = whole?.list.letters ?? paged.rail ?? (railInPage && paged.total === 0 && !postFilterClauses.length && where.join(' AND ') === initialsWhere.join(' AND ') && joinSql === initialsJoins.join('\n') ? [] : undefined)
+  const railFromPage = whole?.list.letters ?? paged.rail ?? (railInPage && paged.total === 0 && railIsPage ? [] : undefined)
   // Counts name GROUPS, not rows -- a group renders as ONE card on the
   // storefront, so counting rows would promise more products under a letter
   // than the grid can possibly show. Matches buildPortalCatalog's rail above
