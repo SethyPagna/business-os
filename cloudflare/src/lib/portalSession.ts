@@ -1,7 +1,7 @@
 import type { Context } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { getDb, type BindParams } from './db'
-import { PORTAL_CONSENT_VERSION, portalConsentCurrent } from './portalAccounts'
+import { PORTAL_CONSENT_VERSION, portalConsentCurrent, portalMoveHold } from './portalAccounts'
 import type { Env } from '../index'
 import { customerIsProfileSql } from './anonymousCustomer'
 import { getPlanLimits } from './planTier'
@@ -74,6 +74,15 @@ export function portalActorLabel(row: { id: number; membership_id?: string | nul
   return String(row.membership_id ?? '').trim() || String(row.member_code ?? '').trim() || `account-${row.id}`
 }
 
+// The account's last use, which decides when an unused account is closed: every way in and every visit, at most once a day.
+// Paused and closed accounts keep theirs. A time nobody can read is written over.
+const accountUse = (env: Env, accountId: number, nowIso: string) => ({
+  sql: `UPDATE portal_accounts SET last_seen_at = @now
+    WHERE id = @account_id AND status = 'active'
+      AND (last_seen_at IS NULL OR datetime(last_seen_at) IS NULL OR datetime(last_seen_at) < datetime(@now, @seen_window))${portalMoveHold(env)}`,
+  params: { account_id: accountId, now: nowIso, seen_window: secondsAgoModifier(getPlanLimits(env).portalMemberSeenIntervalSeconds) },
+})
+
 export async function createPortalSession(
   env: Env,
   accountId: number,
@@ -100,12 +109,11 @@ async function insertPortalSession(
   `,
     params: { account_id: accountId, token_hash: tokenHash, expires_at: expiresAt, now: nowIso },
   }
+  const statements: Array<{ sql: string; params: BindParams }> = [insert]
   if (presentedTokenHash && presentedTokenHash !== tokenHash) {
     // S-S4 for the presented session, atomic with the insert: a late response carrying the old cookie can never restore
     // an earlier shopper, because that session is no longer live.
-    await getDb(env).batch([
-      insert,
-      {
+    statements.push({
         sql: `
     UPDATE portal_sessions SET revoked_at = @now
     WHERE token_hash = @presented_hash
@@ -113,12 +121,11 @@ async function insertPortalSession(
       AND revoked_at IS NULL
       AND datetime(expires_at) > datetime(@now)
   `,
-        params: { now: nowIso, presented_hash: presentedTokenHash },
-      },
-    ])
-  } else {
-    await getDb(env).prepare(insert.sql).run(insert.params)
+      params: { now: nowIso, presented_hash: presentedTokenHash },
+    })
   }
+  statements.push(accountUse(env, accountId, nowIso))
+  await getDb(env).batch(statements)
   return { token, expiresAt }
 }
 
@@ -169,7 +176,7 @@ export async function getPortalAccountState<E extends { Bindings: Env } = { Bind
   // session's own times, so the stamp and the slide below need no read of their own.
   const row = await db.prepare(`
     SELECT a.id, a.membership_id, a.member_code, a.name, a.phone, a.email, a.contact_id,
-           a.consent_version, a.consent_at, a.age_confirmed_at,
+           a.consent_version, a.consent_at, a.age_confirmed_at, a.last_seen_at AS account_last_seen_at,
            s.created_at AS session_created_at, s.expires_at AS session_expires_at, s.last_seen_at AS session_last_seen_at
     FROM portal_sessions s
     JOIN portal_accounts a ON a.id = s.account_id
@@ -182,14 +189,11 @@ export async function getPortalAccountState<E extends { Bindings: Env } = { Bind
       AND (a.contact_id IS NULL OR (c.id IS NOT NULL AND ${customerIsProfileSql('c')}))
     LIMIT 1
   `).get<PortalAccount & {
-    consent_version: string | null; consent_at: string | null; age_confirmed_at: string | null
+    consent_version: string | null; consent_at: string | null; age_confirmed_at: string | null; account_last_seen_at: string | null
     session_created_at: string | null; session_expires_at: string | null; session_last_seen_at: string | null
   }>({ token_hash: tokenHash, now: nowIso })
   if (!row) return { status: 'unauthenticated', account: null }
-  if (!portalConsentCurrent(row)) {
-    return { status: 'reconsent_required', account: null, accountId: row.id, membershipId: portalActorLabel(row) }
-  }
-  const { session_created_at: sessionCreatedAt, session_expires_at: sessionExpiresAt, session_last_seen_at: sessionLastSeenAt, ...account } = row
+  const { session_created_at: sessionCreatedAt, session_expires_at: sessionExpiresAt, session_last_seen_at: sessionLastSeenAt, account_last_seen_at: accountLastSeenAt, ...account } = row
 
   // The hourly stamp (S-S2). Due when the session was never stamped or the stamp is more than one interval old, in whole
   // seconds as the statement compares them; a malformed stored time is never due. The statement repeats the interval in
@@ -208,6 +212,15 @@ export async function getPortalAccountState<E extends { Bindings: Env } = { Bind
           AND (last_seen_at IS NULL OR datetime(last_seen_at) < datetime(@now, @touch_window))
       `).run({ token_hash: tokenHash, now: nowIso, touch_window: secondsAgoModifier(touchSeconds) }),
     )
+  }
+  const seenSeconds = getPlanLimits(c.env).portalMemberSeenIntervalSeconds
+  if (!(second(asUtc(accountLastSeenAt ?? '')) >= second(nowMs) - seenSeconds)) {
+    const use = accountUse(c.env, row.id, nowIso)
+    c.executionCtx.waitUntil(db.prepare(use.sql).run(use.params))
+  }
+  // Both stamps come first: a customer asked to agree again is a visit too.
+  if (!portalConsentCurrent(row)) {
+    return { status: 'reconsent_required', account: null, accountId: row.id, membershipId: portalActorLabel(row) }
   }
   const expiresAt = sessionExpiresAt == null ? NaN : asUtc(sessionExpiresAt)
   if (Number.isFinite(expiresAt)) {

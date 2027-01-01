@@ -266,7 +266,7 @@ const SWITCHED_OFF = {
   'reset complete': [400, 1],
   'device adoption': [200, 2],
   'staff write': [200, 5],
-  'member code': [200, 4], // 6 until a customer's session cost one call instead of three (portalSession.ts)
+  'member code': [200, 5], // 1 of them the account's last use, once a day; 6 until a customer's session cost one call instead of three (portalSession.ts)
   'telegram overview': [null, 4],
   'telegram report': [null, 3],
   'image step': [null, 1],

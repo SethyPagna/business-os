@@ -111,6 +111,11 @@ const MEMBER_CODE_MINT_ATTEMPTS = 5
 // skip this when member_code is set. Only a duplicate code retries: any other failure (write quota, overload, a D1 error) is
 // logged and answers null, because a code that cannot be minted must never break sign-in, /auth/me or consent renewal; the
 // next call tries again. A stored code moves the customers cache version, since the Contacts list shows it.
+// A write a reading request makes on an account waits while the database is moving to another one: the copy would miss it.
+export function portalMoveHold(env: Env): string {
+  return env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND ? " AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')" : ''
+}
+
 export async function ensurePortalMemberCode(env: Env, accountId: number, mint: () => string = mintMemberCode): Promise<string | null> {
   const db = getDb(env)
   for (let attempt = 0; attempt < MEMBER_CODE_MINT_ATTEMPTS; attempt += 1) {
@@ -119,7 +124,7 @@ export async function ensurePortalMemberCode(env: Env, accountId: number, mint: 
       if (!row) return null
       if (row.member_code) return row.member_code
       const code = mint()
-      const result = await db.prepare(`UPDATE portal_accounts SET member_code = @code WHERE id = @id AND member_code IS NULL${env.DATABASE_COPY_OPERATOR_TOKEN || env.DB_BACKEND ? " AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'database-move')" : ''}`).run({ code, id: accountId })
+      const result = await db.prepare(`UPDATE portal_accounts SET member_code = @code WHERE id = @id AND member_code IS NULL${portalMoveHold(env)}`).run({ code, id: accountId })
       if (Number(result.changes || 0) > 0) {
         await bumpVersions(env, ['customers']).catch(() => {})
         return code

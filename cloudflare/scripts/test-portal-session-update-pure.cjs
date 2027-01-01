@@ -133,7 +133,7 @@ async function main() {
   const plain = await visitDaily({})
   assert.equal(await visitDaily({ lost: 1 }), plain, 'the lost answer costs no database call more')
   for (const rowEnds of [LIFE + 200 * DAY, 3650 * DAY]) await visitDaily({ rowEnds }) // rows that release 45 pushed out without their cookie
-  assert.equal(plain, 1300 * 3 + 1300 + 6, 'one read for a visit, one stamp a day, six renewals')
+  assert.equal(plain, 1300 * 3 + 1300 + 975 + 6, "one read for a visit, one stamp a day, the account's last use 3 days in 4 (never twice in 24 hours), six renewals")
   console.log(`ok  1,300 days of visits, the first renewal lost or the row pushed out alone: always signed in (${plain} database calls)`)
 }
 

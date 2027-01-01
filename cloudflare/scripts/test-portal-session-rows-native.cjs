@@ -35,8 +35,8 @@ async function main() {
     const forty = Array.from({ length: 40 }, (_, i) => i + 1)
     await database.batch([
       ...forty.map((id) => database.prepare("INSERT INTO customers (id, name, phone) VALUES (?1, 'Customer', ?2)").bind(id, `0120000${10 + id}`)),
-      ...forty.map((id) => database.prepare(`INSERT INTO portal_accounts (id, name, phone, contact_id, status, consent_version, consent_at, age_confirmed_at)
-        VALUES (?1, 'Member', ?2, ?1, 'active', '${CONSENT_VERSION}', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).bind(id, `0120000${10 + id}`)),
+      ...forty.map((id) => database.prepare(`INSERT INTO portal_accounts (id, name, phone, contact_id, status, consent_version, consent_at, age_confirmed_at, last_seen_at)
+        VALUES (?1, 'Member', ?2, ?1, 'active', '${CONSENT_VERSION}', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', ?3)`).bind(id, `0120000${10 + id}`, iso(at - 60 * MINUTE))),
       ...forty.flatMap((id) => [1, 2].map((n) => database.prepare('INSERT INTO portal_sessions (account_id, token_hash, expires_at) VALUES (?1, ?2, ?3)').bind(id, `other-${id}-${n}`, iso(at + 20 * DAY)))),
     ])
 
