@@ -914,23 +914,23 @@ export default function FastStockInModal({
   const openedRef = useRef(false)
   const shownRef = useRef(true)
   useEffect(() => { shownRef.current = true; return () => { shownRef.current = false } }, [])
-  /** The lines as they stand now, each changed one marked; null when the figures could not be read. No such line, no read. */
-  const lookAtStock = async (): Promise<StockSessionLine[] | null> => {
+  /** The lines as they stand now, each changed one marked, and the lines without an answer; null when nothing could be read. No such line, no read. */
+  const lookAtStock = async (): Promise<ReturnType<typeof markStockChanged> | null> => {
     const targets = linesToLookAt(receivedRef.current)
-    if (!targets.length) return receivedRef.current
+    if (!targets.length) return { lines: receivedRef.current, unread: [] }
     const look = ++lookRef.current
     try {
       const { getProductsByIds } = await import('../../api/productReadTransport.ts')
       // The stamp keeps an answer read earlier from standing in for this one.
       const answer = await getProductsByIds(targets.map((line) => line.product.id), { surface: 'inventory', include: 'branch_stock', stock_check: Date.now() }) as { items?: ProductCandidate[] } | null
       if (look !== lookRef.current || !shownRef.current || !isActorWriteIdentityCurrent(receivingIdentity)) return null
-      const next = markStockChanged(receivedRef.current, destinationRef.current.branchId, answer?.items || [])
-      if (next && next !== receivedRef.current) {
-        receivedRef.current = next
-        persistRef.current(next)
-        setReceived(next)
+      const looked = markStockChanged(receivedRef.current, destinationRef.current.branchId, answer?.items || [])
+      if (looked.lines !== receivedRef.current) {
+        receivedRef.current = looked.lines
+        persistRef.current(looked.lines)
+        setReceived(looked.lines)
       }
-      return next
+      return looked
     } catch (error) {
       console.error('[FastStockInModal] stock figures not read:', error)
       return null
@@ -1160,20 +1160,18 @@ export default function FastStockInModal({
     setSaving(true)
     let failed = 0
 
-    // A changed figure waits for the person; figures that cannot be read hold the quantity-only lines back.
-    let unread = false
+    // A changed figure waits for the person; a quantity-only line whose figure cannot be read is held back.
+    let unread = new Set<string>()
     if (linesToLookAt(lines).length) {
       const looked = await lookAtStock()
       if (!isActorWriteIdentityCurrent(receivingIdentity)) { stopForSignInChange(); return }
-      unread = looked === null
-      if (looked) {
-        const waiting = linesToLookAt(looked).find((line) => line.stockNow !== undefined)
-        if (waiting) { setSaving(false); notify(stockChangedText(waiting), 'error'); return }
-        lines = looked
-      } else {
+      if (looked) lines = looked.lines
+      const waiting = looked && linesToLookAt(lines).find((line) => line.stockNow !== undefined)
+      if (waiting) { setSaving(false); notify(stockChangedText(waiting), 'error'); return }
+      unread = new Set(looked ? looked.unread : linesToLookAt(lines).map((line) => line.key))
+      if (unread.size) {
         const detail = tr('inventory_products_load_failed', 'Products could not be loaded.')
-        const targets = new Set(linesToLookAt(lines).map((line) => line.key))
-        lines = lines.map((line) => (targets.has(line.key) ? { ...line, status: 'error' as const, detail } : line))
+        lines = lines.map((line) => (unread.has(line.key) ? { ...line, status: 'error' as const, detail } : line))
         persistSessionDraft(lines)
         setReceived(lines)
         notify(detail, 'error')
@@ -1215,8 +1213,8 @@ export default function FastStockInModal({
 
     // 2. The stock lines, one request per round; answered rounds durable before the next.
     // A quantity-only line that can only be removed is never sent again: the count it waited for may hold the same units.
-    const toCommit = lines.filter((line) => line.status !== 'saved' && !(line.quantityOnly && (line.needsRemoval || unread)))
-    failed += lines.filter((line) => line.status !== 'saved' && line.quantityOnly && (line.needsRemoval || unread)).length
+    const toCommit = lines.filter((line) => line.status !== 'saved' && !(line.quantityOnly && (line.needsRemoval || unread.has(line.key))))
+    failed += lines.filter((line) => line.status !== 'saved' && line.quantityOnly && (line.needsRemoval || unread.has(line.key))).length
     let requestFailure = ''
     if (toCommit.length) {
       if (refuseDestination(toCommit)) { persistSessionDraft(lines); setReceived(lines); setSaving(false); return }

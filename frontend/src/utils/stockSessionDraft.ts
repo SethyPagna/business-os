@@ -320,23 +320,26 @@ export function linesToLookAt(lines: readonly StockSessionLine[]): StockSessionL
   return lines.filter((line) => line.quantityOnly && line.status !== 'saved' && !line.needsRemoval && Number(line.product.id) > 0)
 }
 
-/** Each such line with the figure it must still be confirmed for; null when `read` lacks one of their products. */
-export function markStockChanged(lines: StockSessionLine[], branchId: string, read: readonly StockSessionProduct[]): StockSessionLine[] | null {
+/** Each such line with the figure it must still be confirmed for. `unread`: the lines whose product `read` does not hold. */
+export function markStockChanged(lines: StockSessionLine[], branchId: string, read: readonly StockSessionProduct[]): { lines: StockSessionLine[]; unread: string[] } {
   const now = new Map(read.map((product) => [Number(product.id), product]))
   const looked = new Set(linesToLookAt(lines))
-  if ([...looked].some((line) => !now.has(Number(line.product.id)))) return null
+  const unread: string[] = []
   let changed = false
   const next = lines.map((line) => {
     if (!looked.has(line)) return line
-    const product = now.get(Number(line.product.id)) as StockSessionProduct
+    const product = now.get(Number(line.product.id))
+    if (!product) { unread.push(line.key); return line }
     const figure = adjustBranchQuantity(product.branch_stock, branchId, product.stock_quantity)
+    // Handed over without a figure: nobody saw one, so the figure read is the first and nothing has changed.
+    if (!Array.isArray(line.product.branch_stock)) { changed = true; return withStockNow({ ...line, stockNow: figure }, branchId) }
     const stockNow = figure === adjustBranchQuantity(line.product.branch_stock, branchId, line.product.stock_quantity) ? undefined : figure
     if (stockNow === line.stockNow) return line
     changed = true
     const { stockNow: _was, ...rest } = line
     return stockNow === undefined ? rest : { ...rest, stockNow }
   })
-  return changed ? next : lines
+  return { lines: changed ? next : lines, unread }
 }
 
 /** The figure the person confirmed is the line's own from here on. */

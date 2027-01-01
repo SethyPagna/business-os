@@ -58,6 +58,8 @@ let refusalFor: (item: Wire) => { code: string; error: string } = () => refusal!
 let dates: unknown[] = [{ id: 11, quantity: 6, received_at: '2026-09-12T03:00:00.000Z', lot_code: '2026-09-12', batch_number: 1 }]
 // The branch figure the server holds, read again before a quantity-only line is sent.
 let figure = 6, unreadable = false
+// Products the server no longer lists.
+const gone = new Set<number>()
 const reads: Array<{ ids: unknown[]; params: Record<string, unknown> }> = []
 // A small server: one save for each request id, and the saved answer before a waiting count's hold (routes/inventory.ts).
 let server: null | { saved: Set<unknown>; waits: boolean; lose: boolean } = null
@@ -97,7 +99,7 @@ async function open(props: Record<string, unknown>): Promise<MountedSurface> {
         getProductsByIds: async (ids: unknown[], params: Record<string, unknown>) => {
           reads.push({ ids, params })
           if (unreadable) throw new Error('offline')
-          return { items: ids.map(id => ({ id: Number(id), branch_stock: [{ branch_id: 1, quantity: figure }] })) }
+          return { items: ids.filter(id => !gone.has(Number(id))).map(id => ({ id: Number(id), branch_stock: [{ branch_id: 1, quantity: figure }] })) }
         },
       },
       'api/methods.ts': { getProductFilters: async () => ({ brands: [] }), searchProducts: async () => ({ items: [], total: 0 }) },
@@ -272,6 +274,34 @@ try {
     unreadable = false
     await complete(float)
     await float.waitFor(() => commits.length === 1, 'sent once it can be read')
+    await float.unmount()
+  }
+  {
+    // One product is no longer listed: only its line is held and says so, the other is saved.
+    localStorage.clear(); commits.length = 0; reads.length = 0; notices.length = 0; figure = 6; gone.add(8)
+    const second = { ...product, id: 8, name: 'Toner 100ml', barcode: '8850002' }
+    const float = await open({ initialMode: 'add', initialLines: [handed(), handed({ product: second })] })
+    await float.waitFor(() => items(float).length === 2 && reads.length === 1, 'two lines')
+    await complete(float)
+    await float.waitFor(() => commits.length === 1 && notices.includes(en.stock_session_partial.replace('{n}', '1')), 'one saved, one held')
+    assert.deepEqual(commits[0].lines.map(line => line.body.productId), [7])
+    assert.deepEqual(items(float).map(text => text.includes(en.inventory_products_load_failed)), [false, true])
+    gone.clear()
+    await float.unmount()
+  }
+  {
+    // A line handed over without its branch figure: nothing is said to have changed, and the review shows the figure read.
+    localStorage.clear(); commits.length = 0; reads.length = 0; notices.length = 0; figure = 11
+    const float = await open({ initialMode: 'add', initialLines: [handed({ product: { id: 7, name: 'Serum 30ml' } })] })
+    await float.waitFor(() => items(float).length === 1 && reads.length === 1, 'the line')
+    await toReview(float)
+    await float.waitFor(() => /11.*→.*16/.test(reviewText(float)), 'the figure read')
+    assert.deepEqual(asked(float), [])
+    figure = 12
+    await complete(float)
+    await float.waitFor(() => asked(float).length === 1, 'a later change is asked about')
+    assert.match(asked(float)[0], new RegExp(sentence(11, 12)))
+    assert.equal(commits.length, 0)
     await float.unmount()
   }
   {
