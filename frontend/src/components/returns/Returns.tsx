@@ -89,6 +89,7 @@ import { RETURN_BULK_LIMIT, type ReturnBulkPayload, type ReturnBulkResult } from
 import { parseOutstanding, takeBackReplacement, takeBackRequestId, validateTakeBack, type ReplacementLine, type ReplacementOutstanding, type TakeBackDeps } from './helpers/returnReplacementCancel.ts'
 import { businessDateTimeId } from '../../utils/timestampId.ts'
 import { returnRefusalText } from './helpers/returnRefusalError.ts'
+import { refundsAsked, storedRefundParts, type RefundPart } from './helpers/refundPartsText.ts'
 import { RETURN_STATE_NAMES, SETTLEMENT_NAMES, codeName, returnTypeName } from './returnNames.ts'
 import type { PreparedReturnUpdateRequest } from '../../api/returnsTransport.ts'
 import { RETURN_RECORDS_ADAPTER } from '../../utils/entityRecords.ts'
@@ -161,6 +162,8 @@ interface ReturnRow extends Record<string, unknown> {
   notes?: string | null
   total_refund_usd?: number | string | null
   total_refund_khr?: number | string | null
+  /** How it was paid back (JSON); null on a return recorded before that was asked. */
+  refund_payments?: string | null
   // The one-step exchange (6.0.958): the replacement sale this return opened, and what it came to.
   replacement_sale_id?: number | string | null
   replacement_receipt_number?: string | null
@@ -203,6 +206,7 @@ interface ReturnHistoryPayload extends Record<string, unknown> {
     return_to_stock: boolean
     branch_id: number | string | null
   }>
+  refund_payments?: RefundPart[]
 }
 
 async function prepareReturnRequest(id: number | string, payload: ReturnHistoryPayload): Promise<PreparedReturnUpdateRequest> {
@@ -249,6 +253,7 @@ interface AppContextValue {
   fmtUSD: (value: number | string | null | undefined) => string
   fmtKHR: (value: number | string | null | undefined) => string
   notify: (message: string, type?: string) => void
+  settings?: { pos_payment_methods?: unknown; pos_payment_method_kinds?: unknown } | null
   user?: {
     id?: unknown
     name?: unknown
@@ -403,7 +408,7 @@ function ReturnPlusIcon({ className = '' }: { className?: string }) {
 }
 
 export default function Returns({ embedded = false }: { embedded?: boolean }) {
-  const { can, t, fmtUSD, fmtKHR, notify, user } = useApp()
+  const { can, t, fmtUSD, fmtKHR, notify, user, settings } = useApp()
   const canPriceSupplierReturn = canViewAcquisitionCosts(user) && canEditAcquisitionCosts(user)
   const canViewCosts = canViewAcquisitionCosts(user)
   // Editing a return reverses and re-applies batch restocking against live
@@ -990,12 +995,14 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
     setEditLoadFailure(ret)
   }
 
-  const buildReturnHistoryPayload = useCallback((snapshot: ReturnRow): ReturnHistoryPayload => {
+  /** `current` is the return as it stands now: how it was paid back is sent only when the change is undone there too. */
+  const buildReturnHistoryPayload = useCallback((snapshot: ReturnRow, current: ReturnRow | null = null): ReturnHistoryPayload => {
     if (!snapshot?.id) throw new Error('Return snapshot is missing an id')
     // Never build `items: []`: replaying it would empty the return.
     if (!hasLoadedReturnLines(snapshot)) {
       throw new Error(tr('return_history_lines_unavailable', 'The lines of this return were not loaded when this change was recorded, so it cannot be undone or redone here. Nothing was changed.'))
     }
+    const refundParts = storedRefundParts(snapshot.refund_payments)
     return {
       reason: snapshot.reason || '',
       return_type: snapshot.return_type || 'restock',
@@ -1014,6 +1021,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         return_to_stock: item.return_to_stock !== false,
         branch_id: item.branch_id || snapshot.branch_id || null,
       })),
+      ...(refundParts && snapshot.refund_payments !== current?.refund_payments ? { refund_payments: refundParts } : {}),
     }
   }, [tr])
 
@@ -1074,7 +1082,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         const currentUpdatedAt = String(current?.updated_at || '').trim()
         if (!currentUpdatedAt) throw new Error('Refresh the return before replaying this action.')
         body = freezeDirectMutationBody(await prepareReturnRequest(snapshot.id as number | string, {
-          ...buildReturnHistoryPayload(snapshot),
+          ...buildReturnHistoryPayload(snapshot, current),
           notes: historyReason || snapshot.notes || '',
           expected_updated_at: currentUpdatedAt,
         }))
@@ -1373,7 +1381,8 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
         savePendingBulkRequest(null)
         void loadReturns(true)
       }
-      notify(returnRefusalText(error, tr) ?? (error instanceof Error ? error.message : String(error || '')), 'error')
+      // The window asks how the changed refunds are paid back, so there is nothing more to say here.
+      if (retry || !refundsAsked(error)) notify(returnRefusalText(error, tr) ?? (error instanceof Error ? error.message : String(error || '')), 'error')
       throw error
     } finally {
       finishSingleAction(bulkActionInFlightRef)
@@ -2008,6 +2017,9 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
             scope={bulkActionSnapshot.scope}
             tr={tr}
             fmtUSD={fmtUSD}
+            fmtKHR={fmtKHR}
+            t={t}
+            paymentSettings={settings}
             loadOutstanding={loadReplacementOutstanding}
             takeBack={takeBackReplacementLines}
             validateTakeBack={validateReplacementLines}

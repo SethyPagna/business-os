@@ -711,6 +711,8 @@ function createApiError(status: number, parsed: LooseRecord | null, text: string
   // POST /api/returns/bulk's 409 return_cancel_replacement_choice_required lists, per cancelled exchange return, the replacement lines still
   // with the customer, so the cancel dialog can ask about exactly those (components/returns/helpers/returnReplacementCancel.ts).
   error.replacements = Array.isArray(parsed?.replacements) ? parsed.replacements : null
+  // 409 return_refund_amount_changed names the returns that now pay back another amount, so the page asks how (components/returns/helpers/refundPartsText.ts).
+  error.refunds = Array.isArray(parsed?.refunds) ? parsed.refunds : null
   error.current = parsed?.current || null
   // Older Workers only returned the generic `current` record for a settings
   // conflict. Prefer the newer, intentionally field-scoped payload, but

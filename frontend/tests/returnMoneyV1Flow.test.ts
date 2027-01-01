@@ -4,6 +4,7 @@ import ts from 'typescript'
 import { beginSingleAction, finishSingleAction } from '../src/utils/actionGuards.ts'
 import { subtractDecimalSum } from '../src/utils/moneyPrecision.ts'
 import { returnEditLock } from '../src/components/returns/helpers/returnEditLock.ts'
+import { refundIssueCode } from '../src/components/returns/helpers/refundParts.ts'
 import { releaseRefusedReturnRequest, returnRefusalCode } from '../src/components/returns/helpers/returnCashShiftRefusal.ts'
 
 // Execute shipping callback ASTs, not reimplementations/source regex claims.
@@ -39,6 +40,7 @@ function setup(options: { restored?: boolean; storageFailure?: boolean; timeout?
     setSubmitting: (value: boolean) => events.push('busy:' + value), loadReturnsTransport: async () => transport,
     pendingV1: null, pendingLoaded: true, reviewedPendingBody: options.restored ? pending.bodyJson : null, setReviewedPendingBody: () => {}, user: { id: 7 }, isV1Sale: true, quote: { sale_id: 11 }, reviewedIntentRef: { current: 'exact' }, quoteIntent: 'exact', pendingError: '',
     replacements: [], replacementLinesV1: [], exchangeActive: false, exchangeQuote: null, payRows: [], configuredMethods: ['Cash', 'ABA'], changeCurrency: 'USD', exchangePayIssue: null,
+    refundIssue: null, refundBody: { refund_payments: [{ method: 'ABA', amount_usd: 5, amount_khr: 0 }] }, refundIssueCode, setRefundRows: () => {},
     exchangePaymentBody: () => ({ details: [], change_currency: 'USD' }),
     activeItems: [{ id: 3, returnQty: 1, stock_action: 'none', branch_id: 2 }], finalReason: 'reason', itemsMissingLot: [],
     notes: '', returnType: 'refund', foundSale: { id: 11, branch_id: 2 }, setPendingV1: (value: unknown) => events.push(value ? 'pending' : 'unpending'),
@@ -59,6 +61,18 @@ function setup(options: { restored?: boolean; storageFailure?: boolean; timeout?
   assert.ok(h.events.indexOf('pending') < h.events.indexOf('POST'), 'durable prepare precedes POST')
   assert.ok(h.events.indexOf('clear') < h.events.indexOf('success'))
   assert.equal(h.events.filter(x => x === 'close').length, 1)
+}
+{
+  // How the money is paid back is frozen with the return; parts that do not add up freeze and send nothing.
+  const h = setup(); let frozen: any = null, told = ''
+  h.bindings.T = (key: string) => key; h.bindings.notify = (text: string) => { told = text }
+  const transport = await h.bindings.loadReturnsTransport(), prepare = transport.prepareReturnCreateV1
+  transport.prepareReturnCreateV1 = (_actor: unknown, payload: unknown) => { frozen = payload; return prepare() }
+  const run = h.handler()(); await new Promise(resolve => setTimeout(resolve, 0))
+  h.network.resolve({ id: 1 }); h.success.resolve(); await run
+  assert.deepEqual(frozen.refund_payments, [{ method: 'ABA', amount_usd: 5, amount_khr: 0 }])
+  h.events.length = 0; h.bindings.refundIssue = 'total'; await h.handler()()
+  assert.ok(!h.events.includes('prepare') && !h.events.includes('POST')); assert.ok(told, 'the cashier is told')
 }
 for (const outcome of ['success', 'error', 'unmount']) {
   const h = setup(), pending = h.handler()()

@@ -46,7 +46,8 @@ runTest('an unreadable sale keeps the note', () => {
 runTest('the modal shows the note for the cash share', () => {
   const modal = readFileSync(path.join(here, '..', 'src', 'components', 'returns', 'NewReturnModal.tsx'), 'utf8').replace(/\r\n/g, '\n')
   assert.match(modal, /const refundCashUsd = foundSale \? refundCashShareUsd\(totalRefund, foundSale\.sale_status === 'awaiting_payment' \|\| returnOwedReductionUsd\(foundSale as ReceiptTotalsSale\) > 0, receiptTotalsFigures\(foundSale as ReceiptTotalsSale\)\.outstandingUsd\) : 0/)
-  assert.match(modal, /\{replacements\.length === 0 && refundCashUsd > 0 \? \(\n\s+<CashOutShiftNote branchId=\{foundSale\?\.branch_id \? Number\(foundSale\.branch_id\) : null\} usd=\{refundCashUsd\}/)
+  assert.match(modal, /const refundDue = \{ dueUsd: refundCashUsd, rate: toNumber\(foundSale\?\.exchange_rate\) \|\| 4100 \}/, 'the methods pay back the cash share, at the rate of the sale')
+  assert.match(modal, /\{asksRefundMethods \? \(\n\s+<RefundParts due=\{refundDue\}[\s\S]*?\) : replacements\.length === 0 && refundCashUsd > 0 \? \(\n\s+<CashOutShiftNote branchId=\{foundSale\?\.branch_id \? Number\(foundSale\.branch_id\) : null\} usd=\{refundCashUsd\}/, 'a shop without a list of methods keeps the note')
   assert.ok(!modal.includes("foundSale?.sale_status !== 'awaiting_payment' ? ("), 'the Not Paid blanket hide is gone')
 })
 

@@ -92,7 +92,7 @@ const expectedClean = (world) => {
     sales += 1; details += lines; summary += hits
     if (hits && tokens.length > 1) split += 1
   }
-  return { sales, payment_detail_lines: details, summary_matches: summary, split_summary_sales: split, malformed_sales: 0 }
+  return { sales, payment_detail_lines: details, summary_matches: summary, split_summary_sales: split, malformed_sales: 0, refunds: 0 }
 }
 
 check('B1 impact counts are exact and identical for every page size, with the page edge on any sale', async () => {

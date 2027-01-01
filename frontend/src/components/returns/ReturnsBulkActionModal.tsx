@@ -18,6 +18,11 @@ import {
   answerReady, composeCancelPayload, defaultAnswer, outstandingFromRefusal, rowsNeedingReplacementAnswer, toggleCancel, toggleLine,
   type ReplacementAnswer, type ReplacementLine, type ReplacementOutstanding, type TakenBack,
 } from './helpers/returnReplacementCancel.ts'
+import RefundParts from './RefundParts.tsx'
+import { initialRefundRows, refundPartsBody, refundPartsIssue, type RefundMethods } from './helpers/refundParts.ts'
+import { refundsAsked, storedRefundParts, type RefundAsked } from './helpers/refundPartsText.ts'
+import { configuredSettlementMethods, type SettlementRow } from '../sales/saleSettlement.ts'
+import { parsePaymentMethodKinds } from '../../utils/paymentMethodKind.ts'
 
 type Translate = (key: string, fallbackEn?: string, fallbackKm?: string) => string
 
@@ -26,6 +31,10 @@ interface Props {
   scope: 'customer' | 'supplier'
   tr: Translate
   fmtUSD?: (value: number) => string
+  fmtKHR?: (value: number) => string
+  t?: (key: string) => string | undefined
+  /** The shop's payment methods, for a return brought back that now pays back another amount. */
+  paymentSettings?: { pos_payment_methods?: unknown; pos_payment_method_kinds?: unknown } | null
   /** Cancelling a return that opened a replacement sale asks about the replacement items (owner, 22 Oct 2026); these are the reads and the write behind it. */
   loadOutstanding?: (returnId: number) => Promise<ReplacementOutstanding | null>
   takeBack?: (outstanding: ReplacementOutstanding, lines: ReplacementLine[]) => Promise<number>
@@ -43,7 +52,7 @@ const CUSTOMER_METHODS = ['restock', 'refund', 'writeoff']
 const SUPPLIER_METHODS = ['refund', 'credit', 'replacement', 'writeoff']
 const STATUS_VALUES = ['completed', 'cancelled']
 
-export default function ReturnsBulkActionModal({ rows, scope, tr, fmtUSD, loadOutstanding, takeBack, validateTakeBack, canTakeBack = false, onCheck, onClose, onApply }: Props) {
+export default function ReturnsBulkActionModal({ rows, scope, tr, fmtUSD, fmtKHR, t, paymentSettings, loadOutstanding, takeBack, validateTakeBack, canTakeBack = false, onCheck, onClose, onApply }: Props) {
   const [field, setField] = useState<ReturnBulkField>('status')
   const methodField = methodFieldForScope(scope)
   const canonicalMethodValues = useMemo(() => scope === 'supplier' ? SUPPLIER_METHODS : CUSTOMER_METHODS, [scope])
@@ -102,6 +111,13 @@ export default function ReturnsBulkActionModal({ rows, scope, tr, fmtUSD, loadOu
   void takenRevision
   const answersReady = choiceItems.every((item) => answerReady(item.outstanding, item.answer))
 
+  // Returns brought back that now pay back another amount: the Worker names them, and each says here how it is paid.
+  const refundMethods: RefundMethods = { configured: configuredSettlementMethods(paymentSettings?.pos_payment_methods), kinds: parsePaymentMethodKinds(paymentSettings?.pos_payment_method_kinds) }
+  const [asked, setAsked] = useState<Array<RefundAsked & { rows: SettlementRow[] }>>([])
+  const refundDue = (item: RefundAsked) => ({ dueUsd: item.due_usd, rate: item.exchange_rate })
+  const refundsReady = asked.every((item) => refundPartsIssue(item.rows, refundDue(item), refundMethods) === null)
+  useEffect(() => setAsked([]), [field, source, target])
+
   const switchField = (next: ReturnBulkField) => {
     setTouched(true)
     const resolved = next === 'status' ? 'status' : methodField
@@ -122,6 +138,8 @@ export default function ReturnsBulkActionModal({ rows, scope, tr, fmtUSD, loadOu
       try {
         payload = await composeCancelPayload({ payload, outstanding, answers, taken: taken.current, takeBack: canTakeBack ? takeBack : undefined, validateTakeBack, check: onCheck })
       } finally { setTakenRevision((revision) => revision + 1) }
+      const named = new Map(asked.map((item) => [item.id, refundPartsBody(item.rows, refundMethods.configured)]))
+      if (named.size) payload = { ...payload, items: payload.items.map((item) => named.has(item.id) ? { ...item, refund_payments: named.get(item.id) } : item) }
       await onApply(payload)
       onClose()
     } catch (error) {
@@ -129,6 +147,11 @@ export default function ReturnsBulkActionModal({ rows, scope, tr, fmtUSD, loadOu
       // changed since the look-up) brings its lines here, so the question is asked again with what is really left.
       const fresh = outstandingFromRefusal(error)
       if (fresh) { absorb(fresh); setLookup('ready') }
+      const refunds = refundsAsked(error)
+      if (refunds) setAsked((current) => [
+        ...current.filter((item) => !refunds.some((next) => next.id === item.id)),
+        ...refunds.map((item) => ({ ...item, rows: initialRefundRows(refundDue(item), storedRefundParts(rows.find((row) => Number(row.id) === item.id)?.refund_payments) ?? [], refundMethods) })),
+      ])
     } finally {
       finishSingleAction(submitRef)
       setSaving(false)
@@ -144,7 +167,7 @@ export default function ReturnsBulkActionModal({ rows, scope, tr, fmtUSD, loadOu
   }
   const pick = (apply: (value: string) => void) => (value: string) => { setTouched(true); apply(value) }
   const money = fmtUSD || ((value: number) => `$${formatMoneyNumber(value)}`)
-  const canApply = !saving && !!matches && !!source && !!target && source !== target && rows.length <= RETURN_BULK_LIMIT && lookup !== 'loading' && answersReady
+  const canApply = !saving && !!matches && !!source && !!target && source !== target && rows.length <= RETURN_BULK_LIMIT && lookup !== 'loading' && answersReady && refundsReady
 
   return (
     <BulkFieldChangeDialog
@@ -168,7 +191,27 @@ export default function ReturnsBulkActionModal({ rows, scope, tr, fmtUSD, loadOu
         field !== 'status' ? tr('return_bulk_method_preserves_values', 'Recorded amounts and item stock actions stay unchanged.', 'ចំនួនទឹកប្រាក់ដែលបានកត់ត្រា និងសកម្មភាពស្តុករបស់ទំនិញនៅតែមិនផ្លាស់ប្តូរ។') : '',
       ].filter(Boolean).join('\n\n')}
       alerts={rows.length > RETURN_BULK_LIMIT ? <p className="text-sm text-red-600">{tr('return_bulk_limit', `Select at most ${RETURN_BULK_LIMIT} returns.`, `ជ្រើសរើសការត្រឡប់មិនលើស ${RETURN_BULK_LIMIT}។`)}</p> : null}
-      list={askIds.length ? (
+      list={asked.length ? (
+        <div data-refund-asked="" className="space-y-3">
+          <p role="alert" className="ui-error">{tr('return_refund_amount_changed', 'The refund amount changed. Choose how it is paid back.')}</p>
+          {asked.map((item) => (
+            <section key={item.id} data-refund-asked-return={item.id}>
+              <div className="flex justify-between gap-3 text-sm font-semibold"><span className="min-w-0 break-all">{item.return_number || `#${item.id}`}</span><span className="shrink-0">{money(item.was_usd)} → {money(item.due_usd)}</span></div>
+              <RefundParts
+                due={refundDue(item)}
+                rows={item.rows}
+                methods={refundMethods}
+                branchId={Number(rows.find((row) => Number(row.id) === item.id)?.branch_id) || null}
+                saving={saving}
+                t={t}
+                fmtUSD={(value) => money(Number(value))}
+                fmtKHR={(value) => fmtKHR ? fmtKHR(Number(value)) : `${formatMoneyNumber(Number(value))}៛`}
+                onChange={(next) => { setTouched(true); setAsked((current) => current.map((entry) => entry.id === item.id ? { ...entry, rows: next } : entry)) }}
+              />
+            </section>
+          ))}
+        </div>
+      ) : askIds.length ? (
         <ReplacementChoiceList
           items={choiceItems}
           loading={lookup === 'loading'}

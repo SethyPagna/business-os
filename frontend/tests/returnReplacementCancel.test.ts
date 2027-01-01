@@ -319,7 +319,7 @@ const pageSource = read('..', 'src', 'components', 'returns', 'Returns.tsx')
 
 await runTest('4. the question is part of the shared review: no second confirm, Apply waits for the look-up, a failed look-up never blocks it', () => {
   assert.doesNotMatch(modalSource + read('..', 'src', 'components', 'returns', 'ReplacementChoiceList.tsx'), /\bconfirm\(|window\.confirm/, 'never the browser\'s confirm()')
-  assert.match(modalSource, /list=\{askIds\.length \? \(\s*<ReplacementChoiceList/, 'the choices sit in the shared review\'s list slot')
+  assert.match(modalSource, /list=\{asked\.length \? \([\s\S]*?\n {6}\) : askIds\.length \? \(\s*<ReplacementChoiceList/, 'the choices sit in the shared review\'s list slot')
   assert.match(modalSource, /<BulkFieldChangeDialog/)
   const canApply = /const canApply = ([^\n]+)\n/.exec(modalSource)?.[1] ?? ''
   assert.match(canApply, /lookup !== 'loading'/, 'Apply waits for the look-up')

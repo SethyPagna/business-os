@@ -67,7 +67,9 @@ import {
   changeRielRoundedDown, exchangeDue, exchangeOverpaymentUsd, exchangePaymentBody, exchangePaymentIssue, exchangeReplacementItems, initialExchangePayRows,
   type ExchangeChangeCurrency,
 } from './helpers/returnExchange.ts'
-import { subtractDecimalSum } from '../../utils/moneyPrecision.ts'
+import RefundParts from './RefundParts.tsx'
+import { initialRefundRows, refundIssueCode, refundPartsBody, refundPartsIssue, salePaidParts } from './helpers/refundParts.ts'
+import { roundMoney4, subtractDecimalSum } from '../../utils/moneyPrecision.ts'
 import { sortLotsForDisplay } from '../../utils/lotDisplayOrder.ts'
 import StockActionIcon from './StockActionIcon.tsx'
 import { parsePaymentMethodKinds } from '../../utils/paymentMethodKind.ts'
@@ -206,6 +208,8 @@ interface SaleRow {
   branch_id?: number | string | null
   sale_status?: string | null
   exchange_rate?: number | string | null
+  payment_method?: string | null
+  payment_details?: unknown
   total_usd?: number | string | null
   created_at?: string | number | Date | null
   items?: SaleItemRow[] | null
@@ -396,6 +400,8 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   // give-back (or an overpayment) is handed out in. All three are dropped the moment anything on the form changes (quoteIntent below).
   const [exchangeQuote, setExchangeQuote] = useState<ExchangeQuoteV1 | null>(null)
   const [payRows, setPayRows] = useState<SettlementRow[]>([])
+  /** The refund lines once the cashier changed them; null shows the first line, all of it by the method the sale was paid with. */
+  const [refundRows, setRefundRows] = useState<SettlementRow[] | null>(null)
   const [changeCurrency, setChangeCurrency] = useState<ExchangeChangeCurrency>('USD')
   const [quoteBusy, setQuoteBusy] = useState(false)
   const [pendingV1, setPendingV1] = useState<PendingReturnCreateV1 | null>(null)
@@ -906,13 +912,21 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
   const exchangeActive = replacementLinesV1.length > 0
   const methodKinds = parsePaymentMethodKinds(settings?.pos_payment_method_kinds)
   const exchangePayIssue = exchangeActive && exchangeQuote ? exchangePaymentIssue(payRows, exchangeQuote, configuredMethods, methodKinds) : null
+  // How the money is paid back (an exchange settles its difference in its own section below).
+  const asksRefundMethods = !!foundSale && replacements.length === 0 && configuredMethods.length > 0
+  const refundMethods = { configured: configuredMethods, kinds: methodKinds }
+  const refundDue = { dueUsd: refundCashUsd, rate: toNumber(foundSale?.exchange_rate) || 4100 }
+  const refundLoweredUsd = Math.max(0, roundMoney4(totalRefund - refundCashUsd))
+  const shownRefundRows = refundRows ?? (foundSale ? initialRefundRows(refundDue, salePaidParts(foundSale), refundMethods) : [])
+  const refundIssue = asksRefundMethods ? refundPartsIssue(shownRefundRows, refundDue, refundMethods) : null
+  const refundBody = asksRefundMethods ? { refund_payments: refundPartsBody(shownRefundRows, configuredMethods) } : {}
   const finalReason    = reason === OTHER_LABEL ? customReason.trim() : reason
   const refuseReason = () => { setReasonRefused(true); document.getElementById('new-return-reason')?.focus() }
   const quoteIntent = JSON.stringify([foundSale?.id, activeItems.map(it => [it.id, it.returnQty, it.stock_action, it.pickedBatchId]), finalReason, notes, returnType, replacements])
   const quoteIntentRef = useRef(quoteIntent)
   quoteIntentRef.current = quoteIntent
   const reviewedIntentRef = useRef<string | null>(null)
-  useEffect(() => { setQuote(null); setExchangeQuote(null); setPayRows([]); reviewedIntentRef.current = null }, [quoteIntent])
+  useEffect(() => { setQuote(null); setExchangeQuote(null); setPayRows([]); setRefundRows(null); reviewedIntentRef.current = null }, [quoteIntent])
 
   // Every line that still owes an answer about WHICH lot. Restock is the only
   // action that puts units back on a shelf, so it is the only one that needs
@@ -994,6 +1008,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
             }))),
             replacement_payment_method: replacementPaymentMethod,
           } : {}),
+          ...refundBody,
       }
       const legacyReturnIdentity = identityForIntent(legacyReturnIdentityRef, legacyReturnIntent, () => ({
         client_request_id: createClientRequestId('return'),
@@ -1075,7 +1090,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
           ? await withLoaderTimeout(() => transport.getReturnExchangeQuoteV1(Number(foundSale?.id), quoted, replacementLinesV1), 'Return quote', RETURN_HISTORY_LOOKUP_TIMEOUT_MS)
           : { quote: await withLoaderTimeout(() => transport.getReturnQuoteV1(Number(foundSale?.id), quoted), 'Return quote', RETURN_HISTORY_LOOKUP_TIMEOUT_MS), exchange: null }
         if (!current()) return
-        setQuote(next.quote); setExchangeQuote(next.exchange); setPayRows(next.exchange ? initialExchangePayRows(next.exchange, configuredMethods) : [])
+        setQuote(next.quote); setExchangeQuote(next.exchange); setPayRows(next.exchange ? initialExchangePayRows(next.exchange, configuredMethods) : []); setRefundRows(null)
         reviewedIntentRef.current = intent; setStep('confirm')
       } catch (error) {
         if (current()) { setQuote(null); notify(T((error as { code?: string })?.code || 'return_v1_review_required', getLoaderErrorMessage(error)), 'error') }
@@ -1105,6 +1120,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
         if (!activeItems.length || !finalReason || itemsMissingLot.length || (exchangeActive && !exchangeQuote)) throw Object.assign(new Error('return_v1_review_required'), { code: 'return_v1_review_required' })
         // The payment is checked before anything is frozen: a short or malformed tender is the operator's to fix on this screen, not a saved request.
         if (exchangeActive && exchangePayIssue) throw Object.assign(new Error('return_exchange_payment'), { code: exchangePayIssue === 'short' ? 'return_exchange_payment_short' : exchangePayIssue === 'riel_cash' ? 'riel_cash_not_hundreds' : 'return_exchange_payment_invalid' })
+        if (refundIssue) throw Object.assign(new Error('return_refund_parts'), { code: refundIssueCode(refundIssue) })
         pending = await transport.prepareReturnCreateV1(user?.id, {
           reason: finalReason, return_type: returnType, notes: notes || null,
           branch_id: foundSale?.branch_id || null,
@@ -1115,6 +1131,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
               damaged_disposition: it.damaged_disposition,
             } : {}),
             ...(it.pickedBatchId != null ? { batch_id: it.pickedBatchId } : {}) })),
+          ...refundBody,
         }, quote, exchangeActive && exchangeQuote
           ? { quote: exchangeQuote, payment: exchangePaymentBody(payRows, exchangeQuote, configuredMethods, changeCurrency), lines: replacementLinesV1 }
           : null)
@@ -1755,7 +1772,10 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
                 <span>{T('total_refunded', 'Total Refund')}</span>
                 <span>{fmtUSD(totalRefund)}</span>
               </div>
-              {replacements.length === 0 && refundCashUsd > 0 ? (
+              {asksRefundMethods ? (
+                <RefundParts due={refundDue} loweredUsd={refundLoweredUsd} rows={shownRefundRows} methods={refundMethods} branchId={foundSale?.branch_id ? Number(foundSale.branch_id) : null}
+                  saving={submitting} t={t} fmtUSD={fmtUSD} fmtKHR={(value) => khr(Number(value))} onChange={setRefundRows} />
+              ) : replacements.length === 0 && refundCashUsd > 0 ? (
                 <CashOutShiftNote branchId={foundSale?.branch_id ? Number(foundSale.branch_id) : null} usd={refundCashUsd} className="mt-2" />
               ) : null}
             </div>
@@ -1859,7 +1879,7 @@ export default function NewReturnModal({ onClose, onSuccess, fmtUSD, notify, ini
             <button onClick={() => setStep('items')} disabled={submitting} className="btn-secondary inline-flex w-11 shrink-0 items-center justify-center px-0 disabled:opacity-50" aria-label={T('back', 'Back')} title={T('back', 'Back')}>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>
-            <button onClick={handleSubmit} disabled={!pendingLoaded || !!pendingError || submitting || (isV1Sale && (!quote || reviewedIntentRef.current !== quoteIntent || (exchangeActive && (!exchangeQuote || !!exchangePayIssue))))}
+            <button onClick={handleSubmit} disabled={!pendingLoaded || !!pendingError || submitting || !!refundIssue || (isV1Sale && (!quote || reviewedIntentRef.current !== quoteIntent || (exchangeActive && (!exchangeQuote || !!exchangePayIssue))))}
               className="btn-primary inline-flex flex-1 items-center justify-center gap-1.5 text-sm disabled:opacity-50">
               {submitting
                 ? <><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> {T('submitting', 'Processing…')}</>
