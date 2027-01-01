@@ -15,7 +15,8 @@
  * RUN IT (from the repository root, after `npm run build` in frontend/ and a clean or committed tracked tree):
  *     node cloudflare/scripts/e2e-money-fixture.cjs
  *   env: E2E_MONEY_PORT (4351), E2E_MONEY_DIST (frontend/dist), E2E_MONEY_ALLOW_DIRTY=1 (serve a dirty tree;
- *   the provenance is then reported as dirty in /__fixture/ready and a spec can refuse it).
+ *   the provenance is then reported as dirty in /__fixture/ready and a spec can refuse it);
+ *   E2E_MONEY_DAY_USED=96 (the Free plan, with that per cent of the day's database allowance used and the switch `governor` on).
  * Stop it with POST /__fixture/shutdown or Ctrl-C.
  *
  * WHAT IT SEEDS (all of it in SEED below, exported, and served by /__fixture/ready so a spec never copies a
@@ -120,6 +121,7 @@ async function startMoneyFixture(options = {}) {
   const port = Number(options.port || process.env.E2E_MONEY_PORT || 4351)
   const origin = `http://127.0.0.1:${port}`
   const dist = path.resolve(options.dist || process.env.E2E_MONEY_DIST || path.join(repo, 'frontend/dist'))
+  const dayUsed = Number(options.dayUsed ?? process.env.E2E_MONEY_DAY_USED) || 0
   const allowDirty = options.allowDirty ?? process.env.E2E_MONEY_ALLOW_DIRTY === '1'
   const info = { startedAtUTC: new Date().toISOString(), runtime: process.version, origin, dist, migrations: [], outboundRefusals: [] }
 
@@ -135,7 +137,7 @@ async function startMoneyFixture(options = {}) {
     modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'],
     d1Databases: ['DB'], r2Buckets: ['ASSETS'], kvNamespaces: ['CACHE'],
     durableObjects: { BROADCAST_HUB: 'BroadcastHub', SYNC_UPLOADS: 'SyncUploadSession' },
-    bindings: { PLAN_TIER: 'paid', BUSINESS_OS_LOCAL_DEV: '1', BUSINESS_OS_PUBLIC_URL: origin, BUSINESS_OS_ADMIN_URL: origin, BUSINESS_OS_ORGANIZATION_SLUG: 'leang-cosmetics', BUSINESS_OS_ORGANIZATION_NAME: SEED.organizationName, PORTAL_ABUSE_HMAC_SECRET: randomBytes(32).toString('hex') },
+    bindings: { PLAN_TIER: dayUsed ? 'free' : 'paid', BUSINESS_OS_LOCAL_DEV: '1', BUSINESS_OS_PUBLIC_URL: origin, BUSINESS_OS_ADMIN_URL: origin, BUSINESS_OS_ORGANIZATION_SLUG: 'leang-cosmetics', BUSINESS_OS_ORGANIZATION_NAME: SEED.organizationName, PORTAL_ABUSE_HMAC_SECRET: randomBytes(32).toString('hex') },
     outboundService: request => { info.outboundRefusals.push({ method: request.method, url: request.url }); return new Response('External network refused by local fixture', { status: 503 }) },
     log: new Log(LogLevel.ERROR),
   })
@@ -222,6 +224,12 @@ async function startMoneyFixture(options = {}) {
     const login = await dispatch('/api/auth/login', 'POST', { username: SEED.actors.admin.username, password: SEED.password, organizationId: org.id }, undefined)
     if (login.status !== 200 || !login.cookie) throw new Error(`Actual admin fixture login failed: ${login.status} ${JSON.stringify(login.body)}`)
     const adminCookie = login.cookie.split(';')[0]
+    if (dayUsed) {
+      await run("INSERT INTO quota_usage(resource,window_key,used) VALUES('d1_rows_read',date('now'),?) ON CONFLICT(resource,window_key) DO UPDATE SET used=excluded.used", 50_000 * dayUsed)
+      const switches = await dispatch('/api/runtime/read-switches', 'GET', undefined, adminCookie)
+      const on = await dispatch('/api/runtime/read-switches', 'PUT', { name: 'governor', state: 'on', expectedEpoch: switches.body.epoch }, adminCookie)
+      if (on.status !== 200) throw new Error(`The switch governor could not be turned on: ${on.status} ${JSON.stringify(on.body)}`)
+    }
     info.foreignKeyCheck = await all('PRAGMA foreign_key_check')
     if (info.foreignKeys[0]?.foreign_keys !== 1 || info.foreignKeyCheck.length) throw new Error('Native fixture foreign-key enforcement/check failed')
 
