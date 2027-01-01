@@ -307,8 +307,9 @@ test.describe('Count tasks', () => {
     await openSection(page)
     await expect(taskRow(page).locator('[data-task-waiting]')).toBeVisible({ timeout: 30_000 })
     const sheet = await openSheet(page)
-    await expect(sheet.locator('[data-task-detail-row="created_by"]')).toContainText('@boss')
-    await expect(sheet.locator('[data-task-detail-row="picked_up"]')).toContainText('@sok')
+    await expect(sheet.locator('[data-task-detail-row="created_by"]')).toContainText('boss')
+    await expect(sheet.locator('[data-task-detail-row="picked_up"]')).toContainText('sok')
+    await expect(sheet.locator('[data-task-detail-row]').filter({ hasText: '@' })).toHaveCount(0)
     await expect(dialog(page).locator('[data-task-waiting]')).toHaveText(EN.inventory_check_task_waiting)
     await sheet.locator('[data-task-action="history"]').click()
     await expect(sheet.locator('[data-task-event="issued"]')).toBeVisible()
@@ -401,7 +402,7 @@ test.describe('Count tasks', () => {
     await openSection(admin.page, 'tasks')
     const sheet = await openSheet(admin.page, 't-6')
     await expect(sheet.locator('[data-task-detail-row="closed"]')).toContainText(EN.inventory_check_task_closed_unapproved)
-    await expect(sheet.locator('[data-task-detail-row="closed"]')).toContainText('@dara')
+    await expect(sheet.locator('[data-task-detail-row="closed"]')).toContainText('· dara ·')
     await sheet.locator('[data-task-action="history"]').click()
     await expect(sheet.locator('[data-task-event="closed_without_approval"]')).toBeVisible()
     await expect(sheet).not.toContainText(EN.inventory_check_task_approved_by.replace('{name}', ''))
@@ -480,7 +481,8 @@ test.describe('Count tasks', () => {
       else expect(await name.evaluate(node => { const text = node.firstChild as Text; const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, Math.min(12, text.length)); return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1 }), 'the first 12 characters of the title show').toBe(true)
       if (width >= 1280 && language === 'en') {
         const cell = row.locator('[data-task-picker]')
-        await expect(cell).toContainText('@sokvannak1')
+        await expect(cell).toContainText('sokvannak1')
+        await expect(cell).not.toContainText('@')
         expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth), 'a 10-character name is not cut').toBe(true)
       }
       const boxes: Array<{ x: number; y: number; width: number; height: number }> = []
