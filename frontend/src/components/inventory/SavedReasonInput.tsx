@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import SuggestionTextInput, { type SuggestionTextInputProps } from './SuggestionTextInput.tsx'
+import SuggestionTextInput, { type SuggestionTextInputProps } from '../shared/SuggestionTextInput.tsx'
 import { useSavedStockReasonCatalog } from '../../utils/useSavedStockReasons.ts'
 
 // A stock reason field offering the saved reasons of one type. The list is read only when the field is first opened.

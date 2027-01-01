@@ -121,7 +121,7 @@ await check('a fetched list is asked for only when the field is first opened', a
 await check('the saved stock reasons are read when the field is opened, never on load', async () => {
   let reads = 0
   const page = await harness.mount({
-    component: 'components/shared/SavedReasonInput.tsx',
+    component: 'components/inventory/SavedReasonInput.tsx',
     props: { type: 'transfer', id: 'reason', value: '', ariaLabel: 'Reason', onChange: () => {} },
     app,
     doubles: { 'api/inventoryTransport.ts': { getInventoryReasons: async () => { reads += 1; return { items: [{ id: 'a', type: 'transfer', label: 'Restock' }, { id: 'b', type: 'adjust', label: 'Broken' }] } } } },

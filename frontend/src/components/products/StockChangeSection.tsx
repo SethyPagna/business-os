@@ -45,7 +45,7 @@ import ProductNameRail from '../shared/ProductNameRail'
 // N13: a receipt id is never truncated -- it is shown in full and copied in
 // one tap, through the same component the Sale and Return detail modals use.
 import CopyableId from '../shared/CopyableId.tsx'
-import SavedReasonInput from '../shared/SavedReasonInput.tsx'
+import SavedReasonInput from '../inventory/SavedReasonInput.tsx'
 import Pencil from 'lucide-react/dist/esm/icons/pencil.js'
 import Undo2 from 'lucide-react/dist/esm/icons/undo-2.js'
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw.js'
