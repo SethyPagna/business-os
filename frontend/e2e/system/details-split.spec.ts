@@ -37,16 +37,17 @@ test.beforeEach(async ({ page, request, isMobile }) => {
   // A busy machine: the page itself says that the answer took too long, and a person presses Retry.
   await page.addLocatorHandler(page.getByText(/took longer than \d+s/).first(), () => page.getByRole('button', { name: 'Retry', exact: true }).first().click())
   await signInAs(page, 'admin', seed)
-  for (let made = await count('SELECT COUNT(*) AS n FROM sales'); made < 2; made += 1) {
+  const ofCustomer = `FROM sales WHERE customer_name='${seed.customer.name}'`
+  for (let made = await count(`SELECT COUNT(*) AS n ${ofCustomer}`); made < 2; made += 1) {
     await openPos(page, seed)
     await addToCart(page, seed.products[made], seed.products[made].lots[0], 1)
     await attachCustomer(page, seed.customer.name)
     await tapExact(page, 'usd')
     await completeSale(page, 'completed')
-    await expect.poll(() => count('SELECT COUNT(*) AS n FROM sales')).toBe(made + 1)
+    await expect.poll(() => count(`SELECT COUNT(*) AS n ${ofCustomer}`)).toBe(made + 1)
     await page.waitForTimeout(2500) // the till has the answer
   }
-  receipts = (await selectRows(request, 'SELECT receipt_number FROM sales ORDER BY id')).map((sale) => String(sale.receipt_number))
+  receipts = (await selectRows(request, `SELECT receipt_number ${ofCustomer} ORDER BY id`)).map((sale) => String(sale.receipt_number))
 })
 
 const panel = (page: Page) => page.locator('body > .window-beside > :not(.beside-divider)').filter({ visible: true })

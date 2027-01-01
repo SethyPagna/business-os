@@ -46,9 +46,9 @@ const products = readFrontend('src/components/products/Products.tsx')
 
 runTest('ProductDesktopRow and ProductMobileCard are memoized components', () => {
   assert.match(products, /import \{ Suspense, memo, useState, useEffect, useCallback, useMemo, useRef \} from 'react'/, 'Products.tsx must import memo from react')
-  assert.match(products, /function ProductDesktopRowComponent\(\{ product: p, indented = false, ctx \}: \{ product: ProductRecord; indented\?: boolean; ctx: ProductRowCtx \}\) \{/, 'a standalone desktop row component must exist, taking product/indented/ctx as props')
+  assert.match(products, /function ProductDesktopRowComponent\(\{ product: p, indented = false, open = false, ctx \}: \{ product: ProductRecord; indented\?: boolean; open\?: boolean; ctx: ProductRowCtx \}\) \{/, 'a standalone desktop row component must exist, taking product/indented/ctx as props')
   assert.match(products, /const ProductDesktopRow = memo\(ProductDesktopRowComponent\)/, 'the desktop row component must be wrapped in memo')
-  assert.match(products, /function ProductMobileCardComponent\(\{ product: p, indented = false, ctx \}: \{ product: ProductRecord; indented\?: boolean; ctx: ProductRowCtx \}\) \{/, 'a standalone mobile card component must exist, taking product/indented/ctx as props')
+  assert.match(products, /function ProductMobileCardComponent\(\{ product: p, indented = false, open = false, ctx \}: \{ product: ProductRecord; indented\?: boolean; open\?: boolean; ctx: ProductRowCtx \}\) \{/, 'a standalone mobile card component must exist, taking product/indented/ctx as props')
   assert.match(products, /const ProductMobileCard = memo\(ProductMobileCardComponent\)/, 'the mobile card component must be wrapped in memo')
 })
 
@@ -59,8 +59,8 @@ runTest('the row components are defined at module scope, not recreated inside Pr
 })
 
 runTest('renderDesktopProductRow/renderMobileProductCard now delegate to the memoized components with a shared ctx', () => {
-  assert.match(products, /const renderDesktopProductRow = useCallback\(\(p: ProductRecord, \{ indented = false \}: \{ indented\?: boolean \} = \{\}\) => \(\s*<ProductDesktopRow key=\{p\.id\} product=\{p\} indented=\{indented\} ctx=\{productRowCtx\} \/>\s*\), \[productRowCtx\]\)/, 'renderDesktopProductRow must render <ProductDesktopRow> instead of building the row JSX inline')
-  assert.match(products, /const renderMobileProductCard = useCallback\(\(p: ProductRecord, \{ indented = false \}: \{ indented\?: boolean \} = \{\}\) => \(\s*<ProductMobileCard key=\{p\.id\} product=\{p\} indented=\{indented\} ctx=\{productRowCtx\} \/>\s*\), \[productRowCtx\]\)/, 'renderMobileProductCard must render <ProductMobileCard> instead of building the card JSX inline')
+  assert.match(products, /const renderDesktopProductRow = useCallback\(\(p: ProductRecord, \{ indented = false \}: \{ indented\?: boolean \} = \{\}\) => \(\s*<ProductDesktopRow key=\{p\.id\} product=\{p\} indented=\{indented\} open=\{openProductId === p\.id\} ctx=\{productRowCtx\} \/>\s*\), \[productRowCtx, openProductId\]\)/, 'renderDesktopProductRow must render <ProductDesktopRow> instead of building the row JSX inline')
+  assert.match(products, /const renderMobileProductCard = useCallback\(\(p: ProductRecord, \{ indented = false \}: \{ indented\?: boolean \} = \{\}\) => \(\s*<ProductMobileCard key=\{p\.id\} product=\{p\} indented=\{indented\} open=\{openProductId === p\.id\} ctx=\{productRowCtx\} \/>\s*\), \[productRowCtx, openProductId\]\)/, 'renderMobileProductCard must render <ProductMobileCard> instead of building the card JSX inline')
   assert.match(products, /const productRowCtx = useMemo<ProductRowCtx>\(\(\) => \(\{/, 'a single shared ctx object must be built via useMemo so its identity is stable across unrelated renders')
 })
 
