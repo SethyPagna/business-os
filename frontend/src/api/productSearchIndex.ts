@@ -222,6 +222,8 @@ async function load(force: boolean): Promise<void> {
     if (!current()) return
     state.checkedAt = state.confirmedAt = Date.now()
     if (state.staleMarks === staleMarksAtStart) state.stale = false
+    // Only what can change an answer is announced: a page sends its search again on it, which cancels the one under way.
+    const news = changed || !state.index || state.status !== 'ready'
     if (changed || !state.index) {
       const index = await buildIndex(state.pages)
       if (!current()) return
@@ -229,7 +231,7 @@ async function load(force: boolean): Promise<void> {
       writeStored(state.pages, scope)
     }
     state.status = 'ready'
-    notify()
+    if (news) notify()
   } catch (error) {
     if (!current()) return
     state.checkedAt = Date.now()

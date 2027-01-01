@@ -102,9 +102,17 @@ assert.equal(classifyCreateMatches({ name: 'Brand 12 night cream' }, await look(
 shop.push({ id: 4301, name: 'Brand 13 night cream', brand: 'Brand 13', barcode: '', selling_price_usd: 7 })
 await look('Brand 13 night cream')
 assert.deepEqual(asked, [], 'just confirmed: not asked again')
+let told = state.generation
 state.checkedAt = state.confirmedAt = Date.now() - 21_000
 assert.equal(classifyCreateMatches({ name: 'Brand 13 night cream' }, await look('Brand 13 night cream')).kind, 'exact_twin')
 assert.deepEqual(asked, ['ids:1'])
+assert.equal(state.generation, told + 1, 'the pages hear of a change')
+// A check that finds nothing new is not announced: a page under the form would send its search again and cancel this one.
+told = state.generation
+state.checkedAt = state.confirmedAt = Date.now() - 21_000
+pagesAsked = 0
+await look('Brand 13 night cream')
+assert.deepEqual([pagesAsked > 0, state.generation], [true, told])
 shop.pop()
 
 // A list that cannot vouch for "nothing found" is not believed: the server is asked, as it always was.
