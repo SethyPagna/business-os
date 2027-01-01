@@ -51,6 +51,8 @@ interface IndexPage {
   buckets: number[]
   hash: string
   rows?: IndexRow[]
+  // The ids of this page that are group headers. A Worker from before the page grouped the Conflicts does not send it.
+  groupRows?: number[]
   unchanged?: boolean
 }
 
@@ -58,6 +60,7 @@ interface StoredPage {
   page: number
   hash: string
   rows: IndexRow[]
+  groupRows?: number[]
 }
 
 interface StoredIndex {
@@ -83,7 +86,9 @@ const state: {
   inflight: Promise<void> | null
   // Counts epoch resets: a load that began before one describes another database state and must not store anything.
   resets: number
-} = { status: 'idle', index: null, pages: new Map(), scope: null, checkedAt: 0, confirmedAt: 0, stale: true, staleMarks: 0, generation: 0, inflight: null, resets: 0 }
+  // Counts the revalidations the server answered: a load that fails keeps the old pages, and this tells its caller so.
+  confirmed: number
+} = { status: 'idle', index: null, pages: new Map(), scope: null, checkedAt: 0, confirmedAt: 0, stale: true, staleMarks: 0, generation: 0, inflight: null, resets: 0, confirmed: 0 }
 
 const listeners = new Set<() => void>()
 function notify(): void {
@@ -184,11 +189,11 @@ async function revalidate(scope: ActorReadScope, mark: number): Promise<boolean>
     if (!answer || answer.format !== INDEX_FORMAT || !buckets.includes(answer.page)) continue
     if (answer.unchanged) {
       const kept = held.get(answer.page)
-      if (kept) next.set(answer.page, kept)
+      if (kept) next.set(answer.page, { ...kept, groupRows: answer.groupRows })
       continue
     }
     if (!Array.isArray(answer.rows)) continue
-    next.set(answer.page, { page: answer.page, hash: answer.hash, rows: answer.rows })
+    next.set(answer.page, { page: answer.page, hash: answer.hash, rows: answer.rows, groupRows: answer.groupRows })
     changed = true
   }
   if (next.size !== held.size || [...held.keys()].some((page) => !next.has(page))) changed = true
@@ -221,6 +226,7 @@ async function load(force: boolean): Promise<void> {
     const changed = await revalidate(scope, mark)
     if (!current()) return
     state.checkedAt = state.confirmedAt = Date.now()
+    state.confirmed += 1
     if (state.staleMarks === staleMarksAtStart) state.stale = false
     // Only what can change an answer is announced: a page sends its search again on it, which cancels the one under way.
     const news = changed || !state.index || state.status !== 'ready'
@@ -258,6 +264,21 @@ async function loadAndCatchUp(force: boolean): Promise<void> {
   const marksAtStart = state.staleMarks
   await load(force)
   if (state.stale && state.staleMarks !== marksAtStart && state.index) await load(false)
+}
+
+/**
+ * The name and barcode of every active product that is not a group header, by id, as the server has them at this call (it asks, by hash). Null when
+ * this account, this Worker or this moment cannot say: the caller then asks the Worker to compare the products.
+ */
+export async function readCurrentProductNames(): Promise<Array<{ id: number; name: string; barcode: string }> | null> {
+  // A load that already runs may have begun before the change this caller wants to see.
+  if (state.inflight) await state.inflight
+  const before = state.confirmed
+  await ensureProductSearchIndex(true)
+  const pages = [...state.pages.values()]
+  if (state.confirmed === before || state.status !== 'ready' || pages.some((page) => !Array.isArray(page.groupRows))) return null
+  const headers = new Set(pages.flatMap((page) => page.groupRows ?? []))
+  return pages.flatMap((page) => page.rows.filter(([id]) => !headers.has(id)).map(([id, name, , , barcode]) => ({ id, name, barcode }))).sort((a, b) => a.id - b.id)
 }
 
 export function markProductSearchIndexStale(): void {
@@ -313,7 +334,7 @@ export interface ListedProduct { id: number; name: string; brand: string; barcod
 
 // How old the list may be for a "nothing found": no older than a server answer kept by http.ts. An import saves products without a push.
 const CONFIRMED_FOR_MS = 20_000
-const comparedNames = new WeakMap<StoredPage, string[]>()
+const comparedNames = new WeakMap<IndexRow[], string[]>()
 
 /**
  * What the whole catalogue holds for a typed text, from the list on this device alone: up to `limit` products like it, best first, and every
@@ -337,8 +358,8 @@ export async function readConfirmedProductList(query: string, limit: number, sam
   const matches: ListedProduct[] = []
   for (const page of state.pages.values()) {
     if (page.rows.some((row) => typeof row[1] !== 'string')) return null
-    let names = comparedNames.get(page)
-    if (!names) comparedNames.set(page, names = page.rows.map((row) => normalize(row[1])))
+    let names = comparedNames.get(page.rows)
+    if (!names) comparedNames.set(page.rows, names = page.rows.map((row) => normalize(row[1])))
     for (const [at, [id, name, brand, , barcode]] of page.rows.entries()) {
       const row = { id, name, brand, barcode }
       const rank = ranks.get(id)

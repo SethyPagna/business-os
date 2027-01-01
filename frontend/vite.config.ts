@@ -747,6 +747,9 @@ function manualChunks(id: string): string | undefined {
     if (normalized.endsWith('/src/utils/historyHelpers.ts')) return 'route-sync-utils'
     if (normalized.endsWith('/src/utils/bulkOps.ts')) return 'route-sync-utils'
     if (normalized.endsWith('/src/utils/groupedRecords.ts')) return 'shared-ui'
+    // The groups of the Conflicts tab, loaded by import() when it opens. In app-api-methods they would pull the search list into the storefront's first load; under a
+    // name of their own Rollup files the helpers they share with other pages (productGrouping, productDetailRule) there too, and the chunks load each other in a circle.
+    if (normalized.endsWith('/src/api/productConflictGroups.ts') || normalized.endsWith('/src/utils/productConflictGroups.ts')) return undefined
     if (normalized.endsWith('/src/api/methods.ts')) return 'app-api-methods'
     if (normalized.endsWith('/src/api/contactReadTransport.ts')) return 'contact-read-api'
     if (normalized.endsWith('/src/api/contactWriteTransport.ts')) return 'contact-write-api'

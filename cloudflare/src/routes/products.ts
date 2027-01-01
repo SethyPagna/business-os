@@ -793,7 +793,7 @@ async function loadImageOnlyFacets(
   const fields = ([['brands', 'brand', imageOnly.facets.brand], ['categories', 'category', imageOnly.facets.category]] as const)
     .filter(([, , granted]) => granted)
   if (!fields.length) return {}
-  const withoutSearch = { ...query, query: '', q: '', search: '' }
+  const withoutSearch = { ...query, query: '', q: '', search: '', rankIds: '', rankTiers: '' }
   const statements = fields.map(([, field]) => {
     const filters = buildSearchFilters({ ...withoutSearch, [field]: '' }, lowStock)
     pushReceivedWindow(filters.where, filters.params, imageOnly.received)
@@ -1955,7 +1955,7 @@ export async function buildProductSearchIndexPage(env: Env, page: number, versio
         UNION ALL
         SELECT CAST((SELECT MIN(id) FROM products WHERE id >= (n + 1) * @size) / @size AS INTEGER) FROM bucket WHERE n IS NOT NULL LIMIT 10000
       ) SELECT n FROM bucket WHERE n IS NOT NULL`).all<{ n: number }>({ size: SEARCH_INDEX_PAGE_IDS }),
-    db.prepare(`SELECT id, name, brand, category, barcode, sku FROM products
+    db.prepare(`SELECT id, name, brand, category, barcode, sku, COALESCE(is_group, 0) AS is_group FROM products
       WHERE id >= @lo AND id < @hi AND ${catalogProductSql('products', false)} ORDER BY id`).all<Record<string, unknown>>({ lo, hi }),
   ])
   const text = (value: unknown): string => (value == null ? '' : String(value))
@@ -1970,6 +1970,8 @@ export async function buildProductSearchIndexPage(env: Env, page: number, versio
     // "all": until 1 January 2027 an account without the cost right was sent these rows without their texts, under the hash of the full rows. A device keeps what it holds
     // while the hash is the same, so the hash had to change once.
     hash: fnv1aHex(`${SEARCH_INDEX_FORMAT}:all:${page}:${body}`),
+    // Header rows are searched like any product, but are no product the Conflicts tab compares. Outside the hash, so a held page is never sent again for it.
+    groupRows: rows.filter((row) => Number(row.is_group) !== 0).map((row) => Number(row.id)),
     rows: packed,
   }
 }
@@ -1986,7 +1988,7 @@ app.get('/search-index', async (c) => {
     () => buildProductSearchIndexPage(c.env, page, version), cacheIdentity(c))
   c.header('Cache-Control', 'private, no-store')
   if (have && have === payload.hash) {
-    return c.json({ format: payload.format, version: payload.version, page: payload.page, buckets: payload.buckets, pageIds: payload.pageIds, hash: payload.hash, unchanged: true })
+    return c.json({ format: payload.format, version: payload.version, page: payload.page, buckets: payload.buckets, pageIds: payload.pageIds, hash: payload.hash, groupRows: payload.groupRows, unchanged: true })
   }
   // Not c.json: the cost wall (lib/acquisitionCostAccess.ts) reads a text under `rows` as packed money data and empties it. These rows are an id, a name and search words, the same
   // for everyone who may ask (test-search-list-for-everyone-pure.cjs pins the columns).
@@ -7206,14 +7208,17 @@ app.post('/merge-duplicates', async (c) => {
 // ---------------------------------------------------------------------------
 // The cached groups with every member's displayed values read live by primary key. Null when a member no longer is what the group was built from (renamed,
 // re-barcoded, deactivated, now a group parent): the caller recomputes, so a write that never announced itself cannot keep a stale group on screen.
+async function readLiveClusterMembers(env: Env, ids: readonly number[]): Promise<PossiblySameProductEntry[]> {
+  // One statement whatever the number of members, seeking by primary key: the unary + keeps the planner off the is_active index (a walk of every active product).
+  return getDb(env).prepare(`SELECT p.id, p.name, p.barcode, p.cost_price_usd, p.cost_price_khr, p.selling_price_usd, p.image_path,
+      COALESCE((SELECT SUM(bs.quantity) FROM branch_stock bs WHERE bs.product_id = p.id), 0) AS stock_quantity
+    FROM products p WHERE p.id IN (SELECT value FROM json_each(@ids)) AND ${catalogProductSql('p', false)} AND COALESCE(p.is_group, 0) = 0`).all<PossiblySameProductEntry>({ ids: JSON.stringify(ids) })
+}
+
 async function withLiveClusterMembers(env: Env, clusters: PossiblySameProductCluster[]): Promise<PossiblySameProductCluster[] | null> {
   const ids = [...new Set(clusters.flatMap((cluster) => cluster.products.map((member) => Number(member.id))))]
   if (!ids.length) return clusters
-  const db = getDb(env)
-  // One statement whatever the number of members, seeking by primary key: the unary + keeps the planner off the is_active index (a walk of every active product).
-  const rows = await db.prepare(`SELECT p.id, p.name, p.barcode, p.cost_price_usd, p.cost_price_khr, p.selling_price_usd, p.image_path,
-      COALESCE((SELECT SUM(bs.quantity) FROM branch_stock bs WHERE bs.product_id = p.id), 0) AS stock_quantity
-    FROM products p WHERE p.id IN (SELECT value FROM json_each(@ids)) AND ${catalogProductSql('p', false)} AND COALESCE(p.is_group, 0) = 0`).all<PossiblySameProductEntry>({ ids: JSON.stringify(ids) })
+  const rows = await readLiveClusterMembers(env, ids)
   const live = new Map(rows.map((row) => [Number(row.id), row]))
   for (const cluster of clusters) {
     for (const member of cluster.products) {
@@ -7262,11 +7267,19 @@ app.get('/possible-duplicates', async (c) => {
   if (getActionTier(user, 'products', 'merge_duplicates') !== 'full') {
     return c.json({ success: false, error: 'You do not have permission to perform this action' }, 403)
   }
+  // ?rulings=1 and ?members=: for a page that groups the names and barcodes it holds itself (frontend utils/productConflictGroups.ts): every "keep separate" ruling, and what a
+  // group shows of these products, read live.
+  if (c.req.query('rulings') !== undefined) {
+    const rulings = await getDb(c.env).prepare('SELECT cluster_type, cluster_value FROM product_duplicate_dismissals').all<{ cluster_type: string; cluster_value: string }>({})
+    return c.json({ success: true, rulings: rulings.map((row) => [row.cluster_type, row.cluster_value]) })
+  }
   // ?ids=: only the same-barcode groups of these products, read live. The Products list marks its rows with it.
-  const asked = c.req.query('ids')
+  const members = c.req.query('members')
+  const asked = members ?? c.req.query('ids')
   if (asked !== undefined) {
     const ids = [...new Set(asked.split(',').map(Number))]
     if (ids.length > 2_000 || !ids.every((id) => Number.isSafeInteger(id) && id > 0)) return c.json({ success: false, error: 'ids must be product ids' }, 400)
+    if (members !== undefined) return c.json({ success: true, members: await readLiveClusterMembers(c.env, ids) })
     return c.json({ success: true, clusters: await withLiveClusterMembers(c.env, await findSameBarcodeClusters(getDb(c.env), ids)) ?? [] })
   }
   // Which products look the same depends on products rows and the dismissals, never on stock, so the groups are keyed on the products version alone and live for

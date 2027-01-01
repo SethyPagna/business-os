@@ -13,8 +13,8 @@
    "WITH RECURSIVE bucket(n) AS ( SELECT CAST((SELECT MIN(id) FROM products WHERE id >= 0) / ?1 AS INTEGER) UNION "
   ],
   [
-   "f47748666ebe",
-   "SELECT id, name, brand, category, barcode, sku FROM products WHERE id >= ?1 AND id < ?2 AND +products.is_activ"
+   "74106c73d8e4",
+   "SELECT id, name, brand, category, barcode, sku, COALESCE(is_group, 0) AS is_group FROM products WHERE id >= ?1"
   ]
  ]
 }
