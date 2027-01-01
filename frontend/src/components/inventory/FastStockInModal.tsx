@@ -418,8 +418,10 @@ export default function FastStockInModal({
   // Beside sent lines only one that the server let go again (stockRuleAsk) can be open in the row, and that one may be changed.
   const entryLocked = detailsLocked && !(editedLine && !receivingDetailsLocked(submissionsRef.current, [editedLine]))
   const submissionLockCode = pendingLines.map(line => productCreationRefusal(submissionsRef.current, line)).find(Boolean) || 'receiving_submission_locked'
-  const destinationInvalid = (mode === 'add' && !activeReceivingDestination(branchId, receivingBranchOptions))
-    || receivingDestinationRefusal(branchId, receivingBranchOptions, pendingLines, submissionsRef.current) === 'receiving_branch_inactive'
+  // Nothing is said about the branch before the branches are read: an empty list is not an inactive branch.
+  const branchesRead = branchOptions.length > 0 || receivingBranchOptions.length > 0
+  const destinationInvalid = branchesRead && ((mode === 'add' && !activeReceivingDestination(branchId, receivingBranchOptions))
+    || receivingDestinationRefusal(branchId, receivingBranchOptions, pendingLines, submissionsRef.current) === 'receiving_branch_inactive')
   const destinationError = (lines: readonly StockSessionLine[]) => {
     overlayReceivingProductAttempts(user?.id, submissionsRef.current, lines)
     return receivingDestinationRefusal(destinationRef.current.branchId, destinationRef.current.options, lines, submissionsRef.current)
@@ -988,6 +990,7 @@ export default function FastStockInModal({
   // ---- + Create "text" -> ProductForm -> the payload is held on the line ----
   const createText = mode === 'add' && canCreate && !picked && query.trim().length >= 2 && searchCompleteFor === query.trim() ? query.trim() : null
   const openCreate = () => {
+    if (!branchesRead) { notify(tr('loading', 'Loading...'), 'info'); return }
     if (!activeReceivingDestination(branchId, receivingBranchOptions) || detailsLocked) { notify(stockFailureText({ code: detailsLocked ? submissionLockCode : 'receiving_branch_inactive' }, tr, ''), 'error'); return }
     const text = query.trim()
     if (!text) return
