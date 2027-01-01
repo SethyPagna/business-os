@@ -8023,7 +8023,7 @@
   "merge_duplicates_preview_blocked_groups": "ក្រុម {count} ត្រូវបានដាក់ឱ្យនៅដាច់ដោយឡែក ហើយនឹងនៅដដែល។",
   "merge_duplicates_stop": "បញ្ឈប់ ហើយរក្សាករណីដែលបានបញ្ចប់",
   "merge_duplicates_undo_unavailable": "ការបញ្ចូលគ្នាត្រូវបានរក្សាទុក ប៉ុន្តែមិនអាចមិនធ្វើវិញបានសម្រាប់ {count} ករណី ព្រោះកំណត់ត្រាស្ដារឡើងវិញមិនទាន់រក្សាទុករួច។",
-  "portal_legal_footer_independent": "Leang Cosmetics ជាអ្នកលក់រាយផលិតផលសម្រស់ឯករាជ្យនៅកម្ពុជា។",
+  "portal_legal_footer_independent": "{name} ជាអ្នកលក់រាយផលិតផលសម្រស់ឯករាជ្យនៅកម្ពុជា។",
   "portal_legal_business_fallback": "អាជីវកម្មនេះ",
   "portal_legal_terms_returns_h": "គោលការណ៍ប្រគល់ទំនិញមកវិញ",
   "portal_legal_terms_returns_b": "អ្នកអាចប្រគល់ទំនិញដែលមិនទាន់បើកមកវិញក្នុងរយៈពេល ៧ ថ្ងៃ។ សូមនាំវិក្កយបត្រមកជាមួយ។",

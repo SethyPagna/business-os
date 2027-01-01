@@ -353,20 +353,20 @@ export type PortalHeaderControlsProps = Pick<PortalDockProps, 'copy' | 'darkMode
 }
 
 /**
- * The controls beside the shop name (owner, 4 Dec 2026): Contact, Saved, Account, Language and Theme are in the top row from the first paint. Below
- * 640 px the row keeps Contact, Saved and Account and puts Language and Theme behind ONE overflow button, so the name keeps its room.
+ * The controls beside the shop name (owner, 4 Dec 2026): Contact, Saved, Account, Language and Theme are in the top row from the first paint. All five
+ * fit from 360 px; only a narrower phone puts Language and Theme behind ONE overflow button, so the name keeps its room.
  */
 export function PortalHeaderControls(props: PortalHeaderControlsProps) {
   const { copy, darkMode, contactChannels, onOpenAccount, accountSignedIn = false, onOpenWishlist, wishlistCount = 0, languageEnabled, languageOptions, activeLanguage, changePageLanguage, toggleTheme, siteControls = true } = props
   const themeLabel = darkMode ? copy('switch_to_light_mode', 'Switch to light mode') : copy('switch_to_dark_mode', 'Switch to dark mode')
   const themeButton = (hiddenOnPhone: boolean) => (
-    <button type="button" data-portal-header-button="theme" className={`${HEADER_BUTTON} ${hiddenOnPhone ? 'max-sm:hidden' : ''}`} onClick={toggleTheme}>
+    <button type="button" data-portal-header-button="theme" className={`${HEADER_BUTTON} ${hiddenOnPhone ? 'max-[359px]:hidden' : ''}`} onClick={toggleTheme}>
       {darkMode ? <Sun aria-hidden="true" className="h-5 w-5" /> : <Moon aria-hidden="true" className="h-5 w-5" />}
       <span key={darkMode ? 'to-light' : 'to-dark'} className="pointer-events-none absolute inset-0 overflow-hidden opacity-0">{themeLabel}</span>
     </button>
   )
   return (
-    <div data-portal-header-controls="" className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+    <div data-portal-header-controls="" className="flex shrink-0 items-center gap-0.5 sm:gap-2">
       {contactChannels.length > 0 ? (
         <FocusReturnMenu
           align="right"
@@ -392,7 +392,7 @@ export function PortalHeaderControls(props: PortalHeaderControlsProps) {
       ) : null}
       {!siteControls ? null : languageEnabled ? (
         <>
-          <span className="max-sm:hidden">
+          <span className="max-[359px]:hidden">
             <FocusReturnMenu
               align="right"
               trigger={(
@@ -406,7 +406,7 @@ export function PortalHeaderControls(props: PortalHeaderControlsProps) {
             />
           </span>
           {themeButton(true)}
-          <span className="sm:hidden">
+          <span className="min-[360px]:hidden">
             <FocusReturnMenu
               align="right"
               trigger={(

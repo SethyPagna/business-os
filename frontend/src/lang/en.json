@@ -8023,7 +8023,7 @@
   "merge_duplicates_preview_blocked_groups": "{count} group(s) are quarantined and will remain unchanged.",
   "merge_duplicates_stop": "Stop and keep completed cases",
   "merge_duplicates_undo_unavailable": "Merges were committed, but Undo is unavailable for {count} case(s) because their recovery records did not finish saving.",
-  "portal_legal_footer_independent": "Leang Cosmetics is an independent beauty retailer in Cambodia.",
+  "portal_legal_footer_independent": "{name} is an independent beauty retailer in Cambodia.",
   "portal_legal_business_fallback": "This business",
   "portal_legal_terms_returns_h": "Return policy",
   "portal_legal_terms_returns_b": "You can return an unopened item within 7 days. Bring the receipt.",

@@ -200,6 +200,8 @@ export function normalizeGoogleMapsEmbed(value: unknown): string {
 
     const path = String(url.pathname || '').toLowerCase()
     if (embedHost && path.startsWith('/maps/embed')) return url.toString()
+    // A link Google already made for a frame is used as it is; wrapping it would search for the link itself.
+    if (embedHost && (path === '/' || path === '/maps') && url.searchParams.get('output') === 'embed') return url.toString()
 
     const embedUrl = new URL('https://www.google.com/maps')
     embedUrl.searchParams.set('q', url.toString())

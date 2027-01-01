@@ -106,6 +106,9 @@ test('the footer bottom row shows the independent-retailer line in both language
   const km = renderToStaticMarkup(React.createElement(mod.default, { copy: copyIn('km'), businessName: 'Leang Cosmetics' }))
   assert.match(km, /data-portal-footer-independent="true"><span\b[^>]*>Leang Cosmetics <\/span>ជាអ្នកលក់រាយ[^<]*កម្ពុជា។</)
   assert.doesNotMatch(km, /independent beauty retailer/)
+  const other = renderToStaticMarkup(React.createElement(mod.default, { copy: copyIn('en'), businessName: 'Made-up Beauty' }))
+  assert.match(other, />Made-up Beauty <\/span>is an independent beauty retailer in Cambodia\./)
+  assert.doesNotMatch(other, /Leang/)
 })
 
 test('the consent refusal names the action: sign-in is not told to "create an account"', async () => {

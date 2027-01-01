@@ -446,7 +446,7 @@ export default function PortalFooter({
         <div className="mx-auto mt-6 flex max-w-5xl flex-wrap items-center justify-between gap-x-4 border-t border-slate-200 pt-4 text-[11px] leading-relaxed text-slate-500 dark:border-neutral-800 dark:text-neutral-500">
           <div className="min-w-0">
             <p><ProtectedText text={fill('portal_legal_footer_rights')} literals={factLiterals} /></p>
-            <p data-portal-footer-independent="true"><ProtectedText text={text('portal_legal_footer_independent')} literals={factLiterals} /></p>
+            <p data-portal-footer-independent="true"><ProtectedText text={fill('portal_legal_footer_independent')} literals={factLiterals} /></p>
           </div>
           <a
             href="/THIRD_PARTY_NOTICES.txt"
