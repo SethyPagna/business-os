@@ -166,7 +166,7 @@ async function compare(shop, who, read) {
     'capitals outside A-Z fold as well': { 'productConflictGroups.ts': [['name_key: serverNameKey(row.name)', 'name_key: row.name.trim().toLowerCase()']] },
     'short barcodes count': { 'productConflictGroups.ts': [['const MIN_REAL_BARCODE_LENGTH = 4', 'const MIN_REAL_BARCODE_LENGTH = 1']] },
     'rulings are not read': { 'productConflictGroups.ts': [['})), rulings)', '})), [])']] },
-    'figures of the first portion only': { 'productConflictGroups.ts': [['start < ids.length;', 'start < 1;']] },
+    'figures of the first portion only': { 'productConflictGroups.ts': [['Promise.all(portions.map(', 'Promise.all(portions.slice(0, 1).map(']] },
     'old names are not noticed': { 'productConflictGroups.ts': [["String(row.name ?? '') === member.name", 'true']] },
     'order by name, not by id': { 'productSearchIndex.ts': [['.sort((a, b) => a.id - b.id)', '.sort((a, b) => (a.name < b.name ? -1 : 1))']] },
   }

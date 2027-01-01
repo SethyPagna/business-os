@@ -106,6 +106,9 @@ const neutralChunks: ReadonlyArray<readonly [string, string]> = [
   ['/src/api/productSearchIndex.ts', 'product-search-index'],
   ['/src/utils/searchCore.ts', 'product-search-index'],
   ['/src/utils/rowSearch.ts', 'product-search-index'],
+  // The groups of the Conflicts tab, loaded when it opens. In app-api-methods they would pull the search list above into the storefront's first load.
+  ['/src/api/productConflictGroups.ts', 'product-conflict-groups'],
+  ['/src/utils/productConflictGroups.ts', 'product-conflict-groups'],
   ['/src/components/shared/InfoHint.tsx', 'shared-ui'],
   // Numbered sentences are drawn by the hint pop-up and by the shared catch-all alike: with the pop-up, or the two import each other.
   ['/src/components/shared/Sentences.tsx', 'shared-ui'],

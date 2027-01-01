@@ -22,10 +22,9 @@ export async function readConflictGroups(signal?: AbortSignal): Promise<{ succes
     })), rulings)
     const ids = [...new Set(clusters.flatMap((cluster) => cluster.products.map((member) => member.id)))]
     const live = new Map<number, ProductConflictProduct>()
-    for (let start = 0; start < ids.length; start += MEMBERS_PER_REQUEST) {
-      const { members } = await ask(`members=${ids.slice(start, start + MEMBERS_PER_REQUEST).join(',')}`) as { members?: ProductConflictProduct[] }
-      for (const member of members ?? []) live.set(Number(member.id), member)
-    }
+    const portions = Array.from({ length: Math.ceil(ids.length / MEMBERS_PER_REQUEST) }, (_, i) => ids.slice(i * MEMBERS_PER_REQUEST, (i + 1) * MEMBERS_PER_REQUEST))
+    const answers = await Promise.all(portions.map((portion) => ask(`members=${portion.join(',')}`) as Promise<{ members?: ProductConflictProduct[] }>))
+    for (const member of answers.flatMap(({ members }) => members ?? [])) live.set(Number(member.id), member)
     const current = (member: ProductConflictProduct) => {
       const row = live.get(member.id)
       return row !== undefined && String(row.name ?? '') === member.name && String(row.barcode ?? '') === member.barcode

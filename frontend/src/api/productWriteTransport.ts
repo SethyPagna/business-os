@@ -1,7 +1,6 @@
 import { readMergeCostQuotation, type MergeCostQuotation, type MergeCostPreviewPlan, type MergeCostReview } from '../utils/mergeCostPreview.ts'
 export type { MergeCostAuthority, MergeCostQuotation, MergeCostPreviewPlan, MergeCostReview } from '../utils/mergeCostPreview.ts'
 import { apiFetch, cacheInvalidate, route } from './http.ts'
-import { readConflictGroups } from './productConflictGroups.ts'
 import { ensureClientRequestId } from './requestIds.ts'
 import { getClientDeviceInfo } from '../utils/deviceInfo.ts'
 import { captureActorReadScope, assertActorReadScope, assertActorWriteIdentity } from './actorReadScope.ts'
@@ -413,6 +412,9 @@ export function previewMergeDuplicateProducts(options: { signal?: AbortSignal; s
   return apiFetch('GET', `/api/products/merge-duplicates/preview${suffix}`, undefined, MERGE_DUPLICATES_PREVIEW_TIMEOUT_MS, { signal: options.signal })
 }
 
+// On demand: this module is in the storefront's first load, the search list behind the groups is not. A file that cannot be loaded leaves the Worker's own groups.
+const groupsOfThisPage = (signal?: AbortSignal) => import('./productConflictGroups.ts').then((groups) => groups.readConflictGroups(signal), () => null)
+
 // Products → Duplicates review section ("possibly the same" residue --
 // same real barcode with differing details, or same display name with
 // different barcodes). The sweep and dismiss mirror the contacts
@@ -427,7 +429,7 @@ export function getPossiblySameProducts(options: { ids?: readonly number[] } = {
   const suffix = options.ids ? `?ids=${options.ids.join(',')}` : ''
   return route(
     `products:possibleDuplicates${suffix}`,
-    async (signal?: AbortSignal) => (options.ids ? null : await readConflictGroups(signal))
+    async (signal?: AbortSignal) => (options.ids ? null : await groupsOfThisPage(signal))
       ?? apiFetch('GET', `/api/products/possible-duplicates${suffix}`, undefined, undefined, signal ? { signal } : undefined),
     null,
     { raceLocalFallback: false, bypassCache: true },
