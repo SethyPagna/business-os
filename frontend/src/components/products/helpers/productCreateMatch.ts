@@ -61,7 +61,9 @@ export interface CreateMatchVerdict {
   allowProceedAsNew: boolean
 }
 
-const norm = (value: unknown) => String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+/** A name as this check compares it. */
+export const normalizeProductName = (value: unknown) => String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+const norm = normalizeProductName
 const normBarcode = (value: unknown) => String(value ?? '').trim()
 
 export function classifyCreateMatches(

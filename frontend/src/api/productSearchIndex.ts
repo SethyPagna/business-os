@@ -73,6 +73,8 @@ const state: {
   pages: Map<number, StoredPage>
   scope: ActorReadScope | null
   checkedAt: number
+  // When the server last confirmed the whole list (checkedAt also moves when asking it failed).
+  confirmedAt: number
   stale: boolean
   // Counts markProductSearchIndexStale calls, so a load that finishes does not clear a mark made while it ran.
   staleMarks: number
@@ -80,7 +82,7 @@ const state: {
   inflight: Promise<void> | null
   // Counts epoch resets: a load that began before one describes another database state and must not store anything.
   resets: number
-} = { status: 'idle', index: null, pages: new Map(), scope: null, checkedAt: 0, stale: true, staleMarks: 0, generation: 0, inflight: null, resets: 0 }
+} = { status: 'idle', index: null, pages: new Map(), scope: null, checkedAt: 0, confirmedAt: 0, stale: true, staleMarks: 0, generation: 0, inflight: null, resets: 0 }
 
 const listeners = new Set<() => void>()
 function notify(): void {
@@ -98,6 +100,7 @@ function resetForNewActor(): void {
   state.pages = new Map()
   state.scope = null
   state.checkedAt = 0
+  state.confirmedAt = 0
   state.stale = true
 }
 
@@ -216,7 +219,7 @@ async function load(force: boolean): Promise<void> {
   try {
     const changed = await revalidate(scope, mark)
     if (!current()) return
-    state.checkedAt = Date.now()
+    state.checkedAt = state.confirmedAt = Date.now()
     if (state.staleMarks === staleMarksAtStart) state.stale = false
     if (changed || !state.index) {
       const index = await buildIndex(state.pages)
@@ -301,6 +304,32 @@ export function searchProductIndex(query: string, options: SearchOptions = {}): 
   }
   if (Date.now() - state.checkedAt > revalidateMs()) void ensureProductSearchIndex()
   return searchTermIndex(state.index, query, options)
+}
+
+export interface ListedProduct { id: number; name: string; brand: string; barcode: string }
+
+/**
+ * What the whole catalogue holds for a typed text, from the list on this device alone: its best `limit` products, and every product `same`
+ * accepts. The list is brought up to date first. Null when it cannot vouch for a "nothing found" (not here, a change not taken in yet, the
+ * server not reached, or a list without its names): the caller then asks the server.
+ */
+export async function readConfirmedProductList(query: string, limit: number, same: (row: ListedProduct) => boolean): Promise<{ best: ListedProduct[]; same: ListedProduct[] } | null> {
+  await ensureProductSearchIndex()
+  const result = searchProductIndex(query)
+  if (!result || state.stale || Date.now() - state.confirmedAt > revalidateMs()) return null
+  const ranks = new Map(result.hits.slice(0, limit).map((hit, rank) => [hit.id, rank]))
+  const best: ListedProduct[] = []
+  const matches: ListedProduct[] = []
+  for (const page of state.pages.values()) {
+    for (const [id, name, brand, , barcode] of page.rows) {
+      if (typeof name !== 'string') return null
+      const row = { id, name, brand, barcode }
+      const rank = ranks.get(id)
+      if (rank !== undefined) best[rank] = row
+      if (same(row)) matches.push(row)
+    }
+  }
+  return { best: best.filter(Boolean), same: matches }
 }
 
 /**
