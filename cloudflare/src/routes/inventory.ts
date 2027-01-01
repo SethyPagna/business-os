@@ -1554,7 +1554,7 @@ async function applyStockDelta(env: Env, productId: number, branchId: number, de
 // Required durable per-line idempotency. Replays return the original result;
 // rolled-back attempts release their unwritten claim. An unavailable receipt
 // store refuses before any stock write.
-export async function runAdjustAction(c: InventoryContext, body: Record<string, unknown>): Promise<Response> {
+export async function runAdjustAction(c: InventoryContext, body: Record<string, unknown>, beforeSet = false): Promise<Response> {
   // Refusals that need no database run BEFORE the receipt claim, so a denied or
   // malformed request never opens a connection (the claim is a D1 round trip).
   // N13: the request id was optional, so a retry of a lost answer applied the
@@ -1580,15 +1580,19 @@ export async function runAdjustAction(c: InventoryContext, body: Record<string, 
     && !(typeof body.quantity === 'number' && Number.isSafeInteger(body.quantity) && body.quantity >= 1)) {
     return c.json({ error: 'Quantity must be a whole number, 1 or more.', code: 'invalid_quantity' }, 400)
   }
-  if ((scopedSet || namesCount) && !underClaim) {
+  // A Set's own damaged step is held as the Set is, so nothing of the item moves while its count waits.
+  const removal = beforeSet && sentType === 'remove'
+  if ((scopedSet || namesCount || removal) && !underClaim) {
     const { fixStockHeldByApproval, approvalClaimSession, FIX_STOCK_COUNT_PENDING } = await import('../lib/inventoryCheckFixStock')
     const { readSwitch } = await import('../lib/readSwitches')
     // The branch is read as the save reads it.
     const productId = Number.parseInt(String(body.productId ?? ''), 10), requestedBranch = body.branchId != null ? Number(body.branchId) : null
     if (scopedSet && requestedBranch !== null && !(Number.isSafeInteger(requestedBranch) && requestedBranch > 0)) return c.json(RECEIVING_BRANCH_INACTIVE, 409)
-    // A scoped Set is held product-wide while the counts queue is live (ic_fix_stock); a named count on any other /adjust keeps its ic_lot_counts widening.
-    const productWide = Number.isSafeInteger(productId) && productId > 0 && await readSwitch(c.env, scopedSet ? 'ic_fix_stock' : 'ic_lot_counts')
-    const branchId = requestedBranch !== null && Number.isSafeInteger(requestedBranch) && requestedBranch > 0 ? requestedBranch : productWide && scopedSet ? await defaultBranchId(c.env) : null
+    // A scoped Set and a removal are held product-wide while the counts queue is live (ic_fix_stock); a named count on any other /adjust keeps its ic_lot_counts widening.
+    const byQueue = scopedSet || removal
+    const productWide = Number.isSafeInteger(productId) && productId > 0
+      && ((byQueue && await readSwitch(c.env, 'ic_fix_stock')) || (!scopedSet && namesCount && await readSwitch(c.env, 'ic_lot_counts')))
+    const branchId = requestedBranch !== null && Number.isSafeInteger(requestedBranch) && requestedBranch > 0 ? requestedBranch : productWide && byQueue ? await defaultBranchId(c.env) : null
     const widened = productWide && branchId ? { productId, branchId, alsoBranchId: branchRedirectTarget(c), exceptSession: approvalClaimSession(body) } : undefined
     // A saved line gets its saved answer; nothing is written.
     if (await fixStockHeldByApproval(getDb(c.env), body.client_request_id, widened)
@@ -3474,13 +3478,19 @@ async function runTaggedLotAction(c: InventoryContext, action: 'dispose' | 'rest
 }
 
 // The stock session calls this too (routes/stockInCommit.ts): a Set that changes the held figure.
-export async function runTaggedLotActionBody(c: InventoryContext, action: 'dispose' | 'restore', body: Record<string, unknown>) {
+export async function runTaggedLotActionBody(c: InventoryContext, action: 'dispose' | 'restore', body: Record<string, unknown>, beforeSet = false) {
   const user = c.get('user')
   if (getActionTier(user, 'inventory', 'adjust') !== 'full') {
     return c.json({ error: 'Changing tagged stock requires Full Access to Inventory.' }, 403)
   }
   // N13: same rule as POST /adjust -- the frontend always mints one (damagedLotsTransport).
   if (stockMutationRequestIdMissing(body)) return c.json(STOCK_MUTATION_REQUEST_ID_REQUIRED, 400)
+  // A Set's damaged step is held as the Set is, so nothing of the item moves while its count waits. A saved step still gets its saved answer.
+  if (beforeSet) {
+    const { scopedSetHeld, FIX_STOCK_COUNT_PENDING } = await import('../lib/inventoryCheckFixStock')
+    if (await scopedSetHeld(c.env, getDb(c.env), { productId: Number(body.productId), branchId: Number(body.branchId), alsoBranchId: branchRedirectTarget(c) })
+      && !await stockMutationWasWritten(getDb(c.env), user?.id, body)) return c.json(FIX_STOCK_COUNT_PENDING, 409)
+  }
   return withStockMutationReceipt(
     () => getDb(c.env),
     user?.id ?? null,

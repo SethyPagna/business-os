@@ -733,8 +733,11 @@ function ProductFormContent({
   }
   const priceReadOnlyTip = canEditPrices ? undefined : tr('product_price_read_only', 'You do not have permission to change product prices. Adjust the price per sale in the cart instead.', 'អ្នកគ្មានសិទ្ធិប្ដូរតម្លៃផលិតផលទេ។ សូមកែតម្លៃក្នុងការលក់នីមួយៗនៅក្នុងកន្ត្រកជំនួសវិញ។')
   const supplierLockTip = supplierLocked ? tr('product_supplier_read_only', 'You do not have permission to change the supplier.', 'អ្នកគ្មានសិទ្ធិប្ដូរអ្នកផ្គត់ផ្គង់ទេ។') : undefined
-  const openingStockLocked = isCreateMode && !canSetOpeningStock(user)
-  const openingStockLockTip = openingStockLocked ? tr('product_opening_stock_needs_adjust', 'Opening stock needs the Inventory permission Adjust / receive. Ask someone who has it.', 'ស្តុកដើមត្រូវការសិទ្ធិស្តុក កែតម្រូវ / ទទួល។ សូមសុំអ្នកដែលមានសិទ្ធិនេះ។') : undefined
+  // Units make a received date with a cost. Who may receive stock but not edit costs is told so before filling anything.
+  const unitsByCostEditor = isCreateMode && canSetOpeningStock(user) && !canEditCosts
+  const openingStockLocked = isCreateMode && (!canSetOpeningStock(user) || !canEditCosts)
+  const openingStockLockTip = !openingStockLocked ? undefined : unitsByCostEditor ? tr('stock_units_by_cost_editor', 'Units are added by someone who can edit costs.', 'ចំនួនស្តុកត្រូវបន្ថែមដោយអ្នកដែលអាចកែប្រែថ្លៃដើម។')
+    : tr('product_opening_stock_needs_adjust', 'Opening stock needs the Inventory permission Adjust / receive. Ask someone who has it.', 'ស្តុកដើមត្រូវការសិទ្ធិស្តុក កែតម្រូវ / ទទួល។ សូមសុំអ្នកដែលមានសិទ្ធិនេះ។')
 
   // Category/Unit arrive from GET /api/categories and /api/units, which now
   // return the lookup table UNION the values products actually carry (see
@@ -1436,7 +1439,7 @@ function ProductFormContent({
       discount_ends_at: form.discount_ends_at || null,
       cost_price_usd: costInputToPayload(canViewCosts ? form.cost_price_usd : blindCostInputs.usd),
       cost_price_khr: costInputToPayload(canViewCosts ? form.cost_price_khr : blindCostInputs.khr),
-      stock_quantity: parseNumericInput(form.stock_quantity),
+      stock_quantity: openingStockLocked ? 0 : parseNumericInput(form.stock_quantity),
       ...(showReceivedDate ? { received_date: form.received_date || null } : {}),
       low_stock_threshold: parseNumericInput(form.low_stock_threshold, 10),
       out_of_stock_threshold: parseNumericInput(form.out_of_stock_threshold),
@@ -1638,6 +1641,7 @@ function ProductFormContent({
       unsavedChanges={{ workKey: dirtyWorkKey }}>
       {saveAuthorityWarning === draftKey && !draftAuthority.current ? <DraftAuthorityNotice t={t} className="mb-3" /> : null}
       {unscopedDraftAvailable ? <p role="status" className="mb-3 text-xs text-amber-700 dark:text-amber-300"><Sentences text={tr('product_draft_unknown_authority', 'An older draft is preserved on this device. Its server cannot be verified, so it has not been opened here.', 'សេចក្ដីព្រាងចាស់នៅតែរក្សាទុកលើឧបករណ៍នេះ។ មិនអាចផ្ទៀងផ្ទាត់ម៉ាស៊ីនមេរបស់វាបានទេ ដូច្នេះវាមិនត្រូវបានបើកនៅទីនេះទេ។')} /></p> : null}
+      {unitsByCostEditor ? <p id="product-stock-quantity-lock" className="mb-2 text-sm text-amber-700 dark:text-amber-300">{openingStockLockTip}</p> : null}
       <div ref={productFormContentRef} className="mb-5 -mx-5 border-b border-gray-200 px-5 pb-2 dark:border-gray-700">
         <ChipRail label={tr('sections', 'Sections')} className="chip-rail-tall">
           {tabs.map((tab) => (
@@ -2187,7 +2191,7 @@ function ProductFormContent({
                 value={form.stock_quantity ?? ''}
                 onChange={(event) => { if (isCreateMode && !openingStockLocked) setNumericField('stock_quantity', event.target.value) }}
               />
-              {openingStockLocked ? (
+              {openingStockLocked && !unitsByCostEditor ? (
                 <p id="product-stock-quantity-lock" className="mt-1 text-xs text-gray-500 dark:text-gray-400">{openingStockLockTip}</p>
               ) : null}
               {isEditMode && canSetOpeningStock(user) ? (

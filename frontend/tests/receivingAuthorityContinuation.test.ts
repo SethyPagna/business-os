@@ -572,7 +572,7 @@ await check('F4: an owner change while the product attempt registers cannot hold
       createClientRequestId: () => 'product-1', registerReceivingProductAttempt: async () => { await change() },
       stockFailureText: () => 'Failed', tr, priceText: (value: unknown) => String(value ?? ''), wholesaleText: (value: unknown) => String(value ?? ''),
       applyEntry: (entry: unknown) => applied.push(entry), setBatchChoice: () => applied.push('batch'), setSupplier: () => applied.push('supplier'),
-      supplier: { supplierName: '' }, brand: '', canReceive: true, canViewCosts: true,
+      supplier: { supplierName: '' }, brand: '', canReceive: true, canViewCosts: true, addsWithoutCost: false,
     }
     dependencies.ownerChangedText = extract(modal, 'ownerChangedText', { tr })
     dependencies.assertReceivingOwner = extract(modal, 'assertReceivingOwner', dependencies)
@@ -649,7 +649,7 @@ await check('the receiving flow says the sign-in guards in the UI language', asy
       onPrepareProduct: async (value: unknown) => { if (step === 'prepare') throw refusal; return value },
       createClientRequestId: () => 'product-1', registerReceivingProductAttempt: async () => { if (step === 'register') throw refusal },
       actorGuardText, failureText, stockFailureText, tr, priceText: (value: unknown) => String(value ?? ''), wholesaleText: (value: unknown) => String(value ?? ''),
-      applyEntry() {}, setBatchChoice() {}, setSupplier() {}, supplier: { supplierName: '' }, brand: '', canReceive: true, canViewCosts: true,
+      applyEntry() {}, setBatchChoice() {}, setSupplier() {}, supplier: { supplierName: '' }, brand: '', canReceive: true, canViewCosts: true, addsWithoutCost: false,
     }
     dependencies.ownerChangedText = extract(modal, 'ownerChangedText', { tr })
     dependencies.assertReceivingOwner = extract(modal, 'assertReceivingOwner', dependencies)

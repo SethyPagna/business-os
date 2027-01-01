@@ -178,6 +178,54 @@ async function main() {
   })
   console.log('PASS an account without the Adjust stock right changes neither figure')
 
+  /** A count of the product waiting for approval (the counts queue live): two pieces short on the first date. */
+  const waitingCount = (queue = ['ic_simple', 'ic_fix_stock']) => {
+    const by = world.row("SELECT id FROM users WHERE username='admin'").id
+    world.raw.prepare(`INSERT INTO inventory_check_sessions(id,organization_id,branch_id,created_by,title,status,revision,scope_json,started_at,updated_at,closed_at)
+      VALUES('wait-1',NULL,?,?,'','closed',0,'{}','2026-12-20T01:00:00.000Z','2026-12-20T01:00:00.000Z','2026-12-20T01:00:00.000Z')`).run(branch, by)
+    world.raw.prepare(`INSERT INTO inventory_check_items(session_id,product_id,branch_id,product_snapshot_json,baseline_quantity,baseline_json,state,counted_quantity,reason,revision,updated_by,updated_at)
+      VALUES('wait-1',?,?,'{}',12,'{}','issue',10,'Correction: Count differs from stock',1,?,'2026-12-20T01:00:00.000Z')`).run(PRODUCT, branch, by)
+    for (const [batchId, counted, seen] of [[lotA, 6, 8], [lotB, 4, 4]]) world.raw.prepare(`INSERT INTO inventory_check_lot_lines(session_id,product_id,branch_id,batch_id,scope,seen_quantity,counted_quantity,seen_source,created_at)
+      VALUES('wait-1',?,?,?,'lot',?,?,'screen','2026-12-20T01:00:00.000Z')`).run(PRODUCT, branch, batchId, seen, counted)
+    world.raw.prepare(`INSERT INTO inventory_check_approvals(session_id,organization_id,branch_id,status,lines,submitted_by,submitted_at,baselines_json)
+      VALUES('wait-1',NULL,?,'pending',1,?,'2026-12-20T01:00:00.000Z',?)`).run(branch, by, JSON.stringify({ [PRODUCT]: 12 }))
+    world.setSwitches(queue)
+  }
+  const movements = () => world.row('SELECT COUNT(*) AS n FROM inventory_movements').n
+  const HELD = 'inventory_check_count_pending'
+
+  // The count was made before anything moved: no step of the item is saved, whichever way it takes the pieces.
+  for (const [name, target, damaged, away] of [['more damaged', 6, 5, ''], ['damaged thrown away', 8, 1, 'dispose'], ['damaged put back', 10, 0, 'restore']]) {
+    await world.run(async () => {
+      waitingCount()
+      const requests = requestsOf(await setLine(target, damaged, away))
+      assert.ok(requests.length > 1, `${name}: the item has a step before its Set`)
+      const before = [tables(), movements()]
+      const results = await send(requests)
+      assert.deepEqual(results.map((r) => r.code), requests.map(() => HELD), `${name}: ${JSON.stringify(results)}`)
+      assert.deepEqual([tables(), movements()], before, `${name}: nothing moved`)
+    })
+  }
+  console.log('PASS a Set item with a count waiting is refused whole: no damaged step is saved first')
+
+  await world.run(async () => {
+    waitingCount()
+    // Damaged pieces thrown away on their own are no step of a Set, and no part of the counted figure.
+    ok(await world.send('POST', '/api/inventory/tagged-lots/dispose', { productId: PRODUCT, branchId: branch, quantity: 1, conditionTag: 'damaged', reason: 'Binned', client_request_id: 'binned-alone-0001' }))
+  })
+  console.log('PASS damaged pieces thrown away on their own are not held')
+
+  await world.run(async () => {
+    world.setSwitches(['ic_simple', 'ic_fix_stock'])
+    const requests = requestsOf(await setLine(7, 2, 'restore'))
+    saved(await send(requests))
+    const after = [tables(), movements()]
+    waitingCount()
+    saved(await send(requests))
+    assert.deepEqual([tables(), movements()], after, 'an answer that was lost is still given')
+  })
+  console.log('PASS a save made before the count answers again while the count waits')
+
   // The planner's own refusals: what the page says before anything is sent.
   const lots = await heldLots()
   const ask = (text, away, lotQuantity = 8, lotId = lotA) => page.planHeld({ lots, edits: { damaged: { text, away } }, lotId, lotQuantity }).problem

@@ -64,6 +64,8 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
     /** True: that read fails, every time. */
     outsideDown: false,
     outsideMore: false,
+    /** Set: a read of one branch answers that branch's tasks and counts only, as the server does. */
+    oneBranchRows: false,
     /** Extra counts the list and overlay summaries carry (an approver's `waiting`). */
     summaryExtra: {} as Record<string, number>,
     /** What a details read answers beyond the board row, by task id: the units that differ, the history, how it closed. */
@@ -145,7 +147,8 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         record('outside', params)
         if (world.holdOutside) await world.holdOutside
         if (world.outsideDown) throw new Error('offline')
-        return JSON.parse(JSON.stringify({ view: 'outside', ...(world.outsideMore ? { activeMore: true } : {}), active: world.outside.active, items: world.outside.done, total: world.outside.done.length, page: params.page, pageSize: params.pageSize }))
+        const active = world.oneBranchRows && params.branchId ? world.outside.active.filter(count => String(count.branch_id) === String(params.branchId)) : world.outside.active
+        return JSON.parse(JSON.stringify({ view: 'outside', ...(world.outsideMore ? { activeMore: true } : {}), active, items: world.outside.done, total: world.outside.done.length, page: params.page, pageSize: params.pageSize }))
       },
       readInventoryCheckSession: async (id: string) => {
         record('session', { id }); fail('session')
@@ -163,7 +166,7 @@ export async function createTasksWorld(options: { branches?: Array<{ id: number;
         const strip = ({ issued_by: _issuer, ...rest }: BoardTask) => rest
         // Several branches (a comma list): their rows together, and nothing can be issued across them.
         const asked = String(branchId).split(',').map(Number), several = asked.length > 1
-        const rows = several ? world.board.filter(row => asked.includes(row.branch_id)) : world.board
+        const rows = several || world.oneBranchRows ? world.board.filter(row => asked.includes(row.branch_id)) : world.board
         return JSON.parse(JSON.stringify({ branchId: asked[0], ...(several ? { branchIds: asked } : {}), version: world.fixedVersion ?? `k${++world.versionSeq}`, items: rows.map(row => world.hideIssuer ? strip(row) : row), closed: { page: closedPage, pageSize: 5, more: closedPage < world.closedPages }, capabilities: several ? { ...world.capabilities, issue: false } : world.capabilities }))
       },
       issueInventoryCheckTask: async (_scope: unknown, input: Record<string, unknown>) => {

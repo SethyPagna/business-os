@@ -257,7 +257,10 @@ async function readActiveBranches(): Promise<Branch[] | null> {
 type BoardView = { branchId: string; look?: string; branches: Branch[]; states: string; mine: boolean; range: DateTimeRange; closedPage: number }
 
 function InventorySelection({ boundary, access, isCurrent }: { boundary: string; access: InventoryCheckAccess; isCurrent: () => boolean }) {
-  const [selection, setSelection] = useState<Selection>({ branchId: '', sessionId: '' })
+  // A record Review & Logs asked for opens on its own branch.
+  const [selection, setSelection] = useState<Selection>(() => ({ branchId: wantedCountOpen()?.branchId ?? '', sessionId: '' }))
+  // Each ask draws the board anew.
+  const [asks, setAsks] = useState(0)
   const selected = useRef(selection)
   selected.current = selection
   // The device-draft keys a screen of this page has held: moving inside the page (a task, Back, a branch) remounts the screen, and a draft it reads again is the person's own work, not a restore.
@@ -273,9 +276,13 @@ function InventorySelection({ boundary, access, isCurrent }: { boundary: string;
     if (selected.current.branchId === value.branchId && selected.current.sessionId === value.sessionId && (selected.current.taskId ?? '') === (value.taskId ?? '') && (selected.current.look ?? '') === (value.look ?? '')) return
     selected.current = value; setSelection(value)
   }
-  // "Open" on Review & Logs names a record of the Tasks board: from inside a task or a count, go back to the board first.
-  useEffect(() => onCountOpenAsked(() => { if (selected.current.sessionId || selected.current.taskId) changeSelection({ branchId: '', sessionId: '' }) }), [])
-  return <InventoryWorkspace key={`${selection.branchId}:${selection.sessionId}:${selection.taskId ?? ''}:${selection.look ?? ''}`}boundary={boundary} access={access} selection={selection} onSelect={changeSelection} boardView={boardView} chipFocus={chipFocus} heldDrafts={heldDrafts.current} isCurrent={() => isCurrent() && selected.current === selection} />
+  // "Open" on Review & Logs names a record of the Tasks board: the board is shown on that record's branch with every date and everyone's, whatever it was left on, so nothing hides it.
+  useEffect(() => onCountOpenAsked(() => {
+    boardView.current = null
+    changeSelection({ branchId: wantedCountOpen()?.branchId ?? '', sessionId: '' })
+    setAsks(count => count + 1)
+  }), [])
+  return <InventoryWorkspace key={`${asks}:${selection.branchId}:${selection.sessionId}:${selection.taskId ?? ''}:${selection.look ?? ''}`}boundary={boundary} access={access} selection={selection} onSelect={changeSelection} boardView={boardView} chipFocus={chipFocus} heldDrafts={heldDrafts.current} isCurrent={() => isCurrent() && selected.current === selection} />
 }
 
 /** One icon-only action: the translated name is both its tooltip and its accessible name. */
@@ -1769,10 +1776,10 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         {/* Pinned: dates (with the Stats chip), then search / scan / Filters beside the context bar, then the column header. Open stat cards scroll inside the cap. */}
         <div className={`sticky top-0 z-30 -mx-3 max-h-[calc(70*var(--app-vh))] min-w-0 space-y-1 overflow-y-auto bg-gray-50 px-3 pb-1 pt-2 dark:bg-gray-900 ${sheetHeader ? 'lg:!-mb-2 lg:pb-0' : ''}`} data-inventory-check-pinned>
           {taskBoard
-            ? <><TasksHeader t={t} mine={sessionFilters.mine} onMine={mine => setSessionFilters(previous => ({ ...previous, mine }))} branches={branches} branchId={branchId || selection.look || ''} states={taskStates} onStates={setTaskStates} issue={access.canIssueTasks} issueBlocked={severalBoards ? tr('inventory_check_count_blocked_branch', 'Choose a branch first.') : headerIssueBlocked} busy={tasks.busy}
-              onBranch={word => onSelect({ branchId: word.includes(',') ? '' : word, sessionId: '', ...(word.includes(',') ? { look: word } : {}), ...(branches.length ? { knownBranches: branches } : {}) })}
+            ? <><TasksHeader t={t} mine={sessionFilters.mine} onMine={mine => { countOpenDone(); setSessionFilters(previous => ({ ...previous, mine })) }} branches={branches} branchId={branchId || selection.look || ''} states={taskStates} onStates={setTaskStates} issue={access.canIssueTasks} issueBlocked={severalBoards ? tr('inventory_check_count_blocked_branch', 'Choose a branch first.') : headerIssueBlocked} busy={tasks.busy}
+              onBranch={word => { countOpenDone(); onSelect({ branchId: word.includes(',') ? '' : word, sessionId: '', ...(word.includes(',') ? { look: word } : {}), ...(branches.length ? { knownBranches: branches } : {}) }) }}
               onIssue={() => { issueIntent.current = true; setSection('products') }} />
-              <StatsRangeRow layout="scroll" compactRange range={sessionRange} t={t} onRangeChange={setSessionRange} /></>
+              <StatsRangeRow layout="scroll" compactRange range={sessionRange} t={t} onRangeChange={value => { countOpenDone(); setSessionRange(value) }} /></>
             : section === 'sessions'
             ? <StatsRangeRow layout="scroll" compactRange range={sessionRange} disabled={controlsLocked} t={t} onRangeChange={value => { if (!controlsLocked) { setSessionRange(value); setPage(1) } }}
               leading={<fieldset disabled={controlsLocked} className="min-w-0 shrink-0" data-inventory-check-query-lock>

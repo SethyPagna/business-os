@@ -3,6 +3,7 @@
 // Run: node tests/stockSessionAddWithoutCost.test.ts
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { act } from 'react'
 import { createHarness, MemoryNode, propsOf, type MountedSurface } from './mountedComponentHarness.ts'
 import { reasonsDouble } from './stockReasonPick.ts'
 import {
@@ -50,7 +51,10 @@ console.log('PASS the rules of an Add to an existing date')
 
 const rects = MemoryNode.prototype.getClientRects
 MemoryNode.prototype.getClientRects = function (): unknown[] { return this.isConnected ? [{}] : [] }
-const harness = await createHarness()
+const harness = await createHarness({ observe: ['api/methods.ts', 'api/productSearchIndex.ts', 'components/products/forms/ProductForm.tsx', 'utils/receivingProductAttempt.ts'] })
+// The product form is stood in: its Save is called with what a filled form sends.
+const forms: Array<(payload: Record<string, unknown>) => unknown> = []
+const created: Array<Record<string, unknown>> = []
 type Wire = { key: string; wire: string; body: Record<string, unknown> }
 const commits: Array<{ lines: Wire[]; session: unknown }> = [], notices: string[] = []
 let refusal: { code: string; error: string } | null = null
@@ -104,6 +108,14 @@ async function open(props: Record<string, unknown>): Promise<MountedSurface> {
       },
       'api/methods.ts': { getProductFilters: async () => ({ brands: [] }), searchProducts: async () => ({ items: [], total: 0 }) },
       'api/productSearchIndex.ts': { useProductSearchIndex: () => 0 },
+      // Like the real form, it closes itself once Save has been taken.
+      'components/products/forms/ProductForm.tsx': { default: (props: { onSave: (payload: Record<string, unknown>) => unknown; onClose: () => void }) => { if (!forms.length) forms.push(async (payload) => { await props.onSave(payload); props.onClose() }); return null } },
+      'api/productWriteTransport.ts': { createProduct: async (payload: Record<string, unknown>) => { created.push(payload); return { id: 501 } } },
+      // The device's ledger of sent creates (its own tests cover it): it needs a signed-in session this page does not have.
+      'utils/receivingProductAttempt.ts': {
+        registerReceivingProductAttempt: async () => {}, finishReceivingProductAttempt: async () => {}, assertReceivingProductAttemptDispatch() {}, overlayReceivingProductAttempts() {},
+        reserveReceivingProductAttempt: async (_actor: unknown, _request: unknown, payload: unknown) => ({ bodyJson: JSON.stringify(payload) }),
+      },
     },
   })
 }
@@ -352,6 +364,34 @@ try {
     await float.unmount()
   }
   console.log('PASS a kept line is confirmed against the branch figure before it is sent')
+
+  {
+    // "Add product" by the same person: the product alone. No date, no units and no cost are asked or sent.
+    localStorage.clear(); commits.length = 0; forms.length = 0; created.length = 0; notices.length = 0
+    const float = await open({ initialMode: 'add' })
+    const search = () => float.find(node => node.tagName === 'INPUT' && node.getAttribute('aria-label') === (en.stock_session_search ?? 'Product or barcode'), 'the product search')
+    await float.type(search(), 'Lip balm')
+    const createRow = () => float.findAll(node => node.tagName === 'BUTTON' && node.getAttribute('role') === 'option' && node.textContent.startsWith('Create'))
+    await float.waitFor(() => createRow().length === 1, 'the + Create row')
+    await float.click(createRow()[0])
+    await float.waitFor(() => forms.length === 1, 'the product form')
+    await act(async () => { await forms[0]({ name: 'Lip balm', barcode: '', selling_price_usd: 4, wholesale_price_usd: 3, stock_quantity: 0 }) })
+    await float.waitFor(() => float.text().includes(en.stock_units_by_cost_editor), 'who adds the units')
+    assert.deepEqual(inputs(float), [], 'no quantity, date, cost or note is asked')
+    assert.doesNotMatch(float.text(), /No received date here/)
+    await press(float, 'Add')
+    assert.equal(items(float).length, 1, float.text())
+    await toReview(float)
+    await press(float, 'Complete Session')
+    await float.waitFor(() => created.length === 1 && notices.length > 0, 'the product is made')
+    const sent = created[0]
+    assert.deepEqual([sent.stock_quantity, sent.selling_price_usd, sent.wholesale_price_usd, Number(sent.branch_id)], [0, 4, 3, 1], 'the form\'s own prices, no units')
+    assert.ok(!Object.keys(sent).some(key => /cost|received_date/.test(key)), JSON.stringify(sent))
+    assert.equal(commits.length, 0, 'nothing is received')
+    assert.deepEqual(notices, [en.stock_session_completed.replace('{count}', '1')])
+    await float.unmount()
+  }
+  console.log('PASS a new product by such a person is made alone: no units, no date, no cost')
 } finally {
   await harness.close()
   MemoryNode.prototype.getClientRects = rects

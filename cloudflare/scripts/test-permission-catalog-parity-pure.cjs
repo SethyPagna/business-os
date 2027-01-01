@@ -521,7 +521,7 @@ const REQUIREMENT_PROOFS = {
     ],
   },
   'inventory:adjust': [
-    { file: 'lib/createFold.ts', proof: [/function foldStockInPermissionRefusal\(user\) \{\s*if \(user && getActionTier\(user, 'inventory', 'adjust'\) === 'full'\)\s*return null/] },
+    { file: 'lib/createFold.ts', proof: [/function foldStockInPermissionRefusal\(user\) \{\s*if \(user && getActionTier\(user, 'inventory', 'adjust'\) === 'full'\)\s*return canEditAcquisitionCosts\(user\) \? null :/] },
     { file: 'lib/importEngine.ts', proof: [/const allowProductStockWrites = !isStockAdjustImportType\(job\.type\) \|\| getActionTier\(actor, 'inventory', 'adjust'\) === 'full'/, /export function isStockAdjustImportType\(type\) \{\s*return type === 'products' \|\| type === 'inventory' \|\| type === 'stock_actions';?\s*\}/] },
   ],
   product_cost_edit: { file: 'routes/importJobs.ts', proof: [/: !canEditAcquisitionCosts\(user\) \? 'product_cost_edit_required' : !canViewAcquisitionCosts\(user\) \? 'product_cost_view_required' : null/, /if \(missing\)\s*return c\.json\(/] },

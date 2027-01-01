@@ -70,8 +70,30 @@ for (const [name, permissions] of LOCKED_ROLES) {
   })
 }
 
+// Units make a received date with a cost: who may receive stock but not edit costs is told before filling anything.
+await test('Inventory Full without Edit product costs: locked, and the form says from the start who adds units', async () => {
+  const user = staff({ products: true, inventory: true })
+  const form = await mountForm(user)
+  assert.equal(propsOf(stockBox(form)).readOnly, true)
+  assert.equal(stockBox(form).getAttribute('title'), en.stock_units_by_cost_editor)
+  assert.equal(lockLine(form).length, 1, 'said once')
+  assert.equal(lockLine(form)[0].textContent, en.stock_units_by_cost_editor)
+  await typeInto(form, '25')
+  assert.equal(propsOf(stockBox(form)).value, 0)
+  await form.unmount()
+  const firstTab = await harness.mount({
+    component: 'components/products/forms/ProductForm.tsx',
+    props: { product: null, categories: [], units: [], branches: [], user, usdSymbol: '$', khrSymbol: '៛', exchangeRate: 4100, t: (key: string) => en[key] ?? '', onClose() {}, onSave: async () => {} },
+    app: { user, t: (key: string) => en[key] ?? '', notify() {}, settings: {} },
+    doubles,
+  })
+  live.push(firstTab)
+  assert.equal(lockLine(firstTab)[0]?.textContent, en.stock_units_by_cost_editor, 'on the tab the form opens on')
+  assert.ok(!/[A-Za-z]/.test(km.stock_units_by_cost_editor))
+})
+
 const OPEN_ROLES: Array<[string, Record<string, unknown>, string]> = [
-  ['Inventory Full', { products: true, inventory: true }, 'staff'],
+  ['Inventory Full with Edit product costs', { products: true, inventory: true, product_cost_edit: true }, 'staff'],
   ['an administrator', { all: true }, 'admin'],
 ]
 for (const [name, permissions, role] of OPEN_ROLES) {
@@ -86,7 +108,7 @@ for (const [name, permissions, role] of OPEN_ROLES) {
 }
 
 await test('an existing product keeps its own read-only rule and shows the Adjust stock hint, not the opening stock lock', async () => {
-  for (const permissions of [{ products: true }, { products: true, inventory: true }]) {
+  for (const permissions of [{ products: true }, { products: true, inventory: true }, { products: true, inventory: true, product_cost_edit: true }]) {
     const form = await mountForm(staff(permissions), { product: { id: 9, name: 'Existing', stock_quantity: 12 } })
     assert.equal(propsOf(stockBox(form)).readOnly, true)
     assert.equal(lockLine(form).length, 0, 'the lock line is for a new product only')
@@ -106,7 +128,7 @@ await test('in Khmer the tooltip and the line are the Khmer words', async () => 
 await test('the form asks the same question the Worker and the role editor ask', async () => {
   const form = read('../src/components/products/forms/ProductForm.tsx')
   assert.match(form, /function canSetOpeningStock\(user\?: ProductUser \| null\): boolean \{\s*return effectivePermissions\(user\)\.can\('inventory', 'adjust'\)\s*\}/)
-  assert.match(form, /const openingStockLocked = isCreateMode && !canSetOpeningStock\(user\)/)
+  assert.match(form, /const openingStockLocked = isCreateMode && \(!canSetOpeningStock\(user\) \|\| !canEditCosts\)/)
   const worker = read('../../cloudflare/src/lib/createFold.ts')
   assert.match(worker, /function foldStockInPermissionRefusal\(user: SessionUser \| null\)[\s\S]{0,200}getActionTier\(user, 'inventory', 'adjust'\) === 'full'/, 'the Worker refuses unless Inventory > Adjust / receive is Full')
   const actions = read('../src/utils/permissionActions.ts')

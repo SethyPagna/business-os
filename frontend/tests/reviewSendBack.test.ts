@@ -146,7 +146,7 @@ try {
   assert.equal(buttons(counts.surface, words.approve).length, 0, 'nothing is decided here')
   assert.equal(buttons(counts.surface, words.open).length, 4)
   await counts.surface.click(buttons(counts.surface, words.open)[2])
-  assert.deepEqual(counts.calls, [['asked', { kind: 'count', id: 'c1' }], ['go', 'inventory']])
+  assert.deepEqual(counts.calls, [['asked', { kind: 'count', id: 'c1', branchId: '1' }], ['go', 'inventory']])
   await counts.surface.unmount()
   console.log('PASS waiting counts are read when opened, and each is opened on Inventory to be decided')
 

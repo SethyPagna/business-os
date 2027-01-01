@@ -321,10 +321,15 @@ export function lineNeedsCreate(line: Pick<StockSessionLine, 'createPayload' | '
   return Boolean(line.createPayload) && !(Number(line.product.id) > 0)
 }
 
+/** A new product by someone who cannot give a cost: the product alone, with no units and no received date. */
+export function lineIsProductOnly(line: Pick<StockSessionLine, 'quantityOnly' | 'createPayload' | 'quantity'>): boolean {
+  return Boolean(line.quantityOnly && line.createPayload) && line.quantity === 0
+}
+
 // A quantity-only Add carries no figure the server can check, so the branch figure is read again before it is sent.
 
 export function linesToLookAt(lines: readonly StockSessionLine[]): StockSessionLine[] {
-  return lines.filter((line) => line.quantityOnly && line.status !== 'saved' && !line.needsRemoval && Number(line.product.id) > 0)
+  return lines.filter((line) => line.quantityOnly && !lineIsProductOnly(line) && line.status !== 'saved' && !line.needsRemoval && Number(line.product.id) > 0)
 }
 
 /** Each such line with the figure it must still be confirmed for. `unread`: the lines whose product `read` does not hold. */
@@ -416,7 +421,7 @@ export type LineRequestContext = {
 /** What this line has to say about itself: Reason and Note, only the Note, or neither. Read from the same before and after as its review. */
 export function stockLineAsks(line: StockSessionLine, branchId: string): StockKindNoteAsks | null {
   // Units put on a date without a receipt say why, as a higher Set does.
-  if (line.quantityOnly) return 'note'
+  if (line.quantityOnly) return lineIsProductOnly(line) ? null : 'note'
   const { stockBefore, stockAfter, asks } = reviewStockLine(line, branchId)
   // A change of the held figure is written with the Note, even where the Set itself changes nothing.
   return withServerAsk(stockKindNoteAsks({ mode: line.mode, ...(asks ?? { from: stockBefore, to: stockAfter }), conditionTag: line.conditionTag }), line.held ? ['note', ...(line.asked || [])] : line.asked)
@@ -821,7 +826,7 @@ export function askedLine(line: StockSessionLine, ask: StockRuleAsk, detail: str
  */
 export function kindNoteLinesRefusal(lines: readonly StockSessionLine[], branchId: string, wasSent: (key: string) => boolean): SessionLinesRefusal | null {
   for (const line of lines) {
-    if (line.status === 'saved' || (line.mode === 'add' && !line.quantityOnly) || wasSent(line.key)) continue
+    if (line.status === 'saved' || (line.mode === 'add' && !line.quantityOnly) || lineIsProductOnly(line) || wasSent(line.key)) continue
     if (line.quantityOnly && typeof line.batchChoice !== 'number') return { key: line.key, messageKey: 'stock_date_required', fallback: 'Choose the received date.', field: 'date' }
     const code = stockKindNoteRefusal({ reason: line.savedReason, note: line.reason }, stockLineAsks(line, branchId))
     if (code) return { key: line.key, messageKey: code, fallback: code === 'stock_reason_required' ? 'Choose a reason.' : 'Write a note.', field: 'words' }

@@ -42,6 +42,8 @@ type LineEntryProps = {
   quantityOnly?: boolean
   /** Such a person, and the product has no received date at this branch. */
   noDate?: boolean
+  /** Such a person's new product: added alone, and the row says who adds units. */
+  unitsLater?: boolean
   busy: boolean
   // E1
   searchInputRef: RefObject<HTMLInputElement | null>
@@ -135,7 +137,7 @@ type LineEntryProps = {
  */
 export default function StockSessionLineEntry(props: LineEntryProps) {
   const {
-    tr, packLookup, mode, quantityOnly = false, noDate = false, busy, searchInputRef, query, onQuery, groups, total = 0, onMore = null, moreBusy = false, onOpenGroup, createText, onCreate, onScan, onScanMoved, hasTypedValues, onScanKept,
+    tr, packLookup, mode, quantityOnly = false, noDate = false, unitsLater = false, busy, searchInputRef, query, onQuery, groups, total = 0, onMore = null, moreBusy = false, onOpenGroup, createText, onCreate, onScan, onScanMoved, hasTypedValues, onScanKept,
     picked, pickedStock, setFigures = null, pickedBranch = '', covered = false, onMinimize, modes = null, receivedDate = '', onReceivedDate, pickedIsNew, onClearPick, quantity, onQuantity,
     unitCost, onUnitCost, canViewCosts, canEditCosts, canReceive, sellingPrice, onSellingPrice, wholesalePrice, onWholesalePrice, canEditPrice, freeUnits, onFreeUnits,
     expiryDate, onExpiryDate, lotOptions, lotValue, lotNeeded, onLot, conditionTag, onConditionTag, tagDisabled, held = null,
@@ -323,7 +325,7 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
 
             {noDate ? <p className="text-sm text-amber-700 dark:text-amber-300">{tr('stock_add_no_date', 'No received date here, so a person who can edit costs must enter it.')}</p> : null}
 
-            {mode === 'add' && !quantityOnly ? (
+            {unitsLater ? <p className="text-sm text-amber-700 dark:text-amber-300">{tr('stock_units_by_cost_editor', 'Units are added by someone who can edit costs.')}</p> : mode === 'add' && !quantityOnly ? (
               <>
                 {/* Without the right to a cost there is no cost here, not even an empty box (owner, A263). */}
                 <div className={`grid gap-2 ${costShown ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>

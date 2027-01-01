@@ -85,6 +85,7 @@ try {
     const c = await mount({ rows: [currentRow], lang, preview: async () => preview })
     await c.open(); await c.surface.click(c.revert())
     assert.ok(c.surface.text().includes(c.words[`movement_revert_${kind}_${direction}`].replace('{action}', 'synthetic-op').replace('{count}', '3')))
+    assert.equal(c.surface.text().includes(c.words.stock_revert_damaged_kept), kind === 'stock_set', `${lang} ${kind}: the Undo of a Set says it leaves the damaged pieces`)
     await c.surface.click(c.revert())
     assert.deepEqual(c.calls, [{ direction, id: 43, payload: { require_applied: true, expected_generation: preview.expectedGeneration } }])
     await c.surface.unmount()
