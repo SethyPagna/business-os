@@ -430,7 +430,8 @@ export function buildHeldStepRequests(line: StockSessionLine, ctx: Pick<LineRequ
   const reason = line.reason.trim()
   return line.held.steps.map((step, index) => {
     const key = `${line.key}#held${index}`
-    const client_request_id = `${line.requestId}-${step.action}${index}-${step.quantity}`
+    // The id says what the step starts from: sent again it repeats nothing; the same change asked after the figures moved is new.
+    const client_request_id = `${line.requestId}-${step.action}${index}-${step.quantity}-${step.after}-${line.expectedLotQuantity ?? 0}`.replace(/[^A-Za-z0-9_-]/g, '_')
     return step.action === 'hold'
       ? { key, wire: 'adjust', body: { productId, type: 'remove', quantity: step.quantity, conditionTag: step.tag, reason, branchId, batchId: line.batchChoice, sessionId: ctx.sessionId, client_request_id } }
       : { key, wire: 'tagged', body: { action: step.action, productId, branchId, quantity: step.quantity, conditionTag: step.tag, reason, client_request_id } }

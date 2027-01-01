@@ -249,6 +249,18 @@ export async function runStockInCommit(c: InventoryContext, lines: StockInCommit
     return result
   }
 
+  // A Set is sent after its item's damaged steps (keys `<item>#held<n>`). With a step refused, the Set is not made.
+  const refusedSteps = new Map<string, StockInCommitLineResult>()
+  const itemOf = (line: StockInCommitLine): string => String(line?.key ?? '').split('#held')[0]
+  const inOrder = async (line: StockInCommitLine, settle: boolean): Promise<StockInCommitLineResult> => {
+    const step = String(line?.key ?? '').includes('#held')
+    const refused = step ? undefined : refusedSteps.get(itemOf(line))
+    if (refused) return { ...refused, key: line.key }
+    const result = await attempt(line, settle)
+    if (step && !result.ok) refusedSteps.set(itemOf(line), result)
+    return result
+  }
+
   for (let index = 0; index < lines.length;) {
     if (deferred || index >= cap) {
       results.push({ ok: false, key: lines[index]?.key, error: STOCK_IN_DEFERRED_ERROR, code: STOCK_IN_DEFERRED_CODE })
@@ -259,8 +271,8 @@ export async function runStockInCommit(c: InventoryContext, lines: StockInCommit
     const group = lines.slice(index, end)
     const settle = end < attempted
     const answers = together && group.length > 1
-      ? await oneBump(c.env, () => together(group.map((line) => () => attempt(line, settle))))
-      : [await attempt(group[0], settle)]
+      ? await oneBump(c.env, () => together(group.map((line) => () => inOrder(line, settle))))
+      : [await inOrder(group[0], settle)]
     // A group's own messages go out before its raise: one more after it, so a screen that read at once reads again.
     if (together && group.length > 1 && answers.some((result) => result.ok)) c.executionCtx.waitUntil(broadcast(c.env, 'products', { action: 'update' }))
     for (const [position, result] of answers.entries()) {

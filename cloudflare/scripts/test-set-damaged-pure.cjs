@@ -149,6 +149,28 @@ async function main() {
   console.log('PASS a Set whose date moved is refused; nothing is set over the newer figure')
 
   await world.run(async () => {
+    // Somebody else threw the damaged pieces away first: the step is refused, and the Set that went with it is not made.
+    const line = await setLine(6, 1, 'dispose')
+    ok(await world.send('POST', '/api/inventory/tagged-lots/dispose', { productId: PRODUCT, branchId: branch, quantity: 3, conditionTag: 'damaged', reason: 'Binned', client_request_id: 'someone-else-bins-1' }))
+    const before = tables()
+    const results = await send(requestsOf(line))
+    assert.deepEqual(results.map((r) => r.ok), [false, false], JSON.stringify(results))
+    assert.equal(results[1].error, results[0].error, 'the item says why its step was refused')
+    assert.deepEqual(tables(), before, 'no Set without its step')
+  })
+  console.log('PASS a refused damaged step takes its Set with it')
+
+  await world.run(async () => {
+    // A step's saved id carries what it starts from: the same line asked again after the figures moved is a new step.
+    const line = await setLine(6, 5)
+    const idsOf = (over) => requestsOf({ ...line, ...over }).slice(0, -1).map((request) => request.body.client_request_id)
+    assert.deepEqual(idsOf({}), idsOf({}), 'sent again, it repeats nothing')
+    const later = { held: { ...line.held, steps: line.held.steps.map((step) => ({ ...step, after: step.after + step.quantity })) }, expectedLotQuantity: line.expectedLotQuantity - 2 }
+    assert.notDeepEqual(idsOf(later), idsOf({}))
+  })
+  console.log('PASS a step sent again repeats nothing; asked anew it is new')
+
+  await world.run(async () => {
     const line = await setLine(8, 1, 'dispose')
     const results = await send(requestsOf(line), 'looker')
     assert.ok(results.every((r) => r.ok === false), JSON.stringify(results))
