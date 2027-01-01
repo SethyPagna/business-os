@@ -42,7 +42,7 @@ import { getPermissionTier, getActionTier, isAdminControlUser } from '../lib/per
 import { REASON_ADMIN_ONLY, STOCK_REASON_MAX_LENGTH, keepsMarkedReasons, markHistory, normalizeReasons, readReasons, reasonsToSave, savedReasons, stockReasonTooLong, type InventoryReason } from '../lib/stockReason'
 import { askStockCorrection } from '../lib/stockKindRule'
 import type { RemovalKind } from '../lib/removalLosses'
-import { stockMutationRequestIdMissing, STOCK_MUTATION_REQUEST_ID_REQUIRED, StockMutationBudgetError, withStockMutationReceipt, executeStockMutationBatch, approvalClaimOf, type StockMutationAtomicMark } from '../lib/stockMutationReceipt'
+import { stockMutationRequestIdMissing, STOCK_MUTATION_REQUEST_ID_REQUIRED, StockMutationBudgetError, withStockMutationReceipt, executeStockMutationBatch, approvalClaimOf, stockMutationWasWritten, type StockMutationAtomicMark } from '../lib/stockMutationReceipt'
 import { maybeQueueForReview } from '../lib/reviewGate'
 import { broadcast } from '../durable-objects/broadcastHub'
 import { bumpVersion, bumpVersions } from '../lib/cache'
@@ -1568,15 +1568,24 @@ export async function runAdjustAction(c: InventoryContext, body: Record<string, 
   // An approval's own variance line (a valid claim) is not asked: queue-first supersedes every older count of the product and refuses a newer one while an approval applies, so no other count of it
   // can wait, and the claim itself is checked inside the stock batch. That is one hold query fewer for every line of every approval.
   const underClaim = body.variance !== undefined && body.approvalClaim != null
+  // Units put on a date by count are a JSON whole number, 1 or more. An approval's own writes are checked by their claim.
+  if (sentType === 'add' && body.attribution === 'correction' && body.approvalClaim == null
+    && !(typeof body.quantity === 'number' && Number.isSafeInteger(body.quantity) && body.quantity >= 1)) {
+    return c.json({ error: 'Quantity must be a whole number, 1 or more.', code: 'invalid_quantity' }, 400)
+  }
   if ((scopedSet || namesCount) && !underClaim) {
     const { fixStockHeldByApproval, approvalClaimSession, FIX_STOCK_COUNT_PENDING } = await import('../lib/inventoryCheckFixStock')
     const { readSwitch } = await import('../lib/readSwitches')
-    const productId = Number.parseInt(String(body.productId ?? ''), 10), requestedBranch = Number.parseInt(String(body.branchId ?? ''), 10)
+    // The branch is read as the save reads it, or the hold asks about another branch than the one written.
+    const productId = Number.parseInt(String(body.productId ?? ''), 10), requestedBranch = body.branchId != null ? Number(body.branchId) : null
+    if (scopedSet && requestedBranch !== null && !(Number.isSafeInteger(requestedBranch) && requestedBranch > 0)) return c.json(RECEIVING_BRANCH_INACTIVE, 409)
     // A scoped Set is held product-wide while the counts queue is live (ic_fix_stock); a named count on any other /adjust keeps its ic_lot_counts widening.
     const productWide = Number.isSafeInteger(productId) && productId > 0 && await readSwitch(c.env, scopedSet ? 'ic_fix_stock' : 'ic_lot_counts')
-    const branchId = Number.isSafeInteger(requestedBranch) && requestedBranch > 0 ? requestedBranch : productWide && scopedSet ? await defaultBranchId(c.env) : null
+    const branchId = requestedBranch !== null && Number.isSafeInteger(requestedBranch) && requestedBranch > 0 ? requestedBranch : productWide && scopedSet ? await defaultBranchId(c.env) : null
     const widened = productWide && branchId ? { productId, branchId, alsoBranchId: branchRedirectTarget(c), exceptSession: approvalClaimSession(body) } : undefined
-    if (await fixStockHeldByApproval(getDb(c.env), body.client_request_id, widened)) return c.json(FIX_STOCK_COUNT_PENDING, 409)
+    // A line this person's request already saved is not held: it goes on to its saved answer, which writes nothing.
+    if (await fixStockHeldByApproval(getDb(c.env), body.client_request_id, widened)
+      && !await stockMutationWasWritten(getDb(c.env), c.get('user')?.id, body)) return c.json(FIX_STOCK_COUNT_PENDING, 409)
   }
   return withStockMutationReceipt(
     () => getDb(c.env),

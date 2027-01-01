@@ -63,7 +63,7 @@ async function shop(backend) {
     for (const cost of COSTS) assert.ok(!answer.text.includes(cost), `the raw answer holds a cost: ${answer.text}`)
     return { status: answer.status, ...(answer.json.results?.[0] ?? answer.json) }
   }
-  return { world, picks, figures, money, movements, id, body, send, fixture, manager, employee, review }
+  return { world, picks, figures, money, movements, id, body, send, fixture, person, manager, employee, review }
 }
 
 async function adds(backend) {
@@ -214,10 +214,119 @@ async function heldWhileACountWaits(backend) {
   }
 }
 
+// The answer to a saved line was lost, and a count starts waiting: the same request gets its saved answer. Anything not saved stays held.
+async function savedThenHeld(backend) {
+  const { world, picks, figures, movements, body, send, person, manager } = await shop(backend)
+  try {
+    const other = await person(905, 'second', 'manager')
+    await world.addSwitches(['ic_simple', 'ic_fix_stock'])
+    await world.restart()
+    const [added, older] = [picks[2], picks[3]]
+    const count = async (pick, n) => {
+      const now = await figures(pick)
+      const counted = await world.send('POST', '/api/inventory-checks/submissions',
+        { branchId: 1, requestId: `count-request-lost-${n}`, lines: [{ productId: pick.product, countedQuantity: now.branch + 2, seenQuantity: now.branch, note: 'Two more' }] }, { cookie: manager })
+      assert.equal(counted.status, 201, counted.text.slice(0, 300))
+    }
+    const olderSet = { productId: older.product, type: 'set', quantity: (await figures(older)).branch - 1, branchId: 1, reason: 'Counted', stock_reason: 'Missing', client_request_id: 'older-set-lost-000001' }
+    for (const [n, [pick, request]] of [[added, body(added)], [older, olderSet]].entries()) {
+      assert.equal((await send(request)).ok, true, 'saved; the answer is lost')
+      const saved = await figures(pick), moved = (await movements(pick)).length
+      await count(pick, n)
+      const again = await send(request)
+      assert.equal(again.ok, true, `the saved answer: ${JSON.stringify(again)}`)
+      assert.equal(again.replayed, true)
+      const single = await world.send('POST', '/api/inventory/adjust', request, { cookie: manager })
+      assert.equal(single.status, 200, single.text.slice(0, 300))
+      const theirs = await send(request, other)
+      assert.equal(theirs.code, 'inventory_check_count_pending', `another person's id: ${JSON.stringify(theirs)}`)
+      const fresh = await send({ ...request, client_request_id: `new-line-held-${n}-00001` })
+      assert.equal(fresh.code, 'inventory_check_count_pending', JSON.stringify(fresh))
+      // A receipt that has written nothing does not pass.
+      const unwritten = { ...request, client_request_id: `unwritten-held-${n}-001` }
+      await world.db.prepare("INSERT INTO stock_mutation_receipts(actor_id,request_id,kind,request_json) VALUES(902,?,'adjust','[]')").bind(unwritten.client_request_id).run()
+      assert.equal((await send(unwritten)).code, 'inventory_check_count_pending')
+      assert.deepEqual(await figures(pick), saved, 'stock moved once')
+      assert.equal((await movements(pick)).length, moved)
+    }
+    console.log(`PASS ${backend}: a saved line is answered as saved while a count waits; a line not saved stays held`)
+  } finally {
+    world.close()
+  }
+}
+
+// The hold reads the branch as the save does.
+async function branchReadOneWay(backend) {
+  const { world, picks, body, send, fixture, manager } = await shop(backend)
+  try {
+    // The fixture's second branch is retired: both are open here.
+    fixture('UPDATE branches SET is_active=1, successor_branch_id=NULL WHERE id=2')
+    await world.addSwitches(['ic_simple', 'ic_fix_stock'])
+    await world.restart()
+    const branches = (await world.all('SELECT id FROM branches WHERE is_active=1 ORDER BY id LIMIT 2')).map((row) => Number(row.id))
+    assert.equal(branches.length, 2)
+    // The branch that is not the default first: a hold that cannot read the value asks about the default.
+    for (const [index, branch] of [...branches.entries()].reverse()) {
+      const pick = picks[index + 2]
+      const stock = async () => Number((await world.all('SELECT quantity FROM branch_stock WHERE product_id=? AND branch_id=?', pick.product, branch))[0]?.quantity ?? 0)
+      const line = (branchId) => body(pick, { branchId })
+      const olderSet = async (branchId) => ({ productId: pick.product, type: 'set', quantity: await stock() - 1, branchId, reason: 'Counted', stock_reason: 'Missing', client_request_id: `odd-set-${branch}-${Math.random().toString(36).slice(2, 10)}` })
+      const before = await stock()
+      // The branch sent as text is the branch.
+      assert.equal((await send(line(String(branch)))).ok, true)
+      const start = before
+      assert.equal(await stock(), start + 5)
+      const odd = [`0x${branch}`, `0b${branch.toString(2)}`, `.${branch}e1`, ` ${branch} `, String(branch), [branch], branch]
+      const counted = await world.send('POST', '/api/inventory-checks/submissions',
+        { branchId: branch, requestId: `count-request-odd-${branch}`, lines: [{ productId: pick.product, countedQuantity: start + 7, seenQuantity: start + 5, note: 'Two more' }] }, { cookie: manager })
+      assert.equal(counted.status, 201, counted.text.slice(0, 300))
+      for (const branchId of odd) {
+        for (const request of [line(branchId), await olderSet(branchId)]) {
+          const held = await send(request)
+          assert.equal(held.code, 'inventory_check_count_pending', `${request.type} at ${JSON.stringify(branchId)}: ${JSON.stringify(held)}`)
+        }
+      }
+      for (const branchId of [branch + 0.4, 0, -1, '', 'abc', `${branch}x`, false, {}]) {
+        for (const request of [line(branchId), await olderSet(branchId)]) {
+          const refused = await send(request)
+          assert.equal(refused.code, 'receiving_branch_inactive', `${request.type} at ${JSON.stringify(branchId)}: ${JSON.stringify(refused)}`)
+        }
+      }
+      assert.equal(await stock(), start + 5, 'nothing was written')
+    }
+    console.log(`PASS ${backend}: the count hold reads the branch as the save does`)
+  } finally {
+    world.close()
+  }
+}
+
+// A quantity-only Add takes a JSON whole number, 1 or more.
+async function wholeNumbers(backend) {
+  const { world, picks, figures, movements, body, send } = await shop(backend)
+  try {
+    const [pick] = picks
+    const before = await figures(pick)
+    for (const quantity of [true, '0x10', '5', [5], 0.5, 1.5, 0, -1, null, undefined]) {
+      const refused = await send(body(pick, { quantity }))
+      assert.equal(refused.code, 'invalid_quantity', `${JSON.stringify(quantity)}: ${JSON.stringify(refused)}`)
+    }
+    assert.deepEqual(await figures(pick), before)
+    assert.equal((await movements(pick)).length, 0)
+    assert.equal((await send(body(pick, { quantity: 1 }))).ok, true)
+    assert.equal((await figures(pick)).branch, before.branch + 1)
+    console.log(`PASS ${backend}: a quantity that is not a whole number is refused`)
+  } finally {
+    world.close()
+  }
+}
+
 async function run() {
   for (const backend of ['d1', 'turso']) {
     await adds(backend)
     await heldWhileACountWaits(backend)
+    await savedThenHeld(backend)
+    await branchReadOneWay(backend)
+    await wholeNumbers(backend)
   }
 }
 run().catch((error) => { console.error(error); process.exitCode = 1 })
