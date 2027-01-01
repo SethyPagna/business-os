@@ -29,6 +29,7 @@ import { Skeleton } from '../shared/kit'
 import ContactPicker from '../contacts/ContactPicker.tsx'
 import { INVALID_INPUT_CLASS, RequiredMark } from '../shared/fieldMarks.tsx'
 import { useReturnReasonPresets } from './helpers/useReturnReasonPresets.ts'
+import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
 import { filterAndRankSupplierReturnProducts } from './supplierReturnSearch.ts'
 import { branchChoiceSettled } from '../../utils/branchScope.ts'
 
@@ -516,12 +517,9 @@ export default function NewSupplierReturnModal({ onClose, onSuccess, notify, fmt
             prefix={tr('settlement_method', 'Settlement')}
           />
           <div className="flex min-w-0 items-center gap-1">
-            <input id="supplier-return-reason" list="supplier-return-reason-presets" className={`input min-w-0 flex-1 text-sm ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`} aria-required="true" aria-invalid={(reasonRefused && !reason.trim()) || undefined} value={reason} onChange={(event) => setReason(event.target.value)} placeholder={tr('reason', 'Reason')} aria-label={tr('reason', 'Reason')} />
+            <SuggestionTextInput id="supplier-return-reason" className="min-w-0 flex-1" inputClassName={`input w-full min-w-0 text-sm ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`} inputProps={{ 'aria-required': true, 'aria-invalid': (reasonRefused && !reason.trim()) || undefined }} value={reason} options={returnReasonPresets.supplier} onChange={setReason} placeholder={tr('reason', 'Reason')} ariaLabel={tr('reason', 'Reason')} />
             <RequiredMark />
             <InfoHint label={tr('reason', 'Reason')} text={tr('return_reason_placeholder', 'Choose a saved reason or type your own')} />
-            <datalist id="supplier-return-reason-presets">
-              {returnReasonPresets.supplier.map((savedReason) => <option key={savedReason.toLocaleLowerCase()} value={savedReason} />)}
-            </datalist>
           </div>
         </div>
 

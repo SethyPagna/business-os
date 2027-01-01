@@ -37,6 +37,7 @@ import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import { useSupplierSuggestions, type SupplierChoice } from '../shared/SupplierPickerField.tsx'
 import SuggestionTextInput from '../shared/SuggestionTextInput.tsx'
+import SavedReasonInput from '../shared/SavedReasonInput.tsx'
 import { IconField, InsetNumberField } from '../stock-session/StockSessionSharedDetails.tsx'
 import PaginationControls, { clampPage, DEFAULT_PAGE_SIZE, TopPager } from '../shared/PaginationControls.tsx'
 import InfoHint from '../shared/InfoHint.tsx'
@@ -69,7 +70,6 @@ function CompactSupplierBox({ idPrefix, value, tr, onChange }: {
         id={`${idPrefix}-supplier`}
         value={value.supplierName}
         options={options}
-        limit={8}
         loading={loading}
         loadingLabel={tr('loading', 'Loading...')}
         onRequestOptions={ensureLoaded}
@@ -712,7 +712,7 @@ export default function StockInSessionsSection({ t, notify, branches, onChanged 
               <StockKindNote asks="note" tr={tr} value={{ reason: '', note: lineEdit.draft.reason }} refusals={lineEdit.noteRefusals} onChange={(next) => patchLineDraft({ reason: next.note })} onEnter={() => void saveLineEdit()} />
               <p className="mt-1 text-[11px] text-gray-600 dark:text-gray-300">{tr('stock_in_line_not_a_loss', 'For broken or lost goods, use Remove Stock.')}</p>
             </div> : <IconField icon={MessageSquare} title={tr('reason', 'Reason')} className="col-span-2 sm:col-span-4">
-              <input className="input h-10 w-full pl-8 text-sm" maxLength={512} aria-label={tr('reason', 'Reason')} value={lineEdit.draft.reason} placeholder={tr('stock_in_line_edit_reason_placeholder', 'e.g. typo on the invoice')} onChange={(event) => patchLineDraft({ reason: event.target.value })} />
+              <SavedReasonInput type="adjust" id="stock-in-line-reason" inputClassName="input h-10 w-full pl-8 text-sm" inputProps={{ maxLength: 512 }} ariaLabel={tr('reason', 'Reason')} value={lineEdit.draft.reason} placeholder={tr('stock_in_line_edit_reason_placeholder', 'e.g. typo on the invoice')} onChange={(reason) => patchLineDraft({ reason })} />
             </IconField>}
           </fieldset>
           <div className="text-[11px] text-gray-500 dark:text-gray-400"><Sentences text={tr('stock_in_line_edit_hint', 'Units already sold cannot be taken back.')} /></div>

@@ -5886,6 +5886,7 @@
   "show_emojis_receipt_desc": "Toggle emoji icons in receipt (📞 🚚 🏷️ etc.)",
   "show_footer": "Show Footer",
   "show_less": "Show less",
+  "show_choices": "Show choices",
   "show_more": "Show more",
   "show_n_more": "Show {n} more",
   "search_results_shown": "{shown} of {total}",

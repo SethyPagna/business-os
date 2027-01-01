@@ -219,7 +219,6 @@ export default function SupplierPickerField({
         id={`${idPrefix}-supplier`}
         value={value.supplierName}
         options={options}
-        limit={8}
         disabled={disabled}
         loading={loading}
         loadingLabel={tr('loading', 'Loading...')}

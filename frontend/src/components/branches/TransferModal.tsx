@@ -47,6 +47,7 @@ import { sortLotsForDisplay } from '../../utils/lotDisplayOrder.ts'
 import ScanSearchButton from '../shared/ScanSearchButton.tsx'
 import { useScannerWedge, type ScanOrigin } from '../shared/useScannerWedge.ts'
 import ProductOptionSheet from '../shared/ProductOptionSheet.tsx'
+import SavedReasonInput from '../shared/SavedReasonInput.tsx'
 import { branchCanBeTransferDestination, branchCanBeTransferSource, branchCanTransferBetween } from '../../utils/branchRoles.ts'
 import { hasTransferPair, soleActiveBranch } from '../../utils/branchCollapse.ts'
 import { localizeBranchRuleError } from '../../api/branchRuleErrors.ts'
@@ -1712,15 +1713,16 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
                   <label htmlFor="transfer-reason" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
                     {t('transfer_reason') || 'Transfer reason'}<RequiredMark />
                   </label>
-                  <input
+                  <SavedReasonInput
+                    type="transfer"
                     id="transfer-reason"
                     name="transfer_reason"
-                    className={`input ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`}
-                    aria-invalid={(reasonRefused && !reason.trim()) || undefined}
+                    inputClassName={`input w-full ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`}
+                    inputProps={{ 'aria-invalid': (reasonRefused && !reason.trim()) || undefined, 'aria-required': true }}
+                    ariaLabel={t('transfer_reason') || 'Transfer reason'}
                     value={reason}
-                    onChange={(event) => setReason(event.target.value)}
+                    onChange={setReason}
                     placeholder={t('transfer_stock_note_placeholder') || 'e.g. Restocking branch 2'}
-                    aria-required="true"
                   />
                 </div>
               </div>
@@ -1930,15 +1932,16 @@ export default function TransferModal({ branches, onClose, onDone, user, notify 
                 <label htmlFor="transfer-reason-multi" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
                   {t('transfer_reason') || 'Transfer reason'}<RequiredMark />
                 </label>
-                <input
+                <SavedReasonInput
+                  type="transfer"
                   id="transfer-reason-multi"
                   name="transfer_reason_multi"
-                  className={`input ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`}
-                  aria-invalid={(reasonRefused && !reason.trim()) || undefined}
+                  inputClassName={`input w-full ${reasonRefused && !reason.trim() ? INVALID_INPUT_CLASS : ''}`}
+                  inputProps={{ 'aria-invalid': (reasonRefused && !reason.trim()) || undefined, 'aria-required': true }}
+                  ariaLabel={t('transfer_reason') || 'Transfer reason'}
                   value={reason}
-                  onChange={(event) => setReason(event.target.value)}
+                  onChange={setReason}
                   placeholder={t('transfer_bulk_note_placeholder') || 'e.g. Restocking branch 2'}
-                  aria-required="true"
                 />
               </div>
             </div>
