@@ -26,7 +26,8 @@ const doubles = {
     getNoSupplierDates: async (params: { after?: string; productId?: number }) => {
       asked.push({ ...params })
       if (params.productId) return { items: (globalThis as { __dateSaved?: boolean }).__dateSaved ? [] : productDates, next: null }
-      return params.after ? { items: [row(3, 9)], next: null } : { items: [row(1, 7), row(2, 8)], next: '0~2026-12-01 03:00:00~2' }
+      // The second date is sold out by the time the next page is read, so the server answers it again, among those with none left.
+      return params.after ? { items: [{ ...row(2, 8), quantity: 0 }, row(3, 9)], next: null } : { items: [row(1, 7), row(2, 8)], next: '0~2026-12-01 03:00:00~2' }
     },
   },
   'api/productWriteTransport.ts': {
@@ -65,7 +66,8 @@ try {
     await surface.waitFor(() => rows(surface).length === 2, 'the first page')
     assert.match(rows(surface)[0], /Serum 7887.*×4Attribute supplier/)
     await surface.click(surface.button('Load more'))
-    await surface.waitFor(() => rows(surface).length === 3, 'the next page')
+    await surface.waitFor(() => rows(surface).some((text) => text.includes('Serum 9')), 'the next page')
+    assert.deepEqual(rows(surface).map((text) => /Serum (\d)/.exec(text)![1]), ['7', '8', '9'], 'a date answered twice is listed once')
     assert.deepEqual(asked, [{}, { after: '0~2026-12-01 03:00:00~2' }])
 
     productDates = [row(1, 7), row(11, 7)]
