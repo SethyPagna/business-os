@@ -20,6 +20,8 @@ import {
   MAX_CONFIGURED_METHODS,
   MAX_METHOD_LENGTH,
   PAYMENT_METHOD_KINDS_SETTING,
+  hasConfiguredCashMethod,
+  isCashPaymentMethod,
   mergePaymentMethods,
   parseConfiguredMethods,
   parseConfiguredMethodsStrict,
@@ -570,12 +572,35 @@ function renameKeepsDrawerKind(setting: PaymentMethodSettingSnapshot, from: stri
 }
 
 /**
+ * Before 1 Jan 2027 a rename stored no kind, so a cash method given a name like "Till" has read as not cash since. True when the audit log shows that this
+ * name, whose kind was never stored, was given to a cash method, and it now gets a name that is cash again. A merge into a name already in the list proves nothing.
+ */
+async function renamedFromCash(env: Env, setting: PaymentMethodSettingSnapshot, from: string, to: string): Promise<boolean> {
+  const kinds = parsePaymentMethodKinds(setting.kindsRaw)
+  if (kinds[paymentMethodKey(from)] || renameKeepsDrawerKind(setting, from, to) || !isCashPaymentMethod(to, kinds)) return false
+  const rows = await getDb(env).prepare("SELECT details FROM audit_logs WHERE entity='payment_method' AND action='replace' ORDER BY id DESC").all<{ details: string }>()
+  let name = paymentMethodKey(from)
+  for (const row of rows) {
+    let rename: { from?: unknown; to?: unknown; configuredBefore?: unknown }
+    try { rename = JSON.parse(row.details) || {} } catch { continue }
+    const given = paymentMethodKey(rename.to) === name
+    if (given === (paymentMethodKey(rename.from) === name)) continue
+    // Given away since: what has this name now was added later.
+    if (!given) return false
+    if (!Array.isArray(rename.configuredBefore) || rename.configuredBefore.some((method) => paymentMethodKey(method) === name)) return false
+    if (isCashPaymentMethod(rename.from)) return true
+    name = paymentMethodKey(rename.from)
+  }
+  return false
+}
+
+/**
  * Past sales are judged by the name of their method, so a rename into a method of the other drawer kind would move their money between drawer and bank,
  * in closed shifts too. Where the new name is in use (in the list or on a sale) it is refused; where it is free it takes over the kind (kindsAfterRename).
  */
-function renameKindRefusal(setting: PaymentMethodSettingSnapshot, from: string, to: string, usedBySales: boolean) {
+function renameKindRefusal(setting: PaymentMethodSettingSnapshot, from: string, to: string, usedBySales: boolean, wasCash: boolean) {
   const target = paymentMethodKey(to)
-  if (paymentMethodKey(from) === target || renameKeepsDrawerKind(setting, from, to)) return null
+  if (wasCash || paymentMethodKey(from) === target || renameKeepsDrawerKind(setting, from, to)) return null
   if (!usedBySales && !setting.methods.some((method) => paymentMethodKey(method) === target)) return null
   return { error: 'Cash cannot be merged with a method that is not cash: use the right one for new sales, past sales keep theirs.', code: 'payment_method_kind_differs' }
 }
@@ -583,14 +608,16 @@ function renameKindRefusal(setting: PaymentMethodSettingSnapshot, from: string, 
 /**
  * The stored kinds after an allowed rename, or null when they stay. A new name of the other kind takes the old kind along when past sales take the name, or
  * when the kind was stored. A name that no sale keeps loses its stored kind, so a method added under it later starts clean.
+ * A kind that was never stored is a guess: a new name that is cash decides when the method was cash before, or when the shop lists no cash method at all.
  */
-function kindsAfterRename(setting: PaymentMethodSettingSnapshot, from: string, to: string, linked: boolean): string | null {
+function kindsAfterRename(setting: PaymentMethodSettingSnapshot, from: string, to: string, linked: boolean, wasCash: boolean): string | null {
   const source = paymentMethodKey(from), target = paymentMethodKey(to)
   const before = parsePaymentMethodKinds(setting.kindsRaw)
   if (source === target || (!linked && !before[source])) return null
   const after = { ...before }
   if (linked) delete after[source]
-  if (!renameKeepsDrawerKind(setting, from, to)) after[target] = resolvePaymentMethodKind(from, before)
+  const nameDecides = !before[source] && isCashPaymentMethod(to, before) && (wasCash || !hasConfiguredCashMethod(setting.methods, before))
+  if (!nameDecides && !renameKeepsDrawerKind(setting, from, to)) after[target] = resolvePaymentMethodKind(from, before)
   return JSON.stringify(after) === JSON.stringify(before) ? null : JSON.stringify(after)
 }
 
@@ -763,7 +790,8 @@ app.get('/payment-methods/impact', async (c) => {
   if (impact.variantLimitExceeded) {
     return c.json({ error: 'Too many distinct historical spellings match this payment method. Repair the labels before renaming it.', code: 'payment_method_variant_limit' }, 409)
   }
-  const kindRefused = renameKindRefusal(setting, from, to, impact.targetUsed)
+  const wasCash = await renamedFromCash(c.env, setting, from, to)
+  const kindRefused = renameKindRefusal(setting, from, to, impact.targetUsed, wasCash)
   if (kindRefused) return c.json(kindRefused, 409)
   const refunds = Number((await getDb(c.env).prepare(`SELECT ${REFUND_RENAME_COUNT_SQL} AS refunds`).get<{ refunds: number }>({ from, target: to }))?.refunds || 0)
   const sourceKey = paymentMethodKey(from)
@@ -867,7 +895,8 @@ app.post('/payment-methods/replace', async (c) => {
   if (impact.variantLimitExceeded) {
     return c.json({ error: 'Too many distinct historical spellings match this payment method. Repair the labels before renaming it.', code: 'payment_method_variant_limit' }, 409)
   }
-  const kindRefused = renameKindRefusal(setting, from, to, impact.targetUsed)
+  const wasCash = await renamedFromCash(c.env, setting, from, to)
+  const kindRefused = renameKindRefusal(setting, from, to, impact.targetUsed, wasCash)
   if (kindRefused) return c.json(kindRefused, 409)
   if (scope === 'linked' && impact.malformedSales > 0) {
     return c.json({
@@ -882,7 +911,7 @@ app.post('/payment-methods/replace', async (c) => {
   const operationId = crypto.randomUUID()
   const nextRaw = JSON.stringify(next)
   const renameCredits = 1
-  const nextKinds = kindsAfterRename(setting, from, to, scope === 'linked')
+  const nextKinds = kindsAfterRename(setting, from, to, scope === 'linked', wasCash)
   const sourceVariants = JSON.stringify(impact.sourceVariants)
   const identityVariants = JSON.stringify(impact.identityVariants)
   // The configured-methods before/after already existed, but only nested in

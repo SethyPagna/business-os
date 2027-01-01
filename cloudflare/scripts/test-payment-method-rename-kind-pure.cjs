@@ -79,6 +79,39 @@ async function suite(sourceEdits) {
       assert.deepEqual(JSON.parse(world.row(LIST).value), ['ABA', 'Wing', 'Cash chest'])
       log('without past records the name decides, a stored kind goes along')
     })
+    // Before kinds were stored: 25.00 cash, Cash renamed to Till (so Till reads as not cash), then back to Cash and 25.00 more.
+    const unpin = () => world.exec("DELETE FROM settings WHERE key='pos_payment_method_kinds'")
+    const sellMore = async (method) => {
+      ok(await shop.sell({ items: [{ product: SERUM, quantity: 2 }], payment: [pay(method, 25)] }), 'sell')
+      world.exec(`UPDATE sales SET created_at='${DAY} 02:00:00'`)
+    }
+    for (const closed of [false, true]) for (const addedAgain of [false, true]) await world.run(async () => {
+      const shift = await shiftWith('Cash', closed)
+      world.exec("UPDATE returns SET status='cancelled'")
+      methods(['Cash', 'ABA'])
+      ok(await rename('Cash', 'Till'), 'the old rename')
+      unpin()
+      assert.equal(await drawer(shift), 0, 'the fault that is there')
+      if (addedAgain) methods(['Till', 'ABA', 'Cash'])
+      ok(await impact('Till', 'Cash'), 'impact')
+      ok(await rename('Till', 'Cash'), 'back to Cash')
+      assert.deepEqual(kinds(), {}, 'no guess is stored')
+      await sellMore('Cash')
+      assert.equal(await drawer(shift), 50)
+      if (addedAgain) assert.equal((await rename('ABA', 'Cash')).json.code, 'payment_method_kind_differs', 'a method that never was cash stays refused')
+      methods(['Cash', 'ABA', 'Till'])
+      assert.equal((await rename('Till', 'Cash')).json.code, 'payment_method_kind_differs', 'a new Till, added after the old one became Cash, never was cash')
+      log(`${closed ? 'closed' : 'open'} shift: Till, once Cash, ${addedAgain ? 'into Cash added again' : 'back to Cash'}: 25 + 25 = 50`)
+    })
+    await world.run(async () => {
+      const shift = await shiftWith('Wing', true)
+      methods(['Wing', 'ABA'])
+      world.raw.prepare("INSERT INTO settings(key,value) VALUES('pos_payment_method_kinds','{\"Wing\":\"digital\"}')").run()
+      ok(await rename('Wing', 'Cash'), 'a stored kind')
+      assert.deepEqual(kinds(), { cash: 'digital' })
+      assert.equal(await drawer(shift), 0)
+      log('a method stored as not cash stays so under the name Cash')
+    })
   } finally { world.dispose() }
 }
 
@@ -87,6 +120,8 @@ async function suite(sourceEdits) {
   for (const [name, edit] of [
     ['a merge with the other kind is let through', ["code: \"payment_method_kind_differs\" };", "code: \"payment_method_kind_differs\" } && null;"]],
     ['the kind does not go along', ['if (nextKinds !== null) {', 'if (false) {']],
+    ['a guess is stored', ['if (!nameDecides && ', 'if (']],
+    ['a method that was cash is refused', ['if (wasCash || ', 'if (']],
   ]) {
     await assert.rejects(suite({ bundle: [edit] }), { code: 'ERR_ASSERTION' }, `control: ${name}: this test must fail`)
     console.log(`PASS control: ${name}`)
