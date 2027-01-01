@@ -15,7 +15,9 @@ test('Inventory sends exact Cambodia endpoint timestamps and changes requests wh
 
 test('Inventory loaders, cache scopes and stats export retain hours with continuous picker semantics', () => {
   const source = fs.readFileSync(new URL('../src/components/inventory/Inventory.tsx', import.meta.url), 'utf8')
-  assert.equal((source.match(/continuousRangeParams\(range\)|continuousRangeParams\(stripRange\)/g) || []).length, 3)
+  assert.equal((source.match(/continuousRangeParams\(range\)|continuousRangeParams\(stripRange\)/g) || []).length, 2)
+  assert.match(source, /continuousRangeParams\(range \|\| \{\}\)/, 'the movements export reads the hours chosen in its window')
+  assert.match(source, /pageRange=\{movementExport\.range\}[\s\S]{0,40}showTime[\s\S]{0,40}continuous/)
   assert.match(source, /productsScope = JSON\.stringify\(\[[^\]]*salesRange\.startTime[^\]]*salesRange\.endTime/)
   assert.match(source, /setProductsPage\(1\)\s*\}, \[[^\]]*salesRange\.endTime[^\]]*salesRange\.startTime/)
   assert.match(source, /<StatsRangeRow[^>]*showTime[^>]*continuous/s)

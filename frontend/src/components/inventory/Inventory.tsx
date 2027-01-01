@@ -34,6 +34,7 @@ import SectionSwitcher from '../shared/SectionSwitcher'
 import LoadingWatchdog from '../shared/LoadingWatchdog'
 import { TOOLBAR_BUTTON_WIDTH, manageToolbarButtonClassName } from '../shared/toolbarButtonStyles'
 import { columnsFromRows } from '../../utils/exportOptions.ts'
+import { exportIsCut, type ExportRequest } from '../../utils/exportSteps.ts'
 import ConfirmDialog from '../shared/ConfirmDialog'
 import { useConfirmDialog } from '../shared/useConfirmDialog.tsx'
 import { lazyRetry } from '../../utils/lazyImport.ts'
@@ -51,6 +52,7 @@ import { FAST_STOCK_IN_RESTORE_HOST, minimizeWork, transferDraftKey, readTransfe
 import { scopedWorkDraftKey } from '../../utils/workDrafts.ts'
 import { registerDirtyWork } from '../../utils/dirtyWork.ts'
 const ExportOptionsDialog = lazyRetry(() => import('../shared/ExportOptionsDialog'), 'inventory-export-options') as any
+const ExportStepsDialog = lazyRetry(() => import('../shared/ExportStepsDialog.tsx'), 'inventory-export-steps')
 const ManageBatchesModal = lazyRetry(() => import('./ManageBatchesModal'), 'inventory-manage-batches-modal') as any
 const OldLossesModal = lazyRetry(() => import('./OldLossesModal'), 'inventory-old-losses')
 const StockReasonsManagerModal = lazyRetry(() => import('../shared/StockReasonsManagerModal'), 'inventory-stock-reasons-manager')
@@ -257,6 +259,7 @@ function getInventoryApi(): InventoryApi {
     getDashboard: async () => (await loadDashboardTransport()).getDashboard(),
     getInventoryBootstrap: async (params: QueryParams = {}) => (await loadInventoryTransport()).getInventoryBootstrap(params),
     getInventoryMovements: async (params: QueryParams = {}) => (await loadInventoryTransport()).getInventoryMovements(params),
+    getInventoryMovementExportList: async (params: Record<string, string | number | undefined>, options: Pick<ExportRequest, 'signal' | 'onProgress'>) => (await loadInventoryTransport()).getInventoryMovementExportList(params, options),
     getInventoryMovementBalance: async (id: string | number) => (await loadInventoryTransport()).getInventoryMovementBalance(id),
     getInventoryStats: async (params: QueryParams = {}) => (await loadInventoryTransport()).getInventoryStats(params),
     getProductsByIds: async (ids: unknown[] = [], params: QueryParams = {}) => (await loadProductReadTransport()).getProductsByIds(ids, params),
@@ -1941,41 +1944,38 @@ ${inventoryFeesFormulaText}`,
     setExportDialog({ rows: exportModule.collectInventoryMovementRows(groups, canViewCosts), baseName: filePrefix, rememberKey: 'inventory-movements' })
   }, [canViewCosts])
 
-  // Ranged movement export (user, Aug 31: "do the date range for all the
-  // exports... it will default shows that start/end date, but you can
-  // edit"): the Export click opens a Start→End prompt seeded with the
-  // page's own range. Unchanged range exports exactly the visible groups;
-  // an edited range fetches that window server-side (the /movements
-  // endpoint accepts pageSize up to 50k) and applies the same activity/user
-  // filters the visible list applies.
-  const [movementExportRange, setMovementExportRange] = useState<ExportRange | null>(null)
-  const runRangedMovementExport = useCallback(async (range: ExportRange) => {
-    const sameRange = (range.startDate || '') === (movementStartDate || '') && (range.endDate || '') === (movementEndDate || '') && (range.startTime || '') === movementStartTime && (range.endTime || '') === movementEndTime
-    if (sameRange) {
-      await exportMovementGroups(visibleMovementGroups, 'inventory-movements')
-      return
+  // The movements export reads every movement of its dates from the server, never the page on screen, then applies the
+  // activity and user filters the list applies.
+  const [movementExport, setMovementExport] = useState<{ range: ExportRange; columns: Array<{ key: string; label: string }> } | null>(null)
+  const openMovementExport = useCallback(async () => {
+    const exportModule = await loadInventoryExportModule()
+    setMovementExport({
+      range: { startDate: movementStartDate, endDate: movementEndDate, startTime: movementStartTime, endTime: movementEndTime },
+      columns: columnsFromRows(exportModule.collectInventoryMovementRows([{ items: [] }], canViewCosts)),
+    })
+  }, [canViewCosts, movementEndDate, movementEndTime, movementStartDate, movementStartTime])
+  const readMovementExport = useCallback(async ({ range, signal, onProgress }: ExportRequest) => {
+    const answer = await getInventoryApi().getInventoryMovementExportList({
+      ...(branchFilter !== 'all' ? { branchId: parseInt(branchFilter, 10) } : {}),
+      search: deferredSearch || undefined,
+      searchMode,
+      ...continuousRangeParams(range || {}),
+    }, { signal, onProgress })
+    const stillCurrent = () => {
+      if (answer.stillCurrent()) return true
+      notify(tr('export_stopped', 'Export stopped. No file was saved.'), 'error')
+      return false
     }
-    const result = await withLoaderTimeout(
-      () => getInventoryApi().getInventoryMovements({
-        ...(branchFilter !== 'all' ? { branchId: parseInt(branchFilter, 10) } : {}),
-        search: deferredSearch || undefined,
-        searchMode,
-        ...continuousRangeParams(range),
-        page: 1,
-        pageSize: 20000,
-      }),
-      'Inventory movements export',
-      INVENTORY_MOVEMENTS_TIMEOUT_MS,
-    ) as { items?: InventoryMovement[]; total?: number } | InventoryMovement[]
-    const items = Array.isArray(result) ? result : (Array.isArray(result?.items) ? result.items : [])
-    const total = Array.isArray(result) ? items.length : Number(result?.total || items.length)
-    if (total > items.length) {
-      // No silent caps -- say exactly how much of the range made it out.
-      notify(tr('export_truncated', `Export capped at ${items.length} of ${total} records — narrow the range for the rest.`), 'warning')
-    }
-    const filtered = items.filter((m) => matchesMulti(movFilter, m.movement_type) && matchesMulti(movementUserFilter, m.user_id))
-    await exportMovementGroups(buildMovementGroups(filtered), 'inventory-movements-range')
-  }, [branchFilter, deferredSearch, exportMovementGroups, movFilter, movementEndDate, movementStartDate, movementEndTime, movementStartTime, movementUserFilter, notify, searchMode, tr, visibleMovementGroups])
+    if (exportIsCut(answer)) return { ...answer, stillCurrent }
+    const newest = (answer.rows as InventoryMovement[])
+      .filter((m) => matchesMulti(movFilter, m.movement_type) && matchesMulti(movementUserFilter, m.user_id))
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')) || Number(b.id) - Number(a.id))
+    const groups = buildMovementGroups(newest)
+    if (movementSortDirection === 'asc') groups.reverse()
+    const exportModule = await loadInventoryExportModule()
+    const rows = exportModule.collectInventoryMovementRows(groups, canViewCosts)
+    return { rows, total: rows.length, stopped: false, stillCurrent }
+  }, [branchFilter, canViewCosts, deferredSearch, movFilter, movementSortDirection, movementUserFilter, notify, searchMode, tr])
 
   // Ranged stats export for the Stats & Branches section (user, Aug 31:
   // "make sure the branch section has the export for these as well and can
@@ -2036,14 +2036,14 @@ ${inventoryFeesFormulaText}`,
     return [
       {
         label: tr('export_movements_range', `Export ${t('movements') || 'movements'}…`),
-        onClick: () => setMovementExportRange({ startDate: movementStartDate, endDate: movementEndDate, startTime: movementStartTime, endTime: movementEndTime }),
+        onClick: () => openMovementExport(),
         color: 'green',
       },
       selectedMovementGroups.length
         ? { label: tr('export_selected_movement_groups', 'Export selected movement groups'), onClick: () => exportMovementGroups(selectedMovementGroups, 'inventory-movements-selected'), color: 'blue' }
         : null,
     ].filter(Boolean)
-  }, [exportMovementGroups, movementEndDate, movementStartDate, movementEndTime, movementStartTime, selectedMovementGroups, tab, t, tr])
+  }, [exportMovementGroups, openMovementExport, selectedMovementGroups, tab, t, tr])
 
   const inventoryFilterSections = useMemo(() => {
     if (tab === 'rfid') {
@@ -2760,16 +2760,35 @@ ${inventoryFeesFormulaText}`,
       {/* Ranged export prompts -- each opens seeded with its surface's own
           Start → End range (user, Aug 31: "do the date range for all the
           exports"). */}
-      {movementExportRange ? (
+      {movementExport ? (
         <Suspense fallback={null}>
-          <ExportRangeDialog
-            initial={movementExportRange}
+          <ExportStepsDialog
+            title={`${tr('export', 'Export')} — ${t('movements') || 'Movements'}`}
+            fileBaseName="inventory-movements"
+            sources={[{
+              id: 'matching',
+              label: tr('export_all_matching', 'All matching'),
+              dated: true,
+              detail: [
+                branchFilter !== 'all' ? branchSelectOptions.find((option) => String(option.value) === String(branchFilter))?.label || '' : '',
+                movFilter !== 'all' ? parseMultiValues(movFilter).map((type) => translateMovementType(type, t)).join(', ') : '',
+                movementUserFilter !== 'all' ? parseMultiValues(movementUserFilter).map((id) => {
+                  const picked = userOptions.find((option) => String(option?.id) === id)
+                  return picked?.name || picked?.username || `${t('user') || 'User'} ${id}`
+                }).join(', ') : '',
+                deferredSearch ? `"${deferredSearch}"` : '',
+              ].filter(Boolean).join(' · '),
+              load: readMovementExport,
+            }]}
+            columns={movementExport.columns}
+            pageRange={movementExport.range}
             showTime
             continuous
-            title={`${tr('export', 'Export')} — ${t('movements') || 'Movements'}`}
+            rememberKey="inventory-movements"
             t={t}
-            onClose={() => setMovementExportRange(null)}
-            onExport={runRangedMovementExport}
+            notify={notify}
+            canExport={() => true}
+            onClose={() => setMovementExport(null)}
           />
         </Suspense>
       ) : null}

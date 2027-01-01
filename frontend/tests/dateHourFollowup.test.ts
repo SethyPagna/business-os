@@ -53,17 +53,17 @@ test('Branch hub retains continuous endpoints for Overview and Transfers without
 })
 
 test('actual movement export fetches changed hours with identical dates instead of exporting stale visible groups', async () => {
-  let sent: any, exported: unknown
-  const source = read('components/inventory/Inventory.tsx'), begin = source.indexOf('  const runRangedMovementExport = useCallback('), end = source.indexOf('\n\n', begin)
+  let sent: any
+  const source = read('components/inventory/Inventory.tsx'), begin = source.indexOf('  const readMovementExport = useCallback('), end = source.indexOf('\n\n', begin)
   const compiled = transformSync(source.slice(begin, end), { loader: 'tsx', target: 'es2022' }).code
   const context = {
-    useCallback: (fn: unknown) => fn, continuousRangeParams, movementStartDate: '2026-09-05', movementEndDate: '2026-09-05', movementStartTime: '09:00', movementEndTime: '11:00', branchFilter: 'all', deferredSearch: '', searchMode: 'and', movFilter: 'all', movementUserFilter: 'all', notify() {}, tr: (_: string, fallback: string) => fallback, visibleMovementGroups: [{ id: 'stale' }], INVENTORY_MOVEMENTS_TIMEOUT_MS: 1000,
-    getInventoryApi: () => ({ getInventoryMovements: async (params: any) => { sent = params; return { items: [{ id: 'latest' }], total: 1 } } }), withLoaderTimeout: (fn: () => unknown) => fn(), matchesMulti: () => true, buildMovementGroups: (items: unknown) => items, exportMovementGroups: async (items: unknown) => { exported = items },
+    useCallback: (fn: unknown) => fn, continuousRangeParams, branchFilter: 'all', deferredSearch: '', searchMode: 'and', movFilter: 'all', movementUserFilter: 'all', movementSortDirection: 'desc', canViewCosts: true, notify() {}, tr: (_: string, fallback: string) => fallback, exportIsCut: () => false,
+    getInventoryApi: () => ({ getInventoryMovementExportList: async (params: any) => { sent = params; return { rows: [{ id: 1 }], total: 1, stopped: false, stillCurrent: () => true } } }), matchesMulti: () => true, buildMovementGroups: (items: unknown) => items, loadInventoryExportModule: async () => ({ collectInventoryMovementRows: (groups: unknown) => groups }),
   }
-  await new Function('ctx', `with(ctx){${compiled};return runRangedMovementExport}`)(context)({ startDate: '2026-09-05', endDate: '2026-09-05', startTime: '12:00', endTime: '13:00' })
+  const answer = await new Function('ctx', `with(ctx){${compiled};return readMovementExport}`)(context)({ range: { startDate: '2026-09-05', endDate: '2026-09-05', startTime: '12:00', endTime: '13:00' }, signal: new AbortController().signal, onProgress() {} })
   assert.equal(sent.createdFrom, '2026-09-05 05:00:00')
   assert.equal(sent.createdTo, '2026-09-05 06:01:00')
-  assert.deepEqual(exported, [{ id: 'latest' }])
+  assert.deepEqual(answer.rows, [{ id: 1 }])
 })
 
 test('actual Branch loader dispatches changed endpoints while pending and prevents stale state, with same-query dedup', async () => {
