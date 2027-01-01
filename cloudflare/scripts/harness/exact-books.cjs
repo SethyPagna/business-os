@@ -23,12 +23,12 @@ const OPEN = [
   { id: 'shiftSales', question: 'The number of sales a shift message tells beside its cancelled ones: without them, as the day message does, or with them?', choices: ['without', 'with'], taken: 'without' },
   { id: 'pointsOn', question: 'Does a member earn points on the delivery fee and the tax, or on the goods only?', choices: ['all', 'goods'], taken: 'all' },
 ]
-// Other ways of counting. The books never use them; books(acts, { id: true }) shows what the figures become, so that a difference can be named by its cause.
+// Other ways of counting; `fault`: against a rule of the owner, accepted only until it is mended and told in every run. The books never use them; books(acts, { id: true }) shows what the figures become, so that a difference can be named by its cause.
 const READINGS = [
-  { id: 'laterMoney', words: 'money for an older unpaid sale counts in the shift and on the day of the sale, not when it is taken' },
+  { id: 'laterMoney', fault: true, words: 'money for an older unpaid sale counts in the shift and on the day of the sale, not when it is taken' },
   { id: 'laterChange', words: 'change at a later payment is what was paid too much, not what the cashier says' },
-  { id: 'changeCovers', words: 'a sale that is raised later is measured against the money handed over, also the part that was given back as change' },
-  { id: 'raisedLater', words: 'a sale that was paid in full and is raised later stays paid: what is missing is told nowhere, and counts as received' },
+  { id: 'changeCovers', fault: true, words: 'a sale that is raised later is measured against the money handed over, also the part that was given back as change' },
+  { id: 'raisedLater', fault: true, words: 'a sale that was paid in full and is raised later stays paid: what is missing is told nowhere, and counts as received' },
   { id: 'grossAfterLines', words: 'gross sales are told after the discounts on lines, not before them' },
   { id: 'returnCancelledLater', words: 'a return that is cancelled later changes the shift of the return, not the shift of today' },
 ]
@@ -373,14 +373,15 @@ function openBooks(choices = {}) {
     const left = missing(sale)
     return left <= 50 ? 0 : Math.round(left)
   }
-  /** `settled`: what the sale cost when it was last paid in full. That much was taken and kept, whatever went back as change. */
+  /** `settled`: what was to be paid for the sale when it was last paid in full (goods brought back before that lowered it). That much was taken and kept, whatever went back as change. */
+  const costsNow = (sale) => totals(sale).payable - sum(standing(sale), (back) => back.lowered)
   const missing = (sale) => (sale.settled == null ? totals(sale).payable - refunded(sale) - inUsd(sale.paid, sale.rate) : totals(sale).payable - covering(sale) - sum(standing(sale), (back) => back.lowered))
   const covering = (sale) => (sale.settled != null && choose.raisedLater ? totals(sale).payable : sale.settled == null || choose.changeCovers ? Math.max(sale.settled ?? 0, inUsd(sale.paid, sale.rate)) : sale.settled)
   /** A sale is either not paid or completed (owner-answers-24-oct): raised above what was taken it is not paid for the rest, lowered to it it is paid again. */
   const followTotal = (sale) => { if (sale.settled != null && !sale.cancelled) sale.notPaid = !choose.raisedLater && missing(sale) > 50 }
-  /** What the shop took for a sale above what it costs now: money that is the customer's. Five cents: change in riel is rounded to notes, at its own rate. */
+  /** What the shop took for a sale above what it costs now: money that is the customer's. Change in riel counts at the rate for change; five cents, because it is rounded to notes. */
   function tooMuch(sale) {
-    const over = sum(takings.filter((row) => row.sale === sale && row.what !== 'refund'), (row) => row.usd + (row.khr * 1e4) / sale.rate) - totals(sale).payable
+    const over = sum(takings.filter((row) => row.sale === sale && row.what !== 'refund'), (row) => row.usd + (row.khr * 1e4) / (row.rate ?? sale.rate)) - costsNow(sale)
     return sale.cancelled || over <= 500 ? 0 : Math.round(over)
   }
 
@@ -388,7 +389,7 @@ function openBooks(choices = {}) {
   const box = (kind, usd, khr, more = {}) => { if (usd || khr) cash.push({ at: now, shift: open, by: doing, kind, usd, khr, ...more }) }
   const takeMoney = (sale, paid, change) => {
     for (const [method, usd, khr] of paid) takings.push({ at: now, sale, what: method, usd: u4(usd), khr })
-    if (change) takings.push({ at: now, sale, what: 'change', usd: -u4(change[0]), khr: -change[1] })
+    if (change) takings.push({ at: now, sale, what: 'change', rate: changeRate, usd: -u4(change[0]), khr: -change[1] })
     const [usd, khr] = [1, 2].map((i) => sum(paid.filter((row) => row[0] === 'Cash'), (row) => row[i]))
     box('sales', u4(usd) - u4(change?.[0] ?? 0), khr - (change?.[1] ?? 0), { sale })
   }
@@ -484,8 +485,8 @@ function openBooks(choices = {}) {
     taxSetting() {},
     rate(a) { rate = a.main; changeRate = a.change },
     sell(a) { newSale(a, a.lines) },
-    pay(a) { const sale = saleOf(a.sale), before = remember(sale); sale.paid.push(...a.paid); sale.change = a.change ?? null; sale.notPaid = false; sale.settled = totals(sale).payable; const today = sale.shift === open; if (choose.laterChange) sale.change = a.change = null; takeMoney(sale, a.paid, a.change); if (!today && choose.laterMoney) cash.pop(); return { before } }, // owner-answers-21-oct: the shift that takes the money
-    correctPayment(a) { const sale = saleOf(a.sale); forgetMoney(sale); sale.paid = [...a.paid]; sale.change = a.change ?? null; sale.settled = totals(sale).payable; takeMoney(sale, a.paid, a.change) },
+    pay(a) { const sale = saleOf(a.sale), before = remember(sale); sale.paid.push(...a.paid); sale.change = a.change ?? null; sale.notPaid = false; sale.settled = costsNow(sale); const today = sale.shift === open; if (choose.laterChange) sale.change = a.change = null; takeMoney(sale, a.paid, a.change); if (!today && choose.laterMoney) cash.pop(); return { before } }, // owner-answers-21-oct: the shift that takes the money
+    correctPayment(a) { const sale = saleOf(a.sale); forgetMoney(sale); sale.paid = [...a.paid]; sale.change = a.change ?? null; sale.settled = costsNow(sale); takeMoney(sale, a.paid, a.change) },
     changeMethod(a) { const sale = saleOf(a.sale), before = remember(sale), old = sale.paid; sale.paid = old.map((row) => (row[0] === a.from ? [a.to, ...row.slice(1)] : row)); forgetMoney(sale); takeMoney(sale, sale.paid, sale.change); return { before } },
     changeMember(a) { const sale = saleOf(a.sale), before = remember(sale); sale.member = a.to; return { before } },
     correct(a) {

@@ -495,6 +495,8 @@ async function thereAndBack(shop, only) {
 // ---------------------------------------------------------------- a sale that was paid, and what is changed afterwards
 // Each starts from the finished shop, on Saturday 2 January 2027 with shift 6 open. The sale is Z: 2 at 13.00 and 3 at 0.35, together 27.05; `owed` and `tooMuch` are worked out by hand here, a check of the books themselves.
 const LATER = [
+  { name: 'not paid, one brought back, the rest paid', acts: [{ ...Z, paid: [], notPaid: true }, { act: 'bringBackGoods', name: 'zr', sale: 'Z', lines: [{ line: 1, units: 1, to: 'shelf' }], refund: 'USD' }, { act: 'pay', name: 'zp', sale: 'Z', paid: [['Cash', 14.05, 0]] }], owed: 0, tooMuch: 0 },
+  { name: 'paid with change in riel', acts: [{ ...Z, paid: [['Cash', 40, 0]], change: [0, 51800] }], owed: 0, tooMuch: 0 },
   { name: 'paid, then raised', acts: [Z, { act: 'correct', sale: 'Z', line: 2, price: 5 }], owed: 13.95, tooMuch: 0 },
   { name: 'paid with change, then raised by less than the change', acts: [{ ...Z, paid: [['Cash', 40, 0]], change: [12.95, 0] }, { act: 'correct', sale: 'Z', line: 2, price: 4 }], owed: 10.95, tooMuch: 0 },
   { name: 'paid, raised and lowered again', acts: [Z, { act: 'correct', sale: 'Z', line: 2, price: 5 }, { act: 'correct', sale: 'Z', line: 2, price: 0.35 }], owed: 0, tooMuch: 0 },
@@ -523,6 +525,8 @@ function report(found, all) {
   for (const d of found) if (d.cause) for (const id of d.cause) { if (!by.has(id)) by.set(id, []); by.get(id).push(d) }
   const line = (d) => `${d.where} | ${d.field} | shop ${d.theirs} | books ${d.ours}${d.made.length ? ` | made of ${d.made.slice(0, 12).join('; ')}` : ''}`
   for (const d of loud) console.log(`DIFFERENCE  ${line(d)}`)
+  const against = READINGS.filter(({ id, fault }) => fault && by.has(id)).map(({ id }) => `${id} (${by.get(id).length} figures)`)
+  if (against.length) console.log(`Accepted until it is mended, against the rule in the books: ${against.join(', ')}`)
   if (all) for (const [id, list] of by) {
     const question = OPEN.find((q) => q.id === id), shown = list.find((d) => d.cause.length === 1) ?? list[0]
     console.log(`\n${question ? 'OPEN QUESTION' : 'ANOTHER WAY OF COUNTING'} ${id}, ${list.length} figures: ${question ? question.question : READINGS.find((x) => x.id === id).words}\n    ${line(shown)}`)
