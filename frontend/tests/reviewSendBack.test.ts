@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createHarness, accessibleText, type MountedSurface, type MemoryNode } from './mountedComponentHarness.ts'
 
 const words = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')) as Record<string, string>
-const harness = await createHarness({ observe: ['api/http.ts', 'components/review/messageRequests.ts', 'components/shared/waitingApprovals.ts'] })
+const harness = await createHarness({ observe: ['api/http.ts', 'components/review/messageRequests.ts', 'components/shared/waitingApprovals.ts', 'utils/countOpenRequest.ts'] })
 const buttons = (surface: MountedSurface, name: string) => surface.findAll((node) => node.tagName === 'BUTTON' && accessibleText(node) === name)
 const dialog = (surface: MountedSurface): MemoryNode => surface.find((node) => node.getAttribute('role') === 'dialog' || node.getAttribute('role') === 'alertdialog', 'the dialog')
 
@@ -28,42 +28,44 @@ async function queue(userId: number, tier: 'full' | 'none', rows: unknown[], ret
       'components/review/messageRequests.ts': {
         getMessageRequests: async () => ({ data: rows }),
         sendBackRequest: async (id: number, reason: string) => { calls.push(['send-back', id, reason]) },
-        sendRequestAgain: async (id: number) => { calls.push(['again', id]) },
+        sendRequestAgain: async (id: number, line: string) => { calls.push(['again', id, line]) },
         withdrawRequest: async (id: number) => { calls.push(['withdraw', id]) },
       },
       'components/shared/waitingApprovals.ts': { useNoApprovalPopups: () => {} },
-      'api/reviewQueueTransport.ts': { getPendingActions: async () => ({ data: rows }) },
+      'api/reviewQueueTransport.ts': {
+        getPendingActions: async () => ({ data: rows }),
+        approvePendingAction: async (id: number, _into: unknown, _print: unknown, version: string) => { calls.push(['approve', id, version]); return { success: true, data: { id, status: 'approved' } } },
+      },
     },
   })
   return { surface, calls }
 }
 
-async function waitingCounts(may: boolean) {
+async function waitingCounts(may: boolean, tasksDown = false) {
   const calls: unknown[][] = [], reads: string[] = []
   const surface = await harness.mount({
     component: 'components/review/WaitingCounts.tsx', props: {},
     app: { page: 'review', t: (key: string) => words[key] || '', notify: () => {}, hasPermission: () => may, navigateTo: (page: string) => { calls.push(['go', page]) } },
     doubles: {
+      'utils/countOpenRequest.ts': { askCountOpen: (request: unknown) => { calls.push(['asked', request]) } },
       'api/branchTransport.ts': { getBranches: async () => { reads.push('branches'); return [{ id: 1, name: 'Toul Kork' }, { id: 2, name: 'Riverside' }] } },
       'api/inventoryChecksTransport.ts': {
         readInventoryCheckTasks: async (ids: string) => {
           reads.push(`tasks ${ids}`)
+          if (tasksDown) throw new Error('down')
           return { items: [
-            { id: 'tk', task_no: 5, title: 'Shelf A', status: 'open', approval_state: 'waiting', waiting_at: '2026-10-13T03:00:00Z', branch_id: 2, revision: 3, can_approve: true },
-            { id: 'mine', task_no: 6, title: 'Shelf B', status: 'open', approval_state: 'waiting', waiting_at: '2026-10-13T03:00:00Z', branch_id: 1, revision: 1, can_approve: false, approve_blocked: 'own_count' },
-            { id: 'open', task_no: 7, title: 'Shelf C', status: 'open', approval_state: null, branch_id: 1, revision: 1 },
+            { id: 'tk', task_no: 5, title: 'Shelf A', status: 'open', approval_state: 'waiting', waiting_at: '2026-10-13T03:00:00Z', branch_id: 2, revision: 3, total: 12, picked_up_by: 'Sok', can_approve: true },
+            { id: 'mine', task_no: 6, title: 'Shelf B', status: 'open', approval_state: 'waiting', waiting_at: '2026-10-13T03:00:00Z', branch_id: 1, revision: 1, total: 2, can_approve: false, approve_blocked: 'own_count' },
+            { id: 'open', task_no: 7, title: 'Shelf C', status: 'open', approval_state: null, branch_id: 1, revision: 1, total: 1 },
           ] }
         },
         readInventoryCheckSessions: async (params: { approval?: string }) => {
           reads.push(`counts ${params.approval}`)
           return { items: [
-            { id: 'c1', title: 'Quick count', branch_id: 1, branch_name: 'Toul Kork', revision: 4, updated_at: '2026-10-13T02:00:00Z', review: { state: 'waiting', waiting_at: '2026-10-13T02:00:00Z', can_approve: true } },
+            { id: 'c1', title: 'Quick count', branch_id: 1, branch_name: 'Toul Kork', creator_name: 'Dara', progress: { total: 3 }, revision: 4, updated_at: '2026-10-13T02:00:00Z', review: { state: 'waiting', waiting_at: '2026-10-13T02:00:00Z', can_approve: true } },
             { id: 'c2', title: 'Stock count', branch_id: 1, branch_name: 'Toul Kork', revision: 2, updated_at: '2026-10-13T02:00:00Z', approval: { status: 'pending' }, review: { state: 'waiting', can_approve: false } },
-          ] }
+          ], total: 2 }
         },
-        captureInventoryCheckWriteScope: () => ({}),
-        approveInventoryCheckTask: async (_scope: unknown, id: string, requestId: string, seenAt: string) => { calls.push(['task', id, Boolean(requestId), seenAt]) },
-        approveInventoryCheckCount: async (_scope: unknown, id: string, requestId: string, revision: number) => { calls.push(['count', id, Boolean(requestId), revision]) },
       },
     },
   })
@@ -97,8 +99,10 @@ try {
 
   const asker = await queue(2, 'none', [sent])
   assert.equal(buttons(asker.surface, words.approve).length, 0)
+  assert.ok(asker.surface.text().includes(words.review_amount_hint), 'how to change the amount is said')
+  await asker.surface.type(asker.surface.find((node) => node.tagName === 'INPUT' && node.getAttribute('name') === 'review_answer', 'the answer line'), ' It was lunch ')
   await asker.surface.click(buttons(asker.surface, words.review_send_again)[0])
-  assert.deepEqual(asker.calls, [['again', 41]])
+  assert.deepEqual(asker.calls, [['again', 41, 'It was lunch']])
   await asker.surface.click(buttons(asker.surface, words.review_withdraw)[0])
   assert.deepEqual(asker.calls.length, 1, 'withdrawing asks first')
   assert.equal(asker.surface.findAll((node) => node.tagName === 'TEXTAREA').length, 0)
@@ -116,24 +120,42 @@ try {
   await chips.surface.unmount()
   console.log('PASS a withdrawn request says so, and Mine counts what came back')
 
+  // The card of a request that went back and came again: both see the note and the answer, and approve names the version.
+  const again = { ...sent, reviewed_at: null, reject_reason: 'Wrong fee\n↳ It was lunch' }
+  const back = await queue(1, 'full', [again])
+  assert.ok(back.surface.text().includes('Wrong fee') && back.surface.text().includes(`${words.review_answer}: It was lunch`), 'the note and the answer')
+  assert.ok(!back.surface.text().includes(words.review_sent_back), 'it waits again')
+  assert.equal(buttons(back.surface, words.review_send_back).length, 1, 'it may be sent back once more')
+  await back.surface.click(buttons(back.surface, words.approve)[0])
+  assert.deepEqual(back.calls.at(-1), ['approve', 41, row.updated_at])
+  await back.surface.unmount()
+  console.log('PASS a request sent again shows the note and the answer, and approve names the version shown')
+
+  const closed = await waitingCounts(true)
+  await closed.surface.settle()
+  assert.deepEqual(closed.reads, [], 'nothing is read until the part is opened')
+  await closed.surface.unmount()
+
   const counts = await waitingCounts(true)
+  await counts.surface.click(counts.surface.find((node) => node.getAttribute('aria-expanded') !== null, 'the part'))
   await counts.surface.waitFor(() => counts.surface.text().includes('Shelf A'), 'the waiting counts')
   assert.deepEqual(counts.reads, ['branches', 'tasks 1,2', 'counts pending'])
   const text = counts.surface.text()
-  for (const here of ['T-5 · Shelf A', 'Riverside', 'Quick count', 'Stock count', words.inventory_check_task_own_count]) assert.ok(text.includes(here), here)
+  for (const here of ['T-5 · Shelf A', '12 products · Riverside · Sok', 'Quick count', '3 products · Toul Kork · Dara', words.inventory_check_task_own_count]) assert.ok(text.includes(here), here)
   assert.ok(!text.includes('Shelf C'), 'a task still being counted does not wait')
-  assert.equal(buttons(counts.surface, words.approve).length, 2, 'not the own count, and not the one with a stock approval')
-  await counts.surface.click(buttons(counts.surface, words.approve)[0])
-  assert.equal(counts.calls.length, 0, 'approving asks first')
-  await counts.surface.click(counts.surface.button(words.approve, dialog(counts.surface)))
-  assert.deepEqual(counts.calls.at(-1), ['task', 'tk', true, '2026-10-13T03:00:00Z'])
-  await counts.surface.click(buttons(counts.surface, words.approve)[1])
-  await counts.surface.click(counts.surface.button(words.approve, dialog(counts.surface)))
-  assert.deepEqual(counts.calls.at(-1), ['count', 'c1', true, 4])
-  await counts.surface.click(buttons(counts.surface, words.view_details)[0])
-  assert.deepEqual(counts.calls.at(-1), ['go', 'inventory'])
+  assert.equal(buttons(counts.surface, words.approve).length, 0, 'nothing is decided here')
+  assert.equal(buttons(counts.surface, words.open).length, 4)
+  await counts.surface.click(buttons(counts.surface, words.open)[2])
+  assert.deepEqual(counts.calls, [['asked', { kind: 'count', id: 'c1' }], ['go', 'inventory']])
   await counts.surface.unmount()
-  console.log('PASS waiting counts are listed and approved by their own routes')
+  console.log('PASS waiting counts are read when opened, and each is opened on Inventory to be decided')
+
+  const broken = await waitingCounts(true, true)
+  await broken.surface.click(broken.surface.find((node) => node.getAttribute('aria-expanded') !== null, 'the part'))
+  await broken.surface.waitFor(() => broken.surface.text().includes(words.inventory_check_load_failed), 'the failed read is said')
+  assert.ok(!broken.surface.text().includes(words.review_counts_none), 'a list that did not answer is not "none waits"')
+  await broken.surface.unmount()
+  console.log('PASS a failed read is said, with Retry')
 
   const other = await waitingCounts(false)
   await other.surface.settle()

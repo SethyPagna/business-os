@@ -21,5 +21,5 @@ const answer = (id: number, action: 'send-back' | 'resubmit' | 'withdraw', body:
   apiFetch('POST', `/api/review/${encodeURIComponent(String(id))}/${action}`, body)
 
 export const sendBackRequest = (id: number, reason: string) => answer(id, 'send-back', { reason })
-export const sendRequestAgain = (id: number) => answer(id, 'resubmit')
+export const sendRequestAgain = (id: number, line = '') => answer(id, 'resubmit', line ? { answer: line } : {})
 export const withdrawRequest = (id: number) => answer(id, 'withdraw')

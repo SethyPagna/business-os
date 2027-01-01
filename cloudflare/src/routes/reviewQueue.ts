@@ -16,11 +16,13 @@ import {
   getPendingAction,
   type PendingActionRow,
   markPendingActionApproved,
+  markAppliedAfterAll,
   markPendingActionRejected,
   resubmitPendingAction,
   sendBackPendingAction,
   withdrawPendingAction,
   REVIEW_REASON_MAX_LENGTH,
+  REVIEW_ANSWER_MAX_LENGTH,
   type PendingActionStatus,
 } from '../lib/pendingActions'
 import { applyApprovedPendingAction, FeeReviewStaleError, NoReviewApplierError, productRemovePendingPointer, ReviewDecisionConflictError, ReviewRequesterPermissionError, recoverApprovedBranchAction, type ReviewerInfo } from '../lib/reviewApply'
@@ -174,8 +176,12 @@ app.post('/:id/resubmit', async (c) => {
 
   let payloadJson: string | null = null
   let summary: string | null = null
+  let answer = ''
   try {
-    const body = await c.req.json<{ payload?: unknown; summary?: string }>()
+    const body = await c.req.json<{ payload?: unknown; summary?: string; answer?: unknown }>()
+    // One short line back to the reviewer.
+    answer = typeof body?.answer === 'string' ? body.answer.replace(/[\s↳]+/g, ' ').trim() : ''
+    if (answer.length > REVIEW_ANSWER_MAX_LENGTH) return c.json({ error: `Answer is too long (max ${REVIEW_ANSWER_MAX_LENGTH} characters)`, code: 'reason_too_long' }, 400)
     if (hasAcquisitionCostInput({ payload_json: body.payload }, user)) {
       return c.json({ error: 'Submitting cost changes needs Edit product costs.', code: 'product_cost_edit_required' }, 403)
     }
@@ -193,6 +199,10 @@ app.post('/:id/resubmit', async (c) => {
     const existing = await getPendingAction(c.env, id)
     if (!existing || existing.requested_by !== Number(user.id)) {
       return c.json({ error: 'That request is not yours, or is not awaiting resubmission.' }, 404)
+    }
+    // The reviewer decides on what they saw: a request that still waits keeps its figures.
+    if (existing.status === 'open') {
+      return c.json({ error: 'A request that was sent back keeps its figures. Withdraw it and ask again.', code: 'review_payload_locked' }, 409)
     }
     if (productRemovePendingPointer(existing)) {
       return c.json({ error: 'A product removal approval pointer cannot be edited. Submit a new removal request instead.' }, 400)
@@ -243,7 +253,7 @@ app.post('/:id/resubmit', async (c) => {
       throw error
     }
   }
-  const ok = await resubmitPendingAction(c.env, id, { requestedBy: Number(user.id), payloadJson, summary })
+  const ok = await resubmitPendingAction(c.env, id, { requestedBy: Number(user.id), payloadJson, summary, answer })
   // One response for "not yours", "doesn't exist" and "not in a rejected
   // state" -- distinguishing them would confirm the existence of other
   // people's rows to someone probing ids.
@@ -371,7 +381,12 @@ app.post('/:id/approve', async (c) => {
     // { "confirm_merge_into": <product id> } names the survivor the reviewer saw; anything else (no body, not JSON, not a
     // positive integer) is "not confirmed" and passed on as absent. The extended type keeps the extra property from being
     // an excess-property error against ReviewerInfo.
-    const confirmBody = await c.req.json<{ confirm_merge_into?: unknown }>().catch(() => null)
+    const confirmBody = await c.req.json<{ confirm_merge_into?: unknown; version?: unknown }>().catch(() => null)
+    // The page names the version it showed; one that went back and forth is approved only as it is now.
+    const version = confirmBody?.version
+    if ((typeof version === 'string' || row.reject_reason) && version !== row.updated_at) {
+      return c.json({ success: false, error: 'This request changed. Check it again.', code: 'review_changed', conflict: true }, 409)
+    }
     const stated = confirmBody?.confirm_merge_into
     const confirmed = typeof stated === 'number' ? stated : typeof stated === 'string' && /^\d+$/.test(stated.trim()) ? Number(stated.trim()) : NaN
     const confirmMergeInto = Number.isSafeInteger(confirmed) && confirmed > 0 ? confirmed : undefined
@@ -438,10 +453,9 @@ app.post('/:id/approve', async (c) => {
   }
 
   if (!pendingActionMarkedAtomically) {
-    const ok = await markPendingActionApproved(c.env, id, {
-      reviewedBy: user.id,
-      reviewedByName: actorSnapshot(user),
-    })
+    const decision = { reviewedBy: user.id, reviewedByName: actorSnapshot(user) }
+    // Withdrawn or rejected while it was being applied: the change is made, so the row says so.
+    const ok = await markPendingActionApproved(c.env, id, decision) || await markAppliedAfterAll(c.env, id, decision)
     if (!ok) return c.json({ error: 'Already reviewed or not found' }, 409)
   }
   const updatedRow = await getPendingAction(c.env, id)
@@ -464,13 +478,16 @@ app.post('/:id/send-back', async (c) => {
   if (!hasPermission(user, 'review')) return c.json({ error: 'Forbidden' }, 403)
   const supplied = (await c.req.json<{ reason?: unknown }>().catch(() => null))?.reason ?? null
   if (supplied !== null && typeof supplied !== 'string') return c.json({ error: 'The reason must be text.', code: 'invalid_reason' }, 400)
-  const reason = (supplied ?? '').trim()
+  const reason = (supplied ?? '').replace(/↳/g, '').trim()
   if (!reason) return c.json({ error: 'Write what to change.', code: 'reason_required' }, 400)
   if (reason.length > REVIEW_REASON_MAX_LENGTH) return c.json({ error: `Reason is too long (max ${REVIEW_REASON_MAX_LENGTH} characters)`, code: 'reason_too_long' }, 400)
   const existing = await getPendingAction(c.env, id)
   if (!existing || costMarkHiddenFrom(user, existing)) return c.json({ error: 'Not found' }, 404)
   if (isDiscountRow(existing)) return c.json({ error: 'A discount request is answered, not sent back.', code: 'review_send_back_unsupported' }, 400)
   if (existing.requested_by != null && Number(existing.requested_by) === Number(user.id)) return c.json({ error: 'This is your own request.', code: 'review_own_request' }, 403)
+  const asker = existing.requested_by == null ? null
+    : await getDb(c.env).prepare('SELECT is_active FROM users WHERE id = @id').get<{ is_active: number }>({ id: existing.requested_by })
+  if (Number(asker?.is_active) !== 1) return c.json({ error: 'The person who asked can no longer answer. Approve or reject it.', code: 'review_asker_gone' }, 409)
   if (!await sendBackPendingAction(c.env, id, { reviewedBy: Number(user.id), reviewedByName: actorSnapshot(user), reason })) {
     return c.json({ error: 'Already reviewed or not found', code: 'review_already_decided' }, 409)
   }

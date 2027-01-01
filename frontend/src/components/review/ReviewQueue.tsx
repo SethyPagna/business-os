@@ -163,6 +163,8 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [rejectDraft, setRejectDraft] = useState<RejectDraft | null>(null)
+  // The one line a person types back beside "Send again", by request.
+  const [answers, setAnswers] = useState<Record<number, string>>({})
   const [mergeDraft, setMergeDraft] = useState<MergeDraft | null>(null)
 
   const loadRequestRef = useRef(0)
@@ -278,7 +280,7 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
       try {
         let response: unknown
         let failure: unknown
-        try { response = await approveProductCreatePendingAction(pendingId, actorScope) } catch (error) { failure = error }
+        try { response = await approveProductCreatePendingAction(pendingId, actorScope, row.updated_at) } catch (error) { failure = error }
         if (!current()) return
         cacheInvalidate('products')
         if (isConfirmedProductCreateApproval(pendingId, response)) await publish('approved')
@@ -306,7 +308,7 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
     setBusyId(row.id)
     try {
       const response: ApprovePendingActionResult = await withLoaderTimeout(
-        () => approvePendingAction(row.id, confirmMergeInto, confirmFingerprint),
+        () => approvePendingAction(row.id, confirmMergeInto, confirmFingerprint, row.updated_at),
         'review:approve',
         REVIEW_MUTATION_TIMEOUT_MS,
       )
@@ -413,7 +415,8 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
         return
       }
       const detail = error as { code?: unknown; permission?: unknown } | null
-      notify(reviewApprovalRefusalText(detail?.code, row.section, (key) => tr(key, ''), detail?.permission) ?? (error instanceof Error ? error.message : String(error || '')), 'error')
+      notify(detail?.code === 'review_asker_gone' ? tr('review_asker_gone', 'The person who asked can no longer answer. Approve or reject it.')
+        : reviewApprovalRefusalText(detail?.code, row.section, (key) => tr(key, ''), detail?.permission) ?? (error instanceof Error ? error.message : String(error || '')), 'error')
     } finally {
       finishKeyedAction(actionRef, row.id)
       setBusyId(null)
@@ -494,8 +497,10 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
             const status = discount?.outcome === 'expired' ? 'ended' : row.status
             const outcome = discount ? discountOutcomeText(discount.outcome, discount.receipt_number, discountWords) : ''
             const own = row.requested_by != null && user?.id != null && Number(row.requested_by) === Number(user.id)
-            // Open with a reason: it was sent back and is with the person who asked. Rejected by that same person: they withdrew it.
-            const sentBack = !discount && row.status === 'open' && Boolean(row.reject_reason)
+            // Open with a note: the reviewer asked for something. With its time it is with the person who asked; sent again, the
+            // time is cleared and their answer follows the note. Rejected by the asker themself: they withdrew it.
+            const [note, answerLine] = !discount && row.status === 'open' && row.reject_reason ? row.reject_reason.split('\n↳ ') : []
+            const sentBack = Boolean(note) && Boolean(row.reviewed_at)
             const withdrawn = !discount && row.status === 'rejected' && row.reviewed_by != null && Number(row.reviewed_by) === Number(row.requested_by)
             return (
               <div key={row.id} className="rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
@@ -518,10 +523,25 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
                     {discount ? null : <p className="mt-0.5 text-xs text-slate-400">
                       {tr('requested_by', 'Requested by')}: {row.requested_by_name || '--'} · {formatDateTime(row.created_at)}
                     </p>}
-                    {sentBack ? (
-                      <p className="mt-0.5 text-xs font-medium text-orange-700 [overflow-wrap:anywhere] dark:text-orange-300">
-                        {row.reject_reason} — {row.reviewed_by_name || '--'} · {formatDateTime(row.reviewed_at)}
-                      </p>
+                    {note ? (
+                      <div className="mt-0.5 text-xs [overflow-wrap:anywhere]">
+                        <p className="font-medium text-orange-700 dark:text-orange-300">
+                          {note} — {row.reviewed_by_name || '--'}{sentBack ? ` · ${formatDateTime(row.reviewed_at)}` : ''}
+                        </p>
+                        {answerLine ? <p className="font-medium text-slate-700 dark:text-slate-200">{tr('review_answer', 'Answer')}: {answerLine}</p> : null}
+                        {sentBack && own ? <p className="text-slate-500 dark:text-slate-400">{tr('review_amount_hint', 'To change the amount: Withdraw, then ask again.')}</p> : null}
+                        {sentBack && own ? (
+                          <input
+                            name="review_answer"
+                            value={answers[row.id] || ''}
+                            onChange={(event) => setAnswers((current) => ({ ...current, [row.id]: event.target.value }))}
+                            maxLength={200}
+                            aria-label={tr('review_your_answer', 'Your answer')}
+                            placeholder={tr('review_your_answer', 'Your answer')}
+                            className="input mt-1 h-9 w-full max-w-md text-sm"
+                          />
+                        ) : null}
+                      </div>
                     ) : (discount ? row.reviewed_by_name : row.status !== 'open' && !withdrawn) ? (
                       <p className="mt-0.5 text-xs text-slate-400">
                         {tr('reviewed_by', 'Reviewed by')}: {row.reviewed_by_name || '--'} · {formatDateTime(row.reviewed_at)}
@@ -546,9 +566,9 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
                     <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
                       <button
                         type="button"
-                        onClick={() => { void answerOwn(row, () => sendRequestAgain(row.id), tr('review_sent_again', 'Sent again')) }}
+                        onClick={() => { void answerOwn(row, () => sendRequestAgain(row.id, (answers[row.id] || '').trim()), tr('review_sent_again', 'Sent again')) }}
                         disabled={isBusy}
-                        className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50 dark:bg-blue-950/40 dark:text-blue-300"
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50 dark:bg-blue-950/40 dark:text-blue-300"
                       >
                         <Send className="h-3.5 w-3.5" />
                         {tr('review_send_again', 'Send again')}
@@ -557,7 +577,7 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
                         type="button"
                         onClick={() => setRejectDraft({ row, reason: '', refusal: '', kind: 'withdraw' })}
                         disabled={isBusy}
-                        className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:text-red-300"
+                        className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:text-red-300"
                       >
                         <XCircle className="h-3.5 w-3.5" />
                         {tr('review_withdraw', 'Withdraw')}
@@ -574,7 +594,7 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
                         disabled={isBusy}
                         aria-label={tr('approve', 'Approve')}
                         title={tr('approve', 'Approve')}
-                        className="inline-flex items-center gap-1 rounded-full bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 hover:bg-green-100 disabled:opacity-50 dark:bg-green-950/40 dark:text-green-300"
+                        className="inline-flex items-center gap-1 rounded-lg bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700 hover:bg-green-100 disabled:opacity-50 dark:bg-green-950/40 dark:text-green-300"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         {tr('approve', 'Approve')}
@@ -587,7 +607,7 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
                           disabled={isBusy}
                           aria-label={tr('review_send_back', 'Send back')}
                           title={tr('review_send_back', 'Send back')}
-                          className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2.5 py-1 text-xs font-medium text-orange-700 hover:bg-orange-100 disabled:opacity-50 dark:bg-orange-950/40 dark:text-orange-300"
+                          className="inline-flex items-center gap-1 rounded-lg bg-orange-50 px-2.5 py-1 text-xs font-medium text-orange-700 hover:bg-orange-100 disabled:opacity-50 dark:bg-orange-950/40 dark:text-orange-300"
                         >
                           <CornerUpLeft className="h-3.5 w-3.5" />
                           {tr('review_send_back', 'Send back')}
@@ -599,7 +619,7 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
                         disabled={isBusy}
                         aria-label={tr('reject', 'Reject')}
                         title={tr('reject', 'Reject')}
-                        className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:text-red-300"
+                        className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-100 disabled:opacity-50 dark:bg-red-950/40 dark:text-red-300"
                       >
                         <XCircle className="h-3.5 w-3.5" />
                         {tr('reject', 'Reject')}

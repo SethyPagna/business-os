@@ -428,7 +428,7 @@ export function reviewMergePreview(error: unknown): ReviewMergePreview | null {
  */
 export const REVIEW_REASON_MAX_LENGTH = 512
 
-export type ReviewStaleDecision = 'entity_changed' | 'already_decided'
+export type ReviewStaleDecision = 'entity_changed' | 'already_decided' | 'changed'
 
 /**
  * An approval or rejection the Worker refused because the queue on screen is out of date.
@@ -444,11 +444,13 @@ export function reviewStaleDecision(error: unknown): ReviewStaleDecision | null 
   const { code, status, message } = error as { code?: unknown; status?: unknown; message?: unknown }
   if (code === 'review_entity_changed') return 'entity_changed'
   if (code === 'review_already_decided') return 'already_decided'
+  if (code === 'review_changed') return 'changed'
   if (!code && Number(status) === 409 && /^Already reviewed( or not found)?$/.test(String(message ?? '').trim())) return 'already_decided'
   return null
 }
 
 export function reviewStaleDecisionText(kind: ReviewStaleDecision, t: (key: string) => string | undefined): string {
+  if (kind === 'changed') return t('review_changed') || 'This request changed. Check it again.'
   return kind === 'entity_changed'
     ? t('review_entity_changed') || 'This record changed after the request was made, so nothing was applied. The request is still open: reject it, or ask for it again.'
     : t('review_already_decided') || 'This request was already decided, or changed, by someone else. The queue has been refreshed.'

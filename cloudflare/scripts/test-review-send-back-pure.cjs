@@ -32,13 +32,16 @@ function load(relPath, stubs) {
 }
 
 const audits = []
+// Set to act between an approve's change and its mark, as another request would.
+let whileApplying = null
 const lib = load('lib/pendingActions.ts', { './db': { getDb: () => dbForLib } })
 const route = load('routes/reviewQueue.ts', {
+  '../lib/db': { getDb: () => dbForLib },
   '../lib/pendingActions': lib,
   '../lib/actorSnapshot': { actorSnapshot: (user) => `user${user.id}` },
   '../lib/audit': { audit: async (_env, userId, _name, action, entity, id) => { audits.push([userId, action, entity, id]) } },
   '../durable-objects/broadcastHub': { broadcast: async () => {} },
-  '../lib/reviewApply': { applyApprovedPendingAction: async () => ({ pendingActionMarkedAtomically: false }), productRemovePendingPointer: () => null },
+  '../lib/reviewApply': { applyApprovedPendingAction: async () => { if (whileApplying) await whileApplying(); return { pendingActionMarkedAtomically: false } }, productRemovePendingPointer: () => null },
   '../lib/discountApproval': { reviewRowShown: (row) => row, canApproveDiscount: (user) => user.review === 'full' },
   '../lib/auth': { requireAuth: async (c, next) => { c.set('user', c.env.user); await next() } },
   '../lib/permissions': { hasPermission: (user, key) => user.review === 'full' && key === 'review', getPermissionTier: (user, key) => key === 'review' ? user.review : 'full', getActionTier: () => 'full' },
@@ -70,6 +73,9 @@ const waiting = async (user) => (await get(user, '/waiting-count')).body
 const idsOf = async (user, url) => (await get(user, url)).body.data.map((row) => row.id)
 
 async function main() {
+  for (const user of [REVIEWER, ASKER, VIEWER, OTHER_REVIEWER, STRANGER]) {
+    db.prepare("INSERT OR REPLACE INTO users(id, username, name, password, is_active) VALUES(@id, @name, @name, 'x', 1)").run({ id: user.id, name: `user${user.id}` })
+  }
   const first = add(ASKER.id), second = add(ASKER.id)
   const discount = add(ASKER.id, { section: 'pos', action: 'discount', entity: 'sale' })
   const own = add(REVIEWER.id)
@@ -106,7 +112,7 @@ async function main() {
   assert.strictEqual((await post(STRANGER, `/${first}/resubmit`, {})).status, 404)
   assert.strictEqual((await post(ASKER, `/${second}/resubmit`, {})).status, 404, 'a request that still waits cannot be sent again')
   assert.strictEqual((await post(ASKER, `/${first}/resubmit`, {})).status, 200)
-  assert.deepStrictEqual([rowOf(first).status, rowOf(first).reject_reason, rowOf(first).reviewed_by, rowOf(first).reviewed_at], ['open', null, null, null])
+  assert.deepStrictEqual([rowOf(first).status, rowOf(first).reject_reason, rowOf(first).reviewed_by, rowOf(first).reviewed_at], ['open', 'Wrong price', REVIEWER.id, null], 'the note stays; only its time goes')
   assert.ok((await idsOf(REVIEWER, '/?scope=for_me&page=1')).includes(first), 'it waits again')
   assert.strictEqual((await waiting(ASKER)).count, 0)
   console.log('PASS the person who asked sends it again, and it waits for a reviewer again')
@@ -123,7 +129,7 @@ async function main() {
   assert.strictEqual((await post(REVIEWER, `/${second}/approve`)).status, 409, 'a withdrawn request is not approved')
   console.log('PASS the person who asked withdraws it')
 
-  const approved = await post(OTHER_REVIEWER, `/${first}/approve`)
+  const approved = await post(OTHER_REVIEWER, `/${first}/approve`, { version: rowOf(first).updated_at })
   assert.strictEqual(approved.status, 200, JSON.stringify(approved.body))
   assert.deepStrictEqual([rowOf(first).status, rowOf(first).reviewed_by], ['approved', OTHER_REVIEWER.id])
   assert.strictEqual((await waiting(ASKER)).count, 0)
@@ -138,6 +144,14 @@ async function main() {
   const auditRules = load('lib/audit.ts', {})
   for (const action of ['send_back', 'withdraw']) assert.ok(auditRules.AUDIT_RETENTION_KEPT_WORDS_ENTITY_ACTIONS.pending_action.includes(action), `${action} is kept`)
   console.log('PASS every step is one history line, and the words stay')
+
+  // Withdrawn while an approve was making the change: the change is made, so the row does not read "withdrawn".
+  const raced = add(ASKER.id)
+  await post(REVIEWER, `/${raced}/send-back`, { reason: 'Sure?' })
+  whileApplying = async () => { whileApplying = null; assert.strictEqual((await post(ASKER, `/${raced}/withdraw`)).status, 200) }
+  assert.strictEqual((await post(OTHER_REVIEWER, `/${raced}/approve`, { version: rowOf(raced).updated_at })).status, 200)
+  assert.deepStrictEqual([rowOf(raced).status, rowOf(raced).reviewed_by, rowOf(raced).reject_reason], ['approved', OTHER_REVIEWER.id, null])
+  console.log('PASS a withdraw that crosses an approve leaves the row saying what happened')
 }
 
 main().catch((error) => { console.error(error); process.exit(1) })

@@ -51,6 +51,7 @@ import { isMultiActive, parseMultiValues, toggleMultiValue } from '../../utils/m
 import { useInventoryCheckOutsideCounts } from './useInventoryCheckOutsideCounts.ts'
 import InventoryCheckTasksList, { countRecountable, TaskMoreButton, TaskNumber, TaskPicker, TasksHeader, TasksReadError, TaskStateChip } from './InventoryCheckTasksList.tsx'
 import { inventoryCheckTasksOff, useInventoryCheckTasks } from './useInventoryCheckTasks.ts'
+import { countOpenDone, onCountOpenAsked, wantedCountOpen } from '../../utils/countOpenRequest.ts'
 import { filterScopeText, openTasksLimitText, progressOrAllText, taskSubmitOutcome, taskRefusalSentence, taskReview, taskScopeOf } from './inventoryCheckTaskText.ts'
 import { countDraftBaseKey, judgeRestored, keepsMovedMark, markStockMoved, movedAwaitingConfirmation, parseCountDraft, serializeCountDraft, type CountDraftEntry } from './inventoryCheckCountDrafts.ts'
 import { checkDaysOf, dayChipsOf, type CheckDay } from './inventoryCheckDays.ts'
@@ -272,6 +273,8 @@ function InventorySelection({ boundary, access, isCurrent }: { boundary: string;
     if (selected.current.branchId === value.branchId && selected.current.sessionId === value.sessionId && (selected.current.taskId ?? '') === (value.taskId ?? '') && (selected.current.look ?? '') === (value.look ?? '')) return
     selected.current = value; setSelection(value)
   }
+  // "Open" on Review & Logs names a record of the Tasks board: from inside a task or a count, go back to the board first.
+  useEffect(() => onCountOpenAsked(() => { if (selected.current.sessionId || selected.current.taskId) changeSelection({ branchId: '', sessionId: '' }) }), [])
   return <InventoryWorkspace key={`${selection.branchId}:${selection.sessionId}:${selection.taskId ?? ''}:${selection.look ?? ''}`}boundary={boundary} access={access} selection={selection} onSelect={changeSelection} boardView={boardView} chipFocus={chipFocus} heldDrafts={heldDrafts.current} isCurrent={() => isCurrent() && selected.current === selection} />
 }
 
@@ -462,6 +465,19 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const [detailsId, setDetailsId] = useState('')
   // The sheet of a count listed with the tasks, and the count whose history is asked for from it.
   const [countId, setCountId] = useState('')
+  // The record Review & Logs asked for (utils/countOpenRequest.ts): its sheet shows once the board has read it. It stays
+  // asked until the sheet is closed, since the board draws itself again when its branch is found.
+  useEffect(() => {
+    if (sessionId || taskId) return
+    const show = () => {
+      const wanted = wantedCountOpen()
+      if (!wanted) return
+      setDetailsId(wanted.kind === 'task' ? wanted.id : '')
+      setCountId(wanted.kind === 'count' ? wanted.id : '')
+    }
+    show()
+    return onCountOpenAsked(show)
+  }, [])
   const [historyTarget, setHistoryTarget] = useState('')
   const [writeScope] = useState(() => captureInventoryCheckWriteScope({ branchId, sessionId, epoch: 0 }, () => mounted.current && isCurrent()))
   const current = () => mounted.current && isCurrent() && isActorReadScopeCurrent(writeScope.readScope, false) && isActorWriteIdentityCurrent(writeScope.writeIdentity)
@@ -1691,7 +1707,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   // A button of the task's sheet closes it, so the second tap of a double tap would land on the row underneath.
   // Beside the list another row can be pressed: one sheet at a time.
   const openSheet = (kind: 'task' | 'count', id: string) => { setDetailsId(kind === 'task' ? id : ''); setCountId(kind === 'count' ? id : '') }
-  const leaveSheet = () => { setDetailsId(''); setCountId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-count]', '[data-inventory-check-row]') }
+  const leaveSheet = () => { countOpenDone(); setDetailsId(''); setCountId(''); swallowSecondTap('[data-inventory-check-task]', '[data-inventory-check-count]', '[data-inventory-check-row]') }
   // Inside a task: one bar with Back and "..." first, then the search; under it the task's own line (number, state, progress, who has it). Every task action is in the sheet "..." opens.
   const taskBar = <div className="flex min-w-0 flex-col gap-1" data-inventory-check-actions data-inventory-check-task-bar>
     {/* Below 1024 px the sales controls take their own row: beside Back and "..." they left the search no room on a phone. */}
@@ -1856,10 +1872,10 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
           initialProduct={adjusting.product} exchangeRate={exchangeRate}
           tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setAdjusting(null)} onDone={() => stockSaved(Number(adjusting.product.id))} /></Suspense> : null}
         {sheetTask ? <InventoryCheckTaskDetailsSheet key={sheetTask.id} task={sheetTask} t={t} compact={compact} busy={tasks.busy || controlsLocked} inTask={taskView && sheetTask.id === taskId}
-          canWork={access.canWorkTasks} canIssue={tasks.board?.capabilities.issue === true} seeStock={access.fields.stock} onClose={() => setDetailsId('')}
+          canWork={access.canWorkTasks} canIssue={tasks.board?.capabilities.issue === true} seeStock={access.fields.stock} onClose={() => { countOpenDone(); setDetailsId('') }}
           onOpen={() => { leaveSheet(); onSelect({ branchId: String(sheetTask.branch_id), sessionId: '', taskId: sheetTask.id }) }} onApprove={task => { leaveSheet(); void approveTask(task) }}
           onPickup={() => { leaveSheet(); void pickupTask(sheetTask) }} onRelease={() => { leaveSheet(); void releaseTask(sheetTask) }} onRecount={task => { leaveSheet(); void recountTask(task) }} onCountHistory={id => { leaveSheet(); setHistoryTarget(id); setHistoryPage(1) }} onCloseTask={() => { leaveSheet(); void closeTask(sheetTask) }} /> : null}
-        {sheetCount ? <InventoryCheckCountDetailsSheet key={sheetCount.id} count={sheetCount} t={t} compact={compact} busy={tasks.busy || controlsLocked} onClose={() => setCountId('')}
+        {sheetCount ? <InventoryCheckCountDetailsSheet key={sheetCount.id} count={sheetCount} t={t} compact={compact} busy={tasks.busy || controlsLocked} onClose={() => { countOpenDone(); setCountId('') }}
           onOpen={() => { leaveSheet(); setSection('products'); onSelect({ branchId: String(sheetCount.branch_id), sessionId: sheetCount.id, creatorName: sheetCount.creator_name ?? null, fromTasks: true }) }}
           onApprove={() => { leaveSheet(); void approveCount(sheetCount) }} onRecount={() => { leaveSheet(); void recountCount(sheetCount) }} onHistory={() => { leaveSheet(); setHistoryTarget(sheetCount.id); setHistoryPage(1) }} /> : null}
         {confirmDialog}

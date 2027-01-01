@@ -9323,5 +9323,12 @@
   "stock_held_choose": "{tag}៖ ជ្រើស បានបោះចោល ឬ ត្រឡប់ទៅស្តុក។",
   "stock_held_too_many": "{tag}៖ ថ្ងៃនេះអាចបន្ថែមបានតែ {n} ប៉ុណ្ណោះ។",
   "conflict_type_no_supplier": "គ្មានអ្នកផ្គត់ផ្គង់",
-  "no_supplier_dates_empty": "គ្រប់ថ្ងៃទទួលទំនិញមានអ្នកផ្គត់ផ្គង់ហើយ។"
+  "no_supplier_dates_empty": "គ្រប់ថ្ងៃទទួលទំនិញមានអ្នកផ្គត់ផ្គង់ហើយ។",
+  "review_count_products": "ផលិតផល {n}",
+  "review_counts_none": "គ្មានការរាប់ស្តុករង់ចាំទេ។",
+  "review_changed": "សំណើនេះបានផ្លាស់ប្តូរ។ សូមពិនិត្យម្តងទៀត។",
+  "review_asker_gone": "អ្នកស្នើមិនអាចឆ្លើយបានទៀតទេ។ សូមអនុម័ត ឬ បដិសេធ។",
+  "review_answer": "ចម្លើយ",
+  "review_your_answer": "ចម្លើយរបស់អ្នក",
+  "review_amount_hint": "ដើម្បីប្តូរចំនួន៖ ដកសំណើ រួចស្នើម្តងទៀត។"
 }
