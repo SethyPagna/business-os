@@ -34,16 +34,16 @@ import { foldNativeDigits } from '../../../utils/searchMatch.ts'
 import {
   PRODUCT_MATCH_DEBOUNCE_MS,
   buildProductNameSuggestions,
-  productMatchQueries,
   shouldSearchProductMatches,
 } from '../helpers/productNameSuggestions.ts'
+import { lookUpExistingProducts } from '../helpers/existingProductLookup.ts'
 import { parseServerTimestampMs } from '../../../utils/formatters.ts'
 import { isDraftAuthorityCurrent } from '../../../utils/draftAuthority.ts'
 import { useFrozenDraftAuthority } from '../../../utils/useFrozenDraftAuthority.ts'
 import DraftAuthorityNotice from '../../shared/DraftAuthorityNotice.ts'
 import { readWorkDraft, scheduleWorkDraftWrite, writeWorkDraft, clearWorkDraft, flushPendingWorkDraft, scopedWorkDraftKey, hasUnscopedWorkDraft, clearUnchangedWorkDraft } from '../../../utils/workDrafts.ts'
 import { createClientRequestId } from '../../../api/requestIds.ts'
-import { searchProducts as searchProductsForMatch, getProductFilters } from '../../../api/methods.ts'
+import { searchProducts as searchProductsForMatch, getProductFilters, getProductsByIds } from '../../../api/methods.ts'
 import { buildCacheBustedMediaPath, canonicalizePersistedMediaPath } from '../../../utils/mediaUpload.ts'
 import { pickFiles } from '../../../utils/filePicker.ts'
 import {
@@ -1013,20 +1013,9 @@ function ProductFormContent({
     setCreateMatchLookupState('loading')
     const timer = window.setTimeout(async () => {
       try {
-        const queries = productMatchQueries(name, barcode)
-        const results: CreateMatchCandidate[] = []
-        for (const query of queries) {
-          const payload = await searchProductsForMatch({ query, pageSize: 10 }) as { items?: CreateMatchCandidate[] }
-          if (Array.isArray(payload?.items)) results.push(...payload.items)
-        }
+        const matches = await lookUpExistingProducts(name, barcode, { searchProducts: searchProductsForMatch, getProductsByIds })
         if (seq !== createMatchSeqRef.current) return
-        const seen = new Set<string>()
-        setCreateMatches(results.filter((row) => {
-          const key = String(row.id)
-          if (seen.has(key)) return false
-          seen.add(key)
-          return true
-        }))
+        setCreateMatches(matches)
         setCreateMatchLookupState('resolved')
       } catch {
         if (seq === createMatchSeqRef.current) setCreateMatchLookupState('failed')

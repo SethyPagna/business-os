@@ -356,7 +356,7 @@ function modalFixture(boundary: string, change: () => void | Promise<void>) {
   const dependencies: Record<string, any> = {
     isActorWriteIdentityCurrent: actor.isActorWriteIdentityCurrent, receivingIdentity, saving: false, received, branchId: '1', canEditCosts: true, canViewCosts: true,
     paidAmount: '', paymentStatus: 'paid', creditDueDate: '', submissionsRef: { current: {} },
-    refuseDestination: () => false, lineNeedsCreate: (line: any) => !!line.createPayload, buildHeldStepRequests: () => [], sessionIdRef: { current: 1 },
+    refuseDestination: () => false, lineNeedsCreate: (line: any) => !!line.createPayload, linesToLookAt: () => [], buildHeldStepRequests: () => [], sessionIdRef: { current: 1 },
     setSaving: (value: boolean) => { saving = value; effect(`saving:${value}`) }, setSignInChanged: (value: boolean) => effect(`sign-in-changed:${value}`),
     setReceived: (lines: any[] = []) => {
       effect('received')

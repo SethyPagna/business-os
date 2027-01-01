@@ -436,7 +436,7 @@ const PAIRS = [
   { name: 'moved, Undo', there: [{ act: 'move', name: 'zv', product: 101, from: 'Shop', to: 'Warehouse', units: 40 }], back: [{ act: 'undo', of: 'zv' }] },
   { name: 'moved together, Undo', there: [{ act: 'moveTogether', name: 'zv', from: 'Shop', to: 'Warehouse', lines: [{ product: 101, units: 40 }, { product: 105, units: 3 }] }], back: [{ act: 'undo', of: 'zv' }] },
   { name: 'a count approved, Undo', first: [{ by: 'clerk', act: 'count', name: 'zk', place: 'Shop', lines: [{ product: 105, dates: { '2026-09-05': [4, 2] } }, { product: 106, dates: { '2026-06-01': [48, 50] } }] }],
-    there: [{ act: 'approveCount', name: 'zka', count: 'zk', why: { 105: 'Lost' } }], back: [{ act: 'undo', of: 'zka' }] },
+    there: [{ act: 'approveCount', name: 'zka', count: 'zk', why: { 105: 'Lost', 106: 'Count' } }], back: [{ act: 'undo', of: 'zka' }] },
   { name: 'two products made one, Undo', there: [{ act: 'merge', name: 'zg', keep: 103, gone: 202 }], back: [{ act: 'undo', of: 'zg' }] },
   { name: 'all goods of two products taken off, Undo', there: [{ act: 'clear', name: 'zz', products: [103, 105], why: 'Lost' }], back: [{ act: 'undo', of: 'zz' }] },
   { name: 'an expense, deleted', there: [{ act: 'expense', name: 'ze', usd: 1.75, day: '2027-01-02' }], back: [{ act: 'deleteExpense', of: 'ze' }] },

@@ -307,6 +307,13 @@ async function readReceipt(db: D1Compat, actorId: number, requestId: string): Pr
   ).get<ReceiptRow>({ actor: actorId, request: requestId })
 }
 
+/** Whether this person's request id has already written stock. Read-only. */
+export async function stockMutationWasWritten(db: D1Compat, actorId: number | null | undefined, body: Record<string, unknown>): Promise<boolean> {
+  const requestId = normalizeStockMutationRequestId(body.client_request_id ?? body.clientRequestId)
+  if (!requestId || actorId == null) return false
+  return Number((await readReceipt(db, actorId, requestId))?.written) === 1
+}
+
 /**
  * For a write that found its id already on a receipt: what that receipt says about the same request. Read-only, never
  * takes a claim over. 'in_flight' is a claim that has not written yet, or one released since it was found.

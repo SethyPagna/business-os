@@ -23,3 +23,12 @@ export function parseContinuousReadWindow(query: Record<string, string | undefin
 export function continuousReadWindowSql(column: string): string {
   return `datetime(${column}) >= @createdFrom AND datetime(${column}) < @createdTo`
 }
+
+/**
+ * Whether an export that reads by id should walk the table itself. A closed range of 31 days or less is cheaper through its date
+ * index; a longer or open one would be read again from that index at every step.
+ */
+export function walksByIdThroughTable(startDate?: string, endDate?: string): boolean {
+  if (!startDate || !endDate) return true
+  return !((Date.parse(endDate) - Date.parse(startDate)) / 86_400_000 < 31)
+}

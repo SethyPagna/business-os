@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Env } from '../index'
 import { getDb } from './db'
 import { consumeQuota } from './quotaGuard'
@@ -272,10 +273,31 @@ export async function invalidateCachesAfterMaintenance(env: Env, source: string)
   }
 }
 
+const heldBumps = new AsyncLocalStorage<{ open: boolean; names: Set<string> }>()
+
+/**
+ * For writes that run together: the raises `run` asks for are noted, then each namespace is raised once, also when `run` throws.
+ * KV takes about one write a second for a key. The scope is this request's own; work still running after `run` raises by itself.
+ */
+export async function oneBump<T>(env: Env, run: () => Promise<T>): Promise<T> {
+  const noted = { open: true, names: new Set<string>() }
+  try {
+    return await heldBumps.run(noted, run)
+  } finally {
+    noted.open = false
+    if (noted.names.size) await bumpVersions(env, [...noted.names])
+  }
+}
+
 // A writer awaits this AFTER its commit and BEFORE its response, so the next read by the same actor already keys on the new version. A fault
 // here is logged and swallowed: the write is committed, and a bump that failed must never turn it into a non-2xx (the caches age out by TTL).
 // One retry: a bump that failed once (a KV or D1 hiccup) is tried again before it is given up, and a bump given up is counted, so a namespace left stale for its TTL shows up.
 export async function bumpVersions(env: Env, namespaces: string[]): Promise<void> {
+  const noted = heldBumps.getStore()
+  if (noted?.open) {
+    for (const namespace of namespaces) noted.names.add(namespace)
+    return
+  }
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
       await advanceVersions(env, namespaces)

@@ -43,6 +43,8 @@ export type ImageOnlyQuery = {
 const SEARCH_KEYS = ['query', 'q', 'search'] as const
 // searchFallback is the metrics label a typed search may carry (lib/requestMetrics.ts); it is dropped here, never forwarded.
 const PLAIN_KEYS = ['page', 'pageSize', 'surface', 'sort', 'searchFallback'] as const
+// A typed search the device answered from its own list of names: the finds by id. They name rows this reader lists anyway and filter by nothing else.
+const RANKED_KEYS = ['rankIds', 'rankTiers'] as const
 
 export function imageOnlyGrants(mergedPermissions: Record<string, unknown> | null | undefined): ImageOnlyGrants {
   const perms = mergedPermissions || {}
@@ -79,7 +81,7 @@ export function parseImageOnlyQuery(
 ): ImageOnlyQuery {
   const grants = imageOnlyGrants(mergedPermissions)
   const gated = ['category', 'brand', 'stockState', 'startDate', 'endDate']
-  const allowed = new Set<string>([...SEARCH_KEYS, ...PLAIN_KEYS, ...gated, ...extraKeys])
+  const allowed = new Set<string>([...SEARCH_KEYS, ...PLAIN_KEYS, ...RANKED_KEYS, ...gated, ...extraKeys])
   for (const key of Object.keys(raw)) {
     if (!allowed.has(key)) throw new ImageOnlyQueryError(400, 'image_only_filter_invalid', key)
   }
@@ -100,6 +102,7 @@ export function parseImageOnlyQuery(
   // forwarded, so name, SKU and barcode all match as for every other reader.
   const term = SEARCH_KEYS.map((key) => raw[key]).find((value) => !isAbsent(value))
   if (term !== undefined) query.query = term
+  for (const key of RANKED_KEYS) if (!isAbsent(raw[key])) query[key] = raw[key]
 
   for (const key of ['page', 'pageSize'] as const) {
     const value = raw[key]

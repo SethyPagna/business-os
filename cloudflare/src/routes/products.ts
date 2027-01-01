@@ -1967,7 +1967,9 @@ export async function buildProductSearchIndexPage(env: Env, page: number, versio
     page,
     buckets: bucketRows.map((row) => Number(row.n)),
     pageIds: SEARCH_INDEX_PAGE_IDS,
-    hash: fnv1aHex(`${SEARCH_INDEX_FORMAT}:${page}:${body}`),
+    // "all": until 1 January 2027 an account without the cost right was sent these rows without their texts, under the hash of the full rows. A device keeps what it holds
+    // while the hash is the same, so the hash had to change once.
+    hash: fnv1aHex(`${SEARCH_INDEX_FORMAT}:all:${page}:${body}`),
     rows: packed,
   }
 }
@@ -1986,7 +1988,9 @@ app.get('/search-index', async (c) => {
   if (have && have === payload.hash) {
     return c.json({ format: payload.format, version: payload.version, page: payload.page, buckets: payload.buckets, pageIds: payload.pageIds, hash: payload.hash, unchanged: true })
   }
-  return c.json(payload)
+  // Not c.json: the cost wall (lib/acquisitionCostAccess.ts) reads a text under `rows` as packed money data and empties it. These rows are an id, a name and search words, the same
+  // for everyone who may ask (test-search-list-for-everyone-pure.cjs pins the columns).
+  return c.body(JSON.stringify(payload), 200, { 'Content-Type': 'application/json' })
 })
 
 app.get('/', async (c) => {

@@ -1517,6 +1517,36 @@ await runTest('route() searchGroup aborts the previous in-flight search when a n
   }
 })
 
+await runTest('the stock window search does not abort the Products page load, a newer letter in the same box does', async () => {
+  resetApiState()
+  setSyncServerUrl('https://sync.example.test')
+  const originalFetch = globalThis.fetch
+  const calls: { url: string; signal?: AbortSignal }[] = []
+  globalThis.fetch = ((url: string, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+    const signal = init?.signal ?? undefined
+    calls.push({ url: String(url), signal })
+    signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+    setTimeout(() => resolve(new Response(JSON.stringify({ items: [], url: String(url) }), { status: 200, headers: { 'Content-Type': 'application/json' } })), 40)
+  })) as typeof fetch
+  try {
+    const { searchProducts } = await import('../src/api/productReadTransport.ts')
+    const page = searchProducts({ page: 1, pageSize: 20 }) as Promise<{ url: string }>
+    page.catch(() => {})
+    await new Promise((r) => setTimeout(r, 0))
+    const firstLetter = searchProducts({ q: 'zq', surface: 'inventory' })
+    firstLetter.catch(() => {})
+    await new Promise((r) => setTimeout(r, 0))
+    const secondLetter = searchProducts({ q: 'zqx', surface: 'inventory' }) as Promise<{ url: string }>
+    assert.match((await page).url, /pageSize=20/, 'the page list arrives')
+    assert.match((await secondLetter).url, /zqx/)
+    await assert.rejects(firstLetter, (error: unknown) => (error as { name?: string })?.name === 'AbortError')
+    assert.deepEqual(calls.map((call) => Boolean(call.signal?.aborted)), [false, true, false])
+  } finally {
+    globalThis.fetch = originalFetch
+    resetApiState()
+  }
+})
+
 await runTest('apiFetch propagates a caller-supplied AbortSignal as a real AbortError', async () => {
   resetApiState()
   setSyncServerUrl('https://sync.example.test')
@@ -1543,7 +1573,7 @@ await runTest('large search methods do not use empty local fallbacks for require
   const productReadTransportSource = fs.readFileSync(new URL('../src/api/productReadTransport.ts', import.meta.url), 'utf8')
   const inventoryTransportSource = fs.readFileSync(new URL('../src/api/inventoryTransport.ts', import.meta.url), 'utf8')
   assert.match(productReadTransportSource, /function routeCachedProductQuery\(cacheKey: string, path: string, searchGroup\?: string\)[\s\S]*route\([\s\S]*\{ raceLocalFallback: false, searchGroup \}/)
-  assert.match(productReadTransportSource, /return routeCachedProductQuery\(cacheKey, appendQuery\('\/api\/products\/search', query\), 'products:search'\)/)
+  assert.match(productReadTransportSource, /return routeCachedProductQuery\(cacheKey, appendQuery\('\/api\/products\/search', query\), searchGroup\)/)
   assert.match(inventoryTransportSource, /function routeCachedInventoryQuery\(cacheKey: string, path: string, searchGroup\?: string\)[\s\S]*route\([\s\S]*\{ raceLocalFallback: false, searchGroup \}/)
   assert.match(inventoryTransportSource, /return routeCachedInventoryQuery\(cacheKey, appendQuery\('\/api\/inventory\/products\/search', query\), 'inventory:search'\)/)
   assert.doesNotMatch(source, /products:search:\$\{q\}`,[\s\S]{0,240}\(\)\s*=>\s*\(\{\s*items:\s*\[\]/)

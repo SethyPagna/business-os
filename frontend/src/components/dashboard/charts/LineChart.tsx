@@ -9,8 +9,10 @@ interface LineDefinition {
   key: string
   label?: string
   color?: string
-  /** SVG dash pattern: a sum is drawn dashed over the lines it is made of. */
+  /** SVG dash pattern. */
   dash?: string
+  /** Figures of a point said under this line in its hint, never drawn. */
+  parts?: Array<{ key: string; label: string }>
 }
 
 interface LineChartProps {
@@ -23,6 +25,8 @@ interface LineTooltip {
   y: number
   data: ChartDatum
   idx: number
+  /** No room above the point: the hint stands under it, so it never covers what is above the graph. */
+  below: boolean
 }
 
 const CHART_COLORS = ['#2563eb', '#16a34a', '#ea580c', '#7c3aed', '#dc2626', '#0891b2', '#0f766e']
@@ -149,7 +153,9 @@ export default function LineChart({ data, lines }: LineChartProps) {
     if (closest && minDist < Math.max(8, plotW / chartData.length)) {
       const tooltipX = xPx(closestIdx) / scale
       const tooltipY = Math.min(...safeLines.map((line) => yPx(Number(closest?.[line.key]) || 0))) / scale
-      setTooltip({ x: tooltipX, y: Math.max(tooltipY - 8, 4), data: closest, idx: closestIdx })
+      const rows = safeLines.reduce((sum, line) => sum + 1 + (line.parts?.filter((part) => Number(closest?.[part.key])).length ?? 0), 1)
+      const below = tooltipY - 8 - (rows * 20 + 16) * 1.1 < 0
+      setTooltip({ x: tooltipX, y: below ? tooltipY + 12 : Math.max(tooltipY - 8, 4), data: closest, idx: closestIdx, below })
     } else {
       setTooltip(null)
     }
@@ -160,13 +166,19 @@ export default function LineChart({ data, lines }: LineChartProps) {
       {tooltip && (
         <div
           className="pointer-events-none absolute z-20 whitespace-nowrap rounded-xl bg-gray-900 px-3 py-2 text-sm text-white shadow-xl"
-          style={{ left: tooltip.x, top: tooltip.y, transform: 'translate(-50%, -110%)' }}
+          style={{ left: tooltip.x, top: tooltip.y, transform: tooltip.below ? 'translate(-50%, 0)' : 'translate(-50%, -110%)' }}
+          data-chart-hint={tooltip.below ? 'below' : 'above'}
         >
           <div className="mb-1 font-bold">{String(tooltip.data.period_label || tooltip.data.period || '')}</div>
           {safeLines.map((line, index) => (
-            <div key={line.key} className="flex items-center gap-1.5">
-              <div className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ background: line.color || CHART_COLORS[index] }} />
-              <span className="font-medium">{line.label || line.key}: {fmtShort(Number(tooltip.data[line.key]) || 0)}</span>
+            <div key={line.key}>
+              <div className="flex items-center gap-1.5">
+                <div className="h-2.5 w-2.5 flex-shrink-0 rounded-full" style={{ background: line.color || CHART_COLORS[index] }} />
+                <span className="font-medium">{line.label || line.key}: {fmtShort(Number(tooltip.data[line.key]) || 0)}</span>
+              </div>
+              {line.parts?.filter((part) => Number(tooltip.data[part.key])).map((part) => (
+                <div key={part.key} data-chart-hint-part={part.key} className="pl-4 text-xs text-gray-300">{part.label}: {fmtShort(Number(tooltip.data[part.key]))}</div>
+              ))}
             </div>
           ))}
         </div>

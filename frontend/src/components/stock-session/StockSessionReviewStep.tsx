@@ -19,13 +19,18 @@ function Change({ label, before, after }: { label: string; before: string; after
  * The last step (spec 4.3): the session's facts, then before -> after per line.
  * It is the review the confirm-dialog rule asks for, so no popup follows it.
  */
-export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, summary, reviews }: {
+export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, summary, reviews, changed = {}, onConfirm, onRemove, busy }: {
   tr: Translate
   usdSymbol: string
   canViewCosts: boolean
   /** One or two short lines: "Shop · Supplier X", "30/09/2026 · Paid $123.45". */
   summary: string[]
   reviews: StockLineReview[]
+  /** Lines whose stock changed after they were entered, by key: what to say. Each waits to be confirmed or removed. */
+  changed?: Record<string, string>
+  onConfirm?: (key: string) => void
+  onRemove?: (key: string) => void
+  busy?: boolean
 }) {
   const stockLabel = tr('stock', 'Stock')
   const why = (review: StockLineReview): string => stockReasonWords(review.savedReason, tr)
@@ -36,7 +41,7 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
       <div className="rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-700 dark:bg-gray-900/40 dark:text-gray-200">
         {summary.map((line) => <div key={line} className="break-words">{line}</div>)}
       </div>
-      {canViewCosts && reviews.some(review => review.mode === 'add') ? <p className="break-words text-[11px] text-gray-500">{tr('stock_cost_estimate_advisory', 'Estimate from current received lots. The saved cost may change before completion.')}</p> : null}
+      {canViewCosts && reviews.some(review => review.mode === 'add' && !review.quantityOnly) ? <p className="break-words text-[11px] text-gray-500">{tr('stock_cost_estimate_advisory', 'Estimate from current received lots. The saved cost may change before completion.')}</p> : null}
       <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200 dark:divide-gray-700 dark:border-gray-700">
         {reviews.map((review) => {
           const lot = review.lotBefore != null && review.lotAfter != null
@@ -57,7 +62,7 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
                   <>
                     {review.lotLabel ? <><span>{review.lotLabel}</span><span aria-hidden="true">·</span></> : null}
                     {stock}
-                    {canViewCosts ? <><span aria-hidden="true">·</span><span aria-live="polite"><Change label={tr('stock_cost_estimate', 'Cost estimate')} before={cost4(review.costBefore)} after={review.costPreview?.status === 'ready' ? cost4(review.costAfter) : review.costPreview?.status === 'calculating' ? tr('stock_cost_estimate_calculating', 'Calculating…') : tr('stock_cost_estimate_unavailable', 'Estimate unavailable')} /></span></> : null}
+                    {canViewCosts && !review.quantityOnly ? <><span aria-hidden="true">·</span><span aria-live="polite"><Change label={tr('stock_cost_estimate', 'Cost estimate')} before={cost4(review.costBefore)} after={review.costPreview?.status === 'ready' ? cost4(review.costAfter) : review.costPreview?.status === 'calculating' ? tr('stock_cost_estimate_calculating', 'Calculating…') : tr('stock_cost_estimate_unavailable', 'Estimate unavailable')} /></span></> : null}
                     {review.priceAfter != null ? <><span aria-hidden="true">·</span><Change label={tr('price', 'Price')} before={money2(review.priceBefore)} after={money2(review.priceAfter)} /></> : null}
                     {review.wholesaleAfter != null ? <><span aria-hidden="true">·</span><Change label={tr('wholesale_short', 'Wholesale')} before={money2(review.wholesaleBefore)} after={money2(review.wholesaleAfter)} /></> : null}
                     {review.tag ? <><span aria-hidden="true">·</span><span>{review.tag}</span></> : null}
@@ -65,6 +70,13 @@ export default function StockSessionReviewStep({ tr, usdSymbol, canViewCosts, su
                 ) : null}
                 {review.reason ? <span className="min-w-0 break-words text-[11px] text-gray-400">{review.reason}</span> : null}
               </div>
+              {changed[review.key] ? (
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1" data-stock-changed>
+                  <p role="alert" className="ui-error-field min-w-0 flex-1 basis-48 break-words">{changed[review.key]}</p>
+                  <button type="button" disabled={busy} onClick={() => onConfirm?.(review.key)} className="btn-secondary min-h-10 px-3 py-1 text-sm">{tr('confirm', 'Confirm')}</button>
+                  <button type="button" disabled={busy} onClick={() => onRemove?.(review.key)} className="btn-secondary min-h-10 px-3 py-1 text-sm">{tr('remove', 'Remove')}</button>
+                </div>
+              ) : null}
             </li>
           )
         })}

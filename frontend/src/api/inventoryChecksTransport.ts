@@ -62,7 +62,7 @@ export type InventoryCheckApprovalDecision = {
 /** The answer to one line decision: no stock moves; `approval` is the approval's new state. */
 export type InventoryCheckLineAnswer = { approval: InventoryCheckApproval; applied: number; remaining: number; done: boolean; line: { productId: number; action: 'reject' | 'modify' | 'reopen' }; replayed?: boolean }
 
-export type InventoryCheckCountReview = { state: 'waiting' | 'approved'; waiting_at: string | null; approved_at: string | null; approved_by_name?: string | null; can_approve: boolean; task_open?: true }
+export type InventoryCheckCountReview = { state: 'waiting' | 'approved'; waiting_at: string | null; approved_at: string | null; approved_by_name?: string | null; can_approve: boolean; can_recount?: true; task_open?: true }
 
 export type InventoryCheckSession = {
   id: string
@@ -370,6 +370,11 @@ export function releaseInventoryCheckTask(scope: InventoryCheckWriteScope, taskI
 /** Hand a sent count back for a recount, with why: the sent numbers are not used and no stock moves. */
 export function recountInventoryCheckTask(scope: InventoryCheckWriteScope, taskId: string, requestId: string, reason: string): Promise<{ item: InventoryCheckTask; replayed?: boolean }> {
   return write(scope, `${taskPath(taskId)}/recount`, 'POST', { requestId, reason })
+}
+
+/** The same for a count made without a task: it becomes an open task (`item`) held by the person who counted. */
+export function recountInventoryCheckCount(scope: InventoryCheckWriteScope, sessionId: string, requestId: string, reason: string): Promise<{ item: InventoryCheckTask }> {
+  return write(scope, `${sessionPath(sessionId)}/recount`, 'POST', { requestId, reason })
 }
 
 /** Approve a task that waits for approval: it closes; no stock moves. */

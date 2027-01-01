@@ -76,7 +76,7 @@ const ACTS = [
   { at: '2026-12-29 14:00', by: 'admin', act: 'changeMethod', name: 'S7 by bank', sale: 'S7', from: 'Cash', to: 'ABA' },
   { at: '2026-12-29 14:30', by: 'admin', act: 'correctDelivery', name: 'delivery 1 corrected', of: 'delivery 1', line: 1, units: 10, cost: 1.6, date: '2026-12-27' },
   { at: '2026-12-29 15:00', by: 'clerk', act: 'count', name: 'count 1', place: 'Shop', lines: [{ product: 102, dates: { '2026-09-01': [40, 39] } }, { product: 104, dates: { '2026-09-01': [51, 53] } }] },
-  { at: '2026-12-29 15:20', by: 'admin', act: 'approveCount', count: 'count 1', why: { 102: 'Count' } },
+  { at: '2026-12-29 15:20', by: 'admin', act: 'approveCount', count: 'count 1', why: { 102: 'Count', 104: 'Count' } },
   { at: '2026-12-29 15:30', by: 'clerk', act: 'expense', name: 'water', khr: 12000, day: '2026-12-28' },
   { at: '2026-12-29 16:00', by: 'admin', act: 'undo', of: 'balm to the shop' },
   { at: '2026-12-29 16:05', by: 'admin', act: 'redo', of: 'balm to the shop' },

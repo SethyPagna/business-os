@@ -326,7 +326,7 @@ runTest('the guard codes are translated, not shown in the server English', () =>
 
 runTest('every stock surface routes its failure text through the shared helper', () => {
   assert.match(fastStockIn, /const failureText = \(error: unknown, fallback: string\): string => \{[^]*?stockFailureText\(error, tr, fallback\)/, 'one helper wraps the shared one')
-  assert.match(fastStockIn, /const detail = failureText\(failure, tr\('error', 'Error'\)\), ask = stockRuleAsk\(failure\)\r?\n\s*if \(!ask\) return applyLineOutcome\(lines, key, \{ status: 'error', detail, needsRemoval: stockLineNeedsRemoval\(failure\) \}\)/, 'a failed line marks the signpost')
+  assert.match(fastStockIn, /const detail = failureText\(failure, tr\('error', 'Error'\)\), ask = stockRuleAsk\(failure\)\r?\n\s*const counted = [^\n]*'inventory_check_count_pending'[^\n]*\r?\n\s*if \(!ask\) return applyLineOutcome\(lines, key, \{ status: 'error', detail, needsRemoval: counted \|\| stockLineNeedsRemoval\(failure\) \}\)/, 'a failed line marks the signpost')
   for (const failure of ['error', 'result']) assert.ok(fastStockIn.includes(`lines = refusedLine(lines, line.key, ${failure})`), `${failure === 'error' ? 'sequential' : 'batched'} commit goes through it`)
   // A line that can only be removed must not offer Edit -- editing keeps the id and earns another 409.
   assert.match(sessionItems, /const editable = !busy && line\.status !== 'saved' && !line\.needsRemoval/)

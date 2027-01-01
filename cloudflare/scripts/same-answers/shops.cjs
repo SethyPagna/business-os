@@ -52,8 +52,9 @@ async function largeShop(checkout, file) {
   const world = await createExactWorld({ checkout })
   world.raw.exec('PRAGMA foreign_keys = OFF')
   for (const sql of seedSql()) world.exec(sql)
-  for (const [id, name, permissions] of [[901, ADMIN.username, { all: true }], [903, 'budget_pictures', PICTURES_ONLY]]) {
-    world.raw.prepare('INSERT INTO roles(id,name,code,permissions,is_system) VALUES(?,?,?,?,0)').run(id, `Role ${name}`, id === 901 ? 'admin' : 'pictures', JSON.stringify(permissions))
+  const staff = Object.entries(rightsOf(checkout)).map(([name, { permissions }], i) => [904 + i, name, permissions])
+  for (const [id, name, permissions] of [[901, ADMIN.username, { all: true }], [903, 'budget_pictures', PICTURES_ONLY], ...staff]) {
+    world.raw.prepare('INSERT INTO roles(id,name,code,permissions,is_system) VALUES(?,?,?,?,0)').run(id, `Role ${name}`, id === 901 ? 'admin' : id === 903 ? 'pictures' : `same_answers_${name}`, JSON.stringify(permissions))
     world.raw.prepare("INSERT INTO users(id,username,name,password,role_id,permissions,is_active,organization_id,must_change_password) VALUES(?,?,?,'x',?,'{}',1,(SELECT MIN(id) FROM organizations),0)").run(id, name, name, id)
     world.signIn(name, id)
   }
@@ -93,7 +94,8 @@ async function largeShop(checkout, file) {
       if (pass === 'all' ? own : false) continue
       const switches = [...new Set([...base, ...(shape.switches ?? [])])].filter((name) => !(shape.without ?? []).includes(name)).sort()
       const url = shape.url.replace(/\{\{(\w+)\}\}/g, (whole, name) => fill[name] ?? whole)
-      questions.push({ address: `${shape.label} [${pass}]`, url, switches, as: shape.anon ? null : shape.role ? 'budget_pictures' : ADMIN.username })
+      const as = shape.anon ? null : shape.role ? 'budget_pictures' : ADMIN.username
+      for (const who of [as, ...(pass === 'live' && as === ADMIN.username ? Object.keys(STAFF) : [])]) questions.push({ address: `${shape.label} [${pass}]`, url, switches, as: who })
     }
   }
   const database = world.save(file)
@@ -174,7 +176,7 @@ async function questionsOf(checkout, database, { mixes = 24, seed = 1 } = {}) {
   world.dispose()
   const once = [...new Map(questions.map((q) => [q.url, q])).values()]
   return { routes, questions: once.flatMap((q, i) => [{ ...q, switches: LIVE, as: 'admin' }, { ...q, switches: every, as: 'admin' }, ...(i % 3 === 1 ? [{ ...q, switches: [], as: 'admin' }] : [])]).concat(
-    once.filter((_, i) => i % 3 === 0).flatMap((q) => [{ ...q, switches: LIVE, as: 'clerk' }, { ...q, switches: LIVE, as: 'nobody' }]), once.filter((q) => q.address.startsWith('/api/portal')).map((q) => ({ ...q, switches: LIVE, as: null }))) }
+    once.flatMap((q, i) => [...Object.keys(STAFF), ...(i % 3 === 0 ? ['nobody'] : [])].map((as) => ({ ...q, switches: LIVE, as }))), once.filter((q) => q.address.startsWith('/api/portal')).map((q) => ({ ...q, switches: LIVE, as: null }))) }
 }
 
 /** What a walk does not do, once, over the real addresses: suppliers, couriers, expenses, notes, promotions, counts, a member's request, a file, somebody who asks first. */
@@ -206,9 +208,17 @@ async function furnish(shop) {
   shop.world.setSwitches([])
 }
 
+/** The shop's own manager and cashier, with the rights the source gives these two roles. */
+const STAFF = { manager: 'manager', cashier: 'employee' }, ADMINS = ['admin', ADMIN.username]
+function rightsOf(checkout) {
+  const code = require('esbuild').buildSync({ entryPoints: [path.join(checkout, 'src', 'lib', 'roleDefaults.ts')], bundle: true, write: false, platform: 'node', format: 'cjs' }).outputFiles[0].text, made = { exports: {} }
+  new Function('module', 'exports', code)(made, made.exports)
+  return Object.fromEntries(Object.entries(STAFF).map(([name, role]) => [name, { role: `same_answers_${role}`, permissions: made.exports.DEFAULT_ROLE_PERMISSIONS[role] }]))
+}
+
 /** `seed` names the walk: its steps, the rate, tax, points and which finishes of the shop are on. */
 async function livedShop(checkout, file, { seed = 1, length = 60, ...more } = {}) {
-  const shop = await createExactShop({ checkout, accounts: { asker: { permissions: ASKS_FIRST } } })
+  const shop = await createExactShop({ checkout, accounts: { asker: { permissions: ASKS_FIRST }, ...rightsOf(checkout) } })
   const conditions = { ...makeConditions(seed), files: true, merges: true, points: true, wide: WIDE }
   let database = null
   const steps = makeWalk(seed, length, { files: true, merges: true, late: true })
@@ -219,4 +229,4 @@ async function livedShop(checkout, file, { seed = 1, length = 60, ...more } = {}
   return { database, failure, ...(await questionsOf(checkout, database, more)) }
 }
 
-module.exports = { furnish, ASKS_FIRST, largeShop, livedShop, LIST, listed, LIVE, matchRoute }
+module.exports = { STAFF, ADMINS, furnish, ASKS_FIRST, largeShop, livedShop, LIST, listed, LIVE, matchRoute }

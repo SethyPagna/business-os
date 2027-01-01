@@ -78,7 +78,7 @@ assert.doesNotMatch(expiryAlerts, /@startDate|@endDate|@branchId|branch_id|sale_
 assert.match(dashboard, /getDashboardSaleItemCount/, 'dashboard sale details should expose a total item count')
 assert.match(dashboard, /t\('cashier'\)[\s\S]{0,220}getDashboardSaleItemCount\(recentSaleDetail\)/, 'dashboard sale details should include Cashier and Items')
 assert.match(dashboard, /modal-scroll grid grid-cols-2 gap-2 p-4/, 'dashboard sale details should use compact two-per-row facts')
-assert.ok((dashboard.match(/compact-analytics-legend/g) || []).length >= 2, 'three-item analytics legends should stay compact on one row')
+assert.ok(/compact-analytics-legend [^"]*flex-nowrap/.test(dashboard) && (dashboard.match(/<ChartLegend /g) || []).length === 2, 'both analytics legends should stay compact on one row')
 assert.doesNotMatch(dashboard, /getBusinessTimezoneOffsetHours/, 'business-hour analytics must not apply the UTC+7 offset twice')
 assert.match(dashboard, /summary\?\.expiring_count/, 'expiry preview badge should show the complete backend count, not the ten-row preview length')
 assert.match(dashboard, /createPortal\([\s\S]*recentSaleDetail[\s\S]*document\.body/, 'dashboard sale details should portal above the page layer')

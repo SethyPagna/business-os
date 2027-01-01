@@ -47,6 +47,7 @@ function fixture(options = {}) {
   plan.__resetPlanTierCacheForTests()
   const realQuota=load('quotaGuard',{'./db':dbDependency,'./analytics':{recordAnalytics:()=>{}},'./planTier':plan})
   const cache = load('cache', {
+    'node:async_hooks': require('node:async_hooks'),
     './db': dbDependency,
     './cacheKey': load('cacheKey', { './readSwitches': { readDataEpoch: async () => null } }),
     './quotaGuard': { consumeQuota: async (_env, resource, count) => { quota.push({ resource, count }); return options.realQuota?realQuota.consumeQuota(_env,resource,count):{ zone: options.zone || 'ok' } } },

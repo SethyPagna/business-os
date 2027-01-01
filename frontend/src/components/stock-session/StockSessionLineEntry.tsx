@@ -38,6 +38,10 @@ type LineEntryProps = {
   tr: Translate
   packLookup: (key: string) => string | undefined
   mode: StockMode
+  /** Add by a person who may not edit costs: asked like a higher Set (date, Qty, Note). */
+  quantityOnly?: boolean
+  /** Such a person, and the product has no received date at this branch. */
+  noDate?: boolean
   busy: boolean
   // E1
   searchInputRef: RefObject<HTMLInputElement | null>
@@ -62,6 +66,8 @@ type LineEntryProps = {
   onScanKept?: () => void
   picked: StockSessionProduct | null
   pickedStock: number
+  /** A Set being typed on one received date: what that date and the branch hold now and would hold, by the calculation of the last step. */
+  setFigures?: { date: [number, number]; branch: [number, number] } | null
   /** The branch the stock stands in; empty where there is only one. */
   pickedBranch?: string
   /** Puts the whole session aside, this window with it. */
@@ -129,8 +135,8 @@ type LineEntryProps = {
  */
 export default function StockSessionLineEntry(props: LineEntryProps) {
   const {
-    tr, packLookup, mode, busy, searchInputRef, query, onQuery, groups, total = 0, onMore = null, moreBusy = false, onOpenGroup, createText, onCreate, onScan, onScanMoved, hasTypedValues, onScanKept,
-    picked, pickedStock, pickedBranch = '', covered = false, onMinimize, modes = null, receivedDate = '', onReceivedDate, pickedIsNew, onClearPick, quantity, onQuantity,
+    tr, packLookup, mode, quantityOnly = false, noDate = false, busy, searchInputRef, query, onQuery, groups, total = 0, onMore = null, moreBusy = false, onOpenGroup, createText, onCreate, onScan, onScanMoved, hasTypedValues, onScanKept,
+    picked, pickedStock, setFigures = null, pickedBranch = '', covered = false, onMinimize, modes = null, receivedDate = '', onReceivedDate, pickedIsNew, onClearPick, quantity, onQuantity,
     unitCost, onUnitCost, canViewCosts, canEditCosts, canReceive, sellingPrice, onSellingPrice, wholesalePrice, onWholesalePrice, canEditPrice, freeUnits, onFreeUnits,
     expiryDate, onExpiryDate, lotOptions, lotValue, lotNeeded, onLot, conditionTag, onConditionTag, tagDisabled, held = null,
     kindNote, reason, onReason, savedReasons, onManageReasons, supplier, onAdd, editing, refusal, invalidField,
@@ -306,11 +312,18 @@ export default function StockSessionLineEntry(props: LineEntryProps) {
             {modes ? <div className="flex">{modes}</div> : null}
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-gray-500 dark:text-gray-400">
               <span className="dense-id break-all">{picked.barcode || ''}</span>
-              <span className="tabular-nums">{pickedBranch ? `${pickedBranch} · ` : ''}{tr('stock', 'Stock')} {pickedIsNew ? pickedStock : <StockQty qty={pickedStock} product={picked} />}</span>
+              {setFigures ? (
+                // One date holding all the branch has gives two equal pairs: one is said.
+                <span className="tabular-nums font-semibold text-gray-900 dark:text-white" data-set-figures="">
+                  {setFigures.date[0] === setFigures.branch[0] ? null : `${tr('stock_set_this_date', 'This date')} ${setFigures.date[0]} → ${setFigures.date[1]} · `}{pickedBranch || tr('stock', 'Stock')} {setFigures.branch[0]} → {setFigures.branch[1]}
+                </span>
+              ) : <span className="tabular-nums">{pickedBranch ? `${pickedBranch} · ` : ''}{tr('stock', 'Stock')} {pickedIsNew ? pickedStock : <StockQty qty={pickedStock} product={picked} />}</span>}
             </div>
             {supplier && asksSupplier ? <CompactSupplierField id="stock-session-line-supplier" value={supplier.value} onChange={supplier.onChange} tr={tr} required disabled={busy} invalid={supplier.invalid} /> : null}
 
-            {mode === 'add' ? (
+            {noDate ? <p className="text-sm text-amber-700 dark:text-amber-300">{tr('stock_add_no_date', 'No received date here, so a person who can edit costs must enter it.')}</p> : null}
+
+            {mode === 'add' && !quantityOnly ? (
               <>
                 {/* Without the right to a cost there is no cost here, not even an empty box (owner, A263). */}
                 <div className={`grid gap-2 ${costShown ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>

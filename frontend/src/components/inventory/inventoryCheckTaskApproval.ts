@@ -182,7 +182,7 @@ export async function sendSetAgain<T>(send: () => Promise<T>): Promise<T> {
 /** A unit the writer refused for its own reason: the line says that reason instead of "Not set". */
 export const OWN_REFUSALS: Record<string, { key: string; fallback: string }> = {
   selected_lot_unavailable: { key: 'inventory_check_error_lot_unavailable', fallback: 'This received date no longer has that stock. Nothing was changed.' },
-  inventory_check_count_pending: { key: 'inventoryCheckCountPending', fallback: 'Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.' },
+  inventory_check_count_pending: { key: 'inventoryCheckCountPending', fallback: 'This is blocked while a count of this product is waiting for approval. Approve or reject that count first.' },
   stock_set_too_many_dates: { key: 'inventory_check_error_too_many_dates', fallback: 'Too many dates. Set them on Products.' },
 }
 // A one-total Set without a spread puts the whole difference on one received date, so "no longer has that stock" means that date is smaller than the shortage.

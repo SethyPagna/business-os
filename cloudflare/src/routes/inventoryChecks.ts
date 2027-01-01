@@ -26,7 +26,7 @@ import { parseSalesFiguresQuery, readSalesFigures } from '../lib/inventoryCheckS
 import { getActionTier } from '../lib/permissions'
 import { attachLotRows, readProductSearchList } from './products'
 import { anotherTaskApproverExists, approveInventoryCheckCount, approveInventoryCheckTask, approvalsAvailable, readInventoryCheckSessionUnits, createInventoryCheckLotSubmission, createInventoryCheckSession, createInventoryCheckSubmission, lotLinesAvailable, getInventoryCheckSession, inventoryCheckDigest, inventoryCheckSessionHistory,
-  InventoryCheckSessionError, listInventoryCheckSessions, patchInventoryCheckObservation, patchInventoryCheckSession, pickupInventoryCheckTask, recountInventoryCheckTask, releaseInventoryCheckTask, REPLACED_NOTE,
+  InventoryCheckSessionError, listInventoryCheckSessions, patchInventoryCheckObservation, patchInventoryCheckSession, pickupInventoryCheckTask, recountInventoryCheckCount, recountInventoryCheckTask, releaseInventoryCheckTask, REPLACED_NOTE,
   taskBoardFilter, type InventoryCheckPickupTask } from '../lib/inventoryCheckSessions'
 
 // A global hook, not an import: the alert module is installed by index.ts, many tests load this route alone, and an absent hook is a no-op
@@ -480,6 +480,16 @@ app.post('/tasks/:id/release', async c => {
   if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
   boardWrites(c)
   return c.json(boardBranch(c, await releaseInventoryCheckTask(getDb(c.env), await principal(c), c.req.param('id'), await c.req.json().catch(() => null))))
+})
+// The same for a waiting count that no task owns: it becomes an open task of the same products, held by the person who counted, who is told why.
+app.post('/sessions/:id/recount', async c => {
+  if (!await readSwitch(c.env, 'ic_wired')) return notWired(c)
+  boardWrites(c)
+  const body = await c.req.json().catch(() => null) as { reason?: unknown } | null
+  const { returned, ...result } = boardBranch(c, await recountInventoryCheckCount(getDb(c.env), await principal(c), c.req.param('id'), body))
+  if (returned.length) await announceCount(c.env, c.get('user'), { kind: 'rejected', sessionId: returned[0], reason: String(body?.reason ?? '').trim() })
+  const user = c.get('user'), row = await readTaskRow(getDb(c.env), { organization: user.organization_id ?? null, id: result.item.id })
+  return c.json({ ...result, item: row ? taskView(row, user, false) : result.item })
 })
 // A count that was sent and waits is handed back to be counted again: no stock is written; each person who sent a count is told why.
 app.post('/tasks/:id/recount', async c => {

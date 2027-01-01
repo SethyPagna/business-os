@@ -39,7 +39,7 @@ import { finishDashboardStockAlertRequest, invalidateDashboardStockAlertRequest 
 import { dashboardRangeQuery, dashboardRangeLabel, type DashboardRangeQuery } from './dashboardRange.ts'
 import { stockAsOfText } from './stockAsOf.ts'
 import { chartPeriods } from './chartPeriods.ts'
-import { chartRowsWithLosses, lossCard, lossFiguresOf, lossLabels, profitChartLines, revenueChartLine, useIncludeLosses } from '../../utils/lossView.ts'
+import { chartRowsWithLosses, lossCard, lossFiguresOf, lossLabels, profitChartLines, revenueChartLines, useIncludeLosses, type LossChartLine } from '../../utils/lossView.ts'
 import { unitsWithoutCost, withoutCostText } from '../../utils/lossUnits.ts'
 import IncludeLossesSwitch from '../shared/IncludeLossesSwitch.tsx'
 import { showsBranchComparison } from '../../utils/branchScope.ts'
@@ -521,6 +521,16 @@ function ChartFallback({ className = 'h-52' }: { className?: string }) {
   return (
     <div className={`${className} rounded-2xl border border-slate-200 bg-slate-50/70 dark:border-slate-700 dark:bg-slate-800/50`} />
   )
+}
+
+function ChartLegend({ lines }: { lines: LossChartLine[] }) {
+  return <div className="compact-analytics-legend mt-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto max-sm:gap-0.5">
+    {lines.map((line) => {
+      // On a phone a bracketed note or a long name would push the last name out of sight; the hint of a point still says it all.
+      const [name, note] = line.label.split(' (')
+      return <div key={line.key} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 max-sm:px-0.5 dark:bg-slate-800/70">{line.dash ? <div data-legend-dashed="" className="w-2.5 shrink-0 border-t-2 border-dashed" style={{ borderColor: line.color }} /> : <div className="h-1.5 w-2.5 shrink-0 rounded-full" style={{ background: line.color }} />}<span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{line.short ? <><span className="sm:hidden">{line.short}</span><span className="max-sm:hidden">{line.label}</span></> : <>{name}{note ? <span className="max-sm:hidden"> ({note}</span> : null}</>}</span></div>
+    })}
+  </div>
 }
 
 // Owner rule: 24-hour clock everywhere ("17:00", never "5 PM").
@@ -1516,7 +1526,10 @@ export default function Dashboard() {
     () => profitChartLines(chartData, includeLosses, { revenue: profitRevenueLabel, cogs: cogsLabel, profit: estProfitLabel }, translateOr),
     [chartData, cogsLabel, estProfitLabel, includeLosses, profitRevenueLabel, translateOr],
   )
-  const revenueLine = useMemo(() => revenueChartLine(chartData, includeLosses, netRevenueLabel, translateOr), [chartData, includeLosses, netRevenueLabel, translateOr])
+  const revenueLines = useMemo(
+    () => revenueChartLines(chartData, includeLosses, { gross: grossSalesLabel, refunds: refundsLabel, net: netRevenueLabel }, translateOr),
+    [chartData, grossSalesLabel, includeLosses, netRevenueLabel, refundsLabel, translateOr],
+  )
   const stockValueFormulaText = translateOr('dashboard_formula_stock_value', 'Stock value = quantity on hand x unit cost')
   const revenueFormulaText = translateOr('dashboard_formula_revenue', 'Net revenue = Gross sales - Discounts - Refunds')
   const collectedFormulaText = translateOr('dashboard_formula_collected_total', 'Collected total = paid sales with tax and delivery + amounts paid on Not Paid sales − cash refunds')
@@ -1933,7 +1946,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
     refundsLabel,
     revenueExampleText,
     revenueFormulaText,
-    revenueLine,
+    revenueLines,
     summary,
     topList,
     topMode,
@@ -1958,7 +1971,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
     refundsLabel,
     revenueExampleText,
     revenueFormulaText,
-    revenueLine,
+    revenueLines,
     summary,
     t,
     topList,
@@ -2186,18 +2199,10 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
             <>
               <div className="flex-1 min-h-[13rem]">
                 <Suspense fallback={<ChartFallback />}>
-                  <LineChart data={chartRenderData} lines={[
-                    { key:'gross_sales_usd', color:'#0891b2', label: grossSalesLabel },
-                    { key:'refund_usd', color:'#f97316', label: refundsLabel },
-                    revenueLine,
-                  ]} />
+                  <LineChart data={chartRenderData} lines={revenueLines} />
                 </Suspense>
               </div>
-              <div className="compact-analytics-legend mt-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto">
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-cyan-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{grossSalesLabel}</span></div>
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-orange-500"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{refundsLabel}</span></div>
-                <div className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full bg-blue-600"/><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{revenueLine.label}</span></div>
-              </div>
+              <ChartLegend lines={revenueLines} />
             </>
           ) : chartMode === 'profit' ? (
             <>
@@ -2206,11 +2211,7 @@ ${translateOr('delivery_margin', 'Delivery profit')} ${fmtUSD(aDeliveryMargin)} 
                   <LineChart data={chartRenderData} lines={profitLines} />
                 </Suspense>
               </div>
-              <div className="compact-analytics-legend mt-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto">
-                {profitLines.map((line) => (
-                  <div key={line.key} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-50 px-1.5 py-0.5 dark:bg-slate-800/70"><div className="h-1.5 w-2.5 shrink-0 rounded-full" style={{ background: line.color }} /><span className="whitespace-nowrap text-[10px] font-semibold leading-tight text-slate-600 dark:text-slate-200">{line.label}</span></div>
-                ))}
-              </div>
+              <ChartLegend lines={profitLines} />
             </>
           ) : (
             <>

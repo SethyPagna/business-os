@@ -61,7 +61,7 @@ export default function StockSessionItems({
           const editable = !busy && line.status !== 'saved' && !line.needsRemoval
           const amount = line.mode === 'remove' ? `−${line.quantity}` : line.mode === 'set' ? `= ${line.quantity}` : `+${line.quantity}`
           const tone = line.mode === 'remove' ? 'text-red-600 dark:text-red-400' : line.mode === 'set' ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'
-          const cost = canViewCosts && line.mode === 'add' ? `${usdSymbol}${linePaidTotal(line).toFixed(2)}` : ''
+          const cost = canViewCosts && line.mode === 'add' && !line.quantityOnly ? `${usdSymbol}${linePaidTotal(line).toFixed(2)}` : ''
           const freeOpen = line.mode === 'add' && (line.freeQuantity > 0 || freeEditKey === line.key)
           const canAddFree = editable && canFree && line.mode === 'add' && !freeOpen
           const freeText = freeRowText(line, usdSymbol)
