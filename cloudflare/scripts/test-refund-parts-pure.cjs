@@ -139,7 +139,26 @@ const pass = (name) => { passed += 1; console.log(`PASS ${name}`) }
     const then = shop.everything()
     says(await giveBack(taken, 1, [cash(12.5)], { key: `rtb-${exchange.id}_one` }), 'return_refund_parts_exchange', 'taking the exchange back')
     shop.assertUntouched(then, 'taking the exchange back')
+    // The cancel of an exchange stops half-way: its new item is back, the exchange still stands. The return says so in the list and by itself, until the cancel is finished.
+    const unfinished = async () => {
+      const listed = shop.ok(await shop.call('GET', '/api/returns?limit=50'), 'list')
+      const alone = shop.ok(await shop.call('GET', `/api/returns/${exchange.id}`), 'detail')
+      assert.equal(Number(alone.cancel_unfinished), Number(listed.find((r) => r.id === exchange.id).cancel_unfinished))
+      return listed.filter((r) => Number(r.cancel_unfinished)).map((r) => r.id)
+    }
+    assert.deepEqual(await unfinished(), [], 'an exchange nobody cancels')
+    const ordinary = shop.ok(await giveBack(await sell(SERUM, 1), 1), 'an ordinary return').id
     shop.ok(await giveBack(taken, 1, undefined, { key: `rtb-${exchange.id}_one` }), 'without methods it goes on as before')
+    assert.deepEqual(await unfinished(), [exchange.id], 'the exchange alone, not its take-back nor another return')
+    shop.ok(await shop.call('POST', '/api/returns/bulk', { client_request_id: shop.key('finish'), field: 'status', source: 'completed', target: 'cancelled',
+      items: [{ id: exchange.id, expected_status: 'completed', expected_method: row(exchange.id).return_type, expected_updated_at: row(exchange.id).updated_at }] }), 'finish')
+    assert.deepEqual([row(exchange.id).status, row(ordinary).status], ['cancelled', 'completed']); assert.deepEqual(await unfinished(), [], 'finished')
+    shop.ok(await shop.step(shop.lastHistory().id, 'undo'), 'undo')
+    assert.equal(row(exchange.id).status, 'completed'); assert.deepEqual(await unfinished(), [], 'an undone cancel is no half cancel: the take-back went with it')
+    shop.ok(await shop.step(shop.lastHistory().id, 'redo'), 'redo'); assert.deepEqual([row(exchange.id).status, await unfinished()], ['cancelled', []])
+    const back = await shop.call('POST', '/api/returns/bulk', { client_request_id: shop.key('back'), field: 'status', source: 'cancelled', target: 'completed',
+      items: [{ id: exchange.id, expected_status: 'cancelled', expected_method: row(exchange.id).return_type, expected_updated_at: row(exchange.id).updated_at }] })
+    assert.deepEqual([back.status, back.json.code, await unfinished()], [409, 'return_restore_exchange_credit', []], 'a cancelled exchange comes back by Undo alone, so never beside its take-back')
   })
   pass('an exchange hands its difference back as change: methods sent with it, or with its take-back, are refused, never dropped')
 

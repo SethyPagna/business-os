@@ -634,13 +634,13 @@ export default function FastStockInModal({
   // ---- entry row ----
   const branchQuantity = picked ? adjustBranchQuantity(picked.branch_stock, branchId, picked.stock_quantity) : 0
   const chosenLot = typeof batchChoice === 'number' ? batchOptions.find((lot) => Number(lot.id) === batchChoice) || null : null
-  const setPreview = mode === 'set' && chosenLot ? scopedSetPreviewForLot(quantity, chosenLot, branchQuantity) : null
+  const setPreview = mode === 'set' && chosenLot ? scopedSetPreviewForLot(quantity, chosenLot, branchQuantity, batchOptions) : null
   // Loss rule (24 Sep): only a Set that LOWERS the received date may be tagged.
   const setLowers = Boolean(setPreview?.valid && setPreview.delta < 0)
   const entryTag = mode === 'set' && !setLowers ? '' : conditionTag
   // Reason and Note for this line. A Set without a figure, or before its received dates are here, shows the Note, which every changed figure needs.
   const entryAsks = !picked ? null : withServerAsk(mode === 'set' && (quantity.trim() === '' || !lotsReady) ? 'note'
-    : stockKindNoteAsks({ mode, from: branchQuantity, to: setPreview ? setPreview.afterBranchQuantity : Number(quantity), conditionTag: entryTag }), editedLine?.asked)
+    : stockKindNoteAsks({ mode, ...(setPreview?.asks ?? { from: branchQuantity, to: Number(quantity) }), conditionTag: entryTag }), editedLine?.asked)
   const kindRefusal = stockKindNoteRefusal({ reason: savedReason, note: reason }, entryAsks)
   const lineAbove = received.find((line) => line.key !== editingKey)
   const duplicateRows = useMemo(() => received.map((line) => ({ ...line, name: line.productName, barcode: line.product.barcode })), [received])
@@ -848,7 +848,7 @@ export default function FastStockInModal({
       ...(mode === 'add' && String(chosenLot?.supplier_name || '').trim() ? { lotSupplierName: String(chosenLot?.supplier_name).trim() } : {}),
       ...(mode === 'add' && chosenLot?.source_known === false ? { lotSourceKnown: false } : {}),
       ...(mode === 'set' && chosenLot ? { setScope: 'lot' as const } : {}),
-      ...(mode !== 'add' && chosenLot ? { expectedLotQuantity: Number(chosenLot.quantity) || 0 } : {}),
+      ...(mode !== 'add' && chosenLot ? { expectedLotQuantity: Number(chosenLot.quantity) || 0, datesQuantity: setPreview?.datesQuantity } : {}),
       savedReason: entryAsks === 'reason-note' ? savedReason : '',
       reason: reason.trim(),
       conditionTag: entryTag,

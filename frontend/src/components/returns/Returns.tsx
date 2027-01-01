@@ -1897,6 +1897,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
             onClose={closeReturnDetail}
             onMinimize={() => minimizeReturnDetail(detailRet)}
             onEdit={canEditReturn && normalizeScope(detailRet.return_scope) === CUSTOMER_SCOPE && (detailRet.status || 'completed') !== 'cancelled' ? () => handleOpenEdit(detailRet) : undefined}
+            onFinishCancel={canBulkReturns && !pendingBulkRequest ? () => { closeReturnDetail(); setBulkActionSnapshot({ rows: [detailRet], scope: CUSTOMER_SCOPE }) } : undefined}
             onOpenRecords={() => setRecordsRet(detailRet)}
             fmtUSD={fmtUSD}
             fmtKHR={fmtKHR}

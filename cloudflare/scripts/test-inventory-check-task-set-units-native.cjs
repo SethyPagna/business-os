@@ -55,7 +55,7 @@ async function setUnits(w) {
   assert.equal(read.task.branch_id, BRANCH)
   const units = read.stock_differences
   // What the counter said goes with the line: a reason and a note below stock, a note alone above it (harness/explained-counts.cjs).
-  const above = { note: 'Count differs from stock' }, below = { stock_reason: 'Correction', ...above }
+  const above = { note: 'Counted twice' }, below = { stock_reason: 'Correction', note: 'Count differs from stock' }
   const strip = ({ spread: _spread, ...u }) => ({ ...u, counted_at: typeof u.counted_at })
   assert.deepEqual(units.map(strip), [
     { ...below, product_id: 100, name: 'Item 100', scope: 'branch', batch_id: null, received_at: null, counted: 6, stock_now: 10, seen: 10, counted_at: 'string', moved_since_count: false },

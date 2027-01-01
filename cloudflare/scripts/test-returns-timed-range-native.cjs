@@ -18,7 +18,7 @@ const raw = new DatabaseSync(':memory:')
 raw.exec(`CREATE TABLE returns(id INTEGER PRIMARY KEY,created_at TEXT,return_scope TEXT,status TEXT,branch_id INTEGER,
   total_refund_usd REAL DEFAULT 0,total_refund_khr REAL DEFAULT 0, owed_reduction_usd REAL NOT NULL DEFAULT 0, refund_currency TEXT,refund_payments TEXT,refund_rate REAL,refund_cash_usd REAL,refund_cash_khr REAL,supplier_compensation_usd REAL DEFAULT 0,
   supplier_compensation_khr REAL DEFAULT 0,supplier_loss_usd REAL DEFAULT 0,supplier_loss_khr REAL DEFAULT 0,
-  reason TEXT,return_type TEXT,customer_id INTEGER,replacement_sale_id INTEGER,sale_id INTEGER);
+  reason TEXT,return_type TEXT,customer_id INTEGER,replacement_sale_id INTEGER,sale_id INTEGER,client_request_id TEXT);
   CREATE TABLE sales(id INTEGER PRIMARY KEY,receipt_number TEXT,total_usd REAL,money_precision_version INTEGER NOT NULL DEFAULT 0,sale_status TEXT);
   CREATE TABLE customers(id INTEGER PRIMARY KEY,is_anonymous INTEGER);
   CREATE TABLE return_items(id INTEGER PRIMARY KEY,return_id INTEGER,stock_action TEXT);

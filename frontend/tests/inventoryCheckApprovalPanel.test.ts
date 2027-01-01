@@ -9,7 +9,7 @@ import { reasonsDouble } from './stockReasonPick.ts'
 
 const pending: InventoryCheckApproval = { status: 'pending', lines: 2, applied: 0, submitted_at: '2026-11-02T01:00:00Z', can_approve: true, applied_lines: {} }
 const item = (id: number, name: string, counted: number, baseline: number, extra: Partial<InventoryCheckSessionItem> = {}): InventoryCheckSessionItem => ({
-  product_id: id, state: counted === baseline ? 'done' : 'issue', counted_quantity: counted, reason: counted === baseline ? null : 'Broken box', revision: 1,
+  product_id: id, state: counted === baseline ? 'done' : 'issue', counted_quantity: counted, reason: counted === baseline ? null : 'Broken box', note: counted === baseline ? null : 'Broken box', revision: 1,
   baseline_quantity: baseline, current_quantity: baseline, product_snapshot: { id, name }, ...extra })
 // Both lines are fully explained by the counter (a received date for the extra units, a reason and a note for the missing ones): what a line still lacks is pinned by inventoryCheckApprovalCause.test.ts.
 const items = [

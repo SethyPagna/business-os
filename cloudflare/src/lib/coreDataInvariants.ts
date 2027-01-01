@@ -421,17 +421,26 @@ export async function runCoreDataInvariants(env: Env): Promise<CoreDataInvariant
       ORDER BY is_default DESC, id ASC LIMIT 1
   `).get<{ id: number }>()
   if (activeDefaultBranch?.id) {
-    await executeStockTransaction(db, [{ sql: `
-      INSERT INTO branch_stock (product_id, branch_id, quantity)
-      SELECT p.id, @branchId, COALESCE(p.stock_quantity, 0)
+    const params = { branchId: activeDefaultBranch.id }
+    const unplaced = `
       FROM products p
       WHERE p.is_active = 1
         AND p.id NOT IN (SELECT product_id FROM branch_stock)
         AND NOT EXISTS (SELECT 1 FROM system_flags WHERE key = 'maintenance')
         AND @branchId = (
           SELECT id FROM branches WHERE is_active = 1 ORDER BY is_default DESC, id ASC LIMIT 1
-        )
-    `, params: { branchId: activeDefaultBranch.id } }], 'retry')
+        )`
+    await executeStockTransaction(db, [
+      // First: it reads which products have no branch yet. The same movement as POST /branches/stock-integrity/repair writes.
+      { sql: `
+      INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,user_name,created_at)
+      SELECT p.id, p.name, @branchId, (SELECT name FROM branches WHERE id = @branchId), 'adjustment', p.stock_quantity, NULL, NULL, NULL, NULL,
+        'Stock placed in this branch: the product had stock and no branch', 'System', CURRENT_TIMESTAMP ${unplaced}
+        AND p.stock_quantity > 0`, params },
+      { sql: `
+      INSERT INTO branch_stock (product_id, branch_id, quantity)
+      SELECT p.id, @branchId, COALESCE(p.stock_quantity, 0) ${unplaced}`, params },
+    ], 'retry')
   }
 
   return {

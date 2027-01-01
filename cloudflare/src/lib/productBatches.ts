@@ -146,13 +146,14 @@ export type ReceiptLotTarget = {
   existingBatchId: number | null
 }
 
-/** Prospective receipt identity. Dates remain display labels, not price identity. */
-export function resolveReceiptLotTarget(
-  lots: ReceiptLotCandidate[],
+/** Prospective receipt identity. Dates remain display labels, not price identity. `named` tells the lot a sheet row names: among those of its day and cost it is the one meant. */
+export function resolveReceiptLotTarget<Lot extends ReceiptLotCandidate>(
+  lots: Lot[],
   receivedAt: string,
   unitCostUsd: number | null,
   baselineBatchId: number,
   explicitBatchId?: number | null,
+  named: (lot: Lot) => boolean = () => false,
 ): ReceiptLotTarget {
   // Do not normalize an old recorded cost: a legacy five-place price is
   // distinct from a newly entered four-place price, never silently rewritten.
@@ -164,9 +165,10 @@ export function resolveReceiptLotTarget(
     }
     return { batchKey: lot.batch_key, baselineBatchId, existingBatchId: lot.id }
   }
-  const eligible = lots.filter(lot => lot.id > baselineBatchId
+  const fitting = lots.filter(lot => lot.id > baselineBatchId
     && String(lot.received_at || '').slice(0, 10) === receivedAt && sameCost(lot))
-    .sort((a, b) => a.id - b.id)[0]
+    .sort((a, b) => a.id - b.id)
+  const eligible = fitting.find(named) ?? fitting[0]
   if (eligible) return { batchKey: eligible.batch_key, baselineBatchId, existingBatchId: eligible.id }
   // Deterministic identity makes competing equal-price receipts collide at
   // the guarded insert. Explicit zero and unknown cost never share identity.

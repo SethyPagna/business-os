@@ -66,6 +66,8 @@ export type StockSessionLine = {
   setScope?: 'lot' | 'branch'
   /** The lot figure the line was previewed against (Set guard, Remove/Set review). */
   expectedLotQuantity?: number
+  /** Set: what all received dates of the product held at the branch then. */
+  datesQuantity?: number
   /** Remove, and a Set that lowers: the saved Reason, by its label. '' on a line queued before it was asked: it stays, but cannot be sent until one is chosen. */
   savedReason: string
   /** Remove and Set: the Note. Add: the reason, which may be blank. */
@@ -157,6 +159,7 @@ function normalizeLine(raw: unknown, mintRequestId: () => string): StockSessionL
     ...(line.lotSourceKnown === false ? { lotSourceKnown: false } : {}),
     ...(line.setScope === 'lot' || line.setScope === 'branch' ? { setScope: line.setScope } : {}),
     ...(Number.isFinite(Number(line.expectedLotQuantity)) && line.expectedLotQuantity != null ? { expectedLotQuantity: Number(line.expectedLotQuantity) } : {}),
+    ...(line.datesQuantity != null && Number.isFinite(Number(line.datesQuantity)) ? { datesQuantity: Number(line.datesQuantity) } : {}),
     savedReason: mode === 'add' ? '' : asString(line.savedReason),
     reason: asString(line.reason),
     conditionTag: asString(line.conditionTag),
@@ -364,8 +367,8 @@ export type LineRequestContext = {
 
 /** What this line has to say about itself: Reason and Note, only the Note, or neither. Read from the same before and after as its review. */
 export function stockLineAsks(line: StockSessionLine, branchId: string): StockKindNoteAsks | null {
-  const { stockBefore, stockAfter } = reviewStockLine(line, branchId)
-  return withServerAsk(stockKindNoteAsks({ mode: line.mode, from: stockBefore, to: stockAfter, conditionTag: line.conditionTag }), line.asked)
+  const { stockBefore, stockAfter, asks } = reviewStockLine(line, branchId)
+  return withServerAsk(stockKindNoteAsks({ mode: line.mode, ...(asks ?? { from: stockBefore, to: stockAfter }), conditionTag: line.conditionTag }), line.asked)
 }
 
 /**
@@ -633,10 +636,12 @@ export function defaultLotChoice(input: {
 }
 
 /** The lot-scope Set preview for the entry row, or null while the target is not a count. */
-export function scopedSetPreviewForLot(quantity: string, lot: SessionLot, branchQuantity: number) {
+/** `lots`: every received date of the product at the branch. */
+export function scopedSetPreviewForLot(quantity: string, lot: SessionLot, branchQuantity: number, lots: readonly Pick<SessionLot, 'quantity'>[] = []) {
   const raw = String(quantity ?? '').trim()
   if (raw === '' || !Number.isFinite(Number(raw))) return null
-  return scopedSetPreview({ scope: 'lot', targetQuantity: Number(raw), lotQuantity: lot.quantity, branchQuantity })
+  const datesQuantity = lots.reduce((sum, entry) => sum + toNumber(entry.quantity), 0)
+  return { ...scopedSetPreview({ scope: 'lot', targetQuantity: Number(raw), lotQuantity: lot.quantity, branchQuantity, datesQuantity }), datesQuantity }
 }
 
 // ---- line entry ----
@@ -668,10 +673,6 @@ export function lineEntryRefusal(input: {
   const qty = rawQty === '' ? Number.NaN : Number(rawQty)
   if (input.mode === 'set') {
     if (!Number.isSafeInteger(qty) || qty < 0) return { key: 'fast_stockin_set_qty', fallback: 'Quantity must be 0 or more', field: 'qty' }
-    if (input.lot) {
-      const preview = scopedSetPreview({ scope: 'lot', targetQuantity: qty, lotQuantity: input.lot.quantity, branchQuantity: input.branchQuantity })
-      if (!preview.valid) return { key: 'stock_set_lot_negative', fallback: 'The selected received date does not have enough stock for this branch total.', field: 'qty' }
-    }
     if (input.lotChoice === 'new') {
       if (qty <= input.branchQuantity) return { key: 'stock_set_new_date_higher', fallback: 'A new received date is only for a higher figure.', field: 'qty' }
       const gate = stockReceiptGateCode({ isStockIn: true, supplierName: input.supplierName, unitCostUsd: input.unitCost, quantity: qty - input.branchQuantity })
@@ -814,6 +815,9 @@ export type StockLineReview = {
   freeQuantity: number
   /** A Set that puts its units on a new received date (lotLabel): their unit cost. */
   newUnitCost: number | null
+  /** A Set of one received date (utils/stockReceiptFields.ts ScopedSetPreview). */
+  otherDates?: number | null
+  asks?: { from: number; to: number }
 }
 
 export type ReceivingCostEstimate =
@@ -863,6 +867,6 @@ export function reviewStockLine(line: StockSessionLine, branchId: string, costPr
     }
   }
   if (lotBefore == null) return { ...base, stockAfter: line.quantity, lotBefore: null, lotAfter: null }
-  const preview = scopedSetPreview({ scope: 'lot', targetQuantity: line.quantity, lotQuantity: lotBefore, branchQuantity: stockBefore })
-  return { ...base, stockAfter: preview.afterBranchQuantity, lotBefore, lotAfter: preview.afterLotQuantity }
+  const preview = scopedSetPreview({ scope: 'lot', targetQuantity: line.quantity, lotQuantity: lotBefore, branchQuantity: stockBefore, datesQuantity: line.datesQuantity })
+  return { ...base, stockAfter: preview.afterBranchQuantity, lotBefore, lotAfter: preview.afterLotQuantity, otherDates: preview.otherDates, asks: preview.asks }
 }

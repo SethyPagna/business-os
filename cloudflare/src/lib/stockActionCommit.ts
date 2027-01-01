@@ -321,10 +321,12 @@ export async function applyUnifiedStockAdd(db: D1Compat, input: UnifiedStockAddI
   // Leave malformed prices for the receipt gate's established error order.
   const costPriceUsd = Number.isFinite(Number(input.costPriceUsd)) && Number(input.costPriceUsd) >= 0
     ? optionalMoney(input.costPriceUsd) : null
-  const lots = await db.prepare(`SELECT id, batch_key, received_at, unit_cost_usd, supplier_name
+  const lots = await db.prepare(`SELECT id, batch_key, lot_code, received_at, unit_cost_usd, supplier_name
     FROM product_batches WHERE variant_product_id = @productId`)
-    .all<ReceiptLotCandidate & { supplier_name: string | null }>({ productId })
-  const target = resolveReceiptLotTarget(lots, receivedAt, costPriceUsd, Number(pre?.baseline) || 0)
+    .all<ReceiptLotCandidate & { lot_code: string | null; supplier_name: string | null }>({ productId })
+  const label = normalizedBatchLabel(input.batchLabel)
+  const target = resolveReceiptLotTarget(lots, receivedAt, costPriceUsd, Number(pre?.baseline) || 0, null,
+    (lot) => label !== '' && normalizedBatchLabel(lot.lot_code || lot.batch_key) === label)
   const { batchKey } = target
   const lotSupplierName = lots.find(lot => lot.id === target.existingBatchId)?.supplier_name ?? null
   const guard = pendingGuard()

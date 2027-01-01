@@ -125,11 +125,12 @@ export async function approveThenOfferSubject(subject: ApproveSubject, deps: Com
   for (const row of settable) byProduct.set(row.product_id, [...(byProduct.get(row.product_id) ?? []), row])
   const moved = [...recount], failed: FailedUnit[] = [], unknown: InventoryCheckStockDifference[] = []
   const tally: SetTally = { done: 0, failed: 0, recount: productCount(recount), unknown: 0 }
-  // Stock is never taken away without saying why: the products that say it are set, then one window asks the others, one line each. A reason that left the list since is refused, and asked there too.
+  // Stock is never changed without saying why: the products that say it are set, then one window asks the others, one line each. A reason that left the list since is refused, and asked there too.
   type Waiting = { rows: InventoryCheckStockDifference[]; lowers: boolean; says: StockKindNoteValue; ask: boolean; refusals: number }
+  const asksOf = (lowers: boolean) => lowers ? 'reason-note' : 'note'
   let open: Waiting[] = [...byProduct.values()].map(rows => {
     const { lowers, ...says } = setSays(rows)
-    return { rows, lowers, says, ask: lowers && stockKindNoteRefusal(says, 'reason-note') !== null, refusals: 0 }
+    return { rows, lowers, says, ask: stockKindNoteRefusal(says, asksOf(lowers)) !== null, refusals: 0 }
   })
   while (open.length) {
     const asked: Waiting[] = []
@@ -154,7 +155,7 @@ export async function approveThenOfferSubject(subject: ApproveSubject, deps: Com
       if (!deps.current()) return outcome
     }
     if (!asked.length) break
-    const answers = await deps.askCauses(asked.map(({ rows, says, refusals }) => ({ id: rows[0].product_id, rows: rows.map(row => ({ label: unitLabel(t, row), value: `${row.stock_now} → ${row.counted}` })), says, refusals })))
+    const answers = await deps.askCauses(asked.map(({ rows, lowers, says, refusals }) => ({ id: rows[0].product_id, asks: asksOf(lowers), rows: rows.map(row => ({ label: unitLabel(t, row), value: `${row.stock_now} → ${row.counted}` })), says, refusals })))
     if (!deps.current()) return outcome
     if (!answers) { tally.failed += asked.length; failed.push(...asked.flatMap(({ rows }) => rows.map(row => ({ row, code: null })))); break }
     open = asked.map(waiting => { const { reason: chosen, note } = answers.get(waiting.rows[0].product_id) ?? waiting.says; return { ...waiting, says: { reason: chosen, note: note.trim() }, ask: false } })

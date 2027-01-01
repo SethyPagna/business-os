@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { laterSetLabel, laterSetsWarning, laterSetsWarningFrame, revertEffectLine, signedQuantity } from '../src/utils/stockRevertPreview.ts'
-import { translateMovementRowType } from '../src/components/inventory/movementGroups.ts'
+import { buildMovementGroups, translateMovementRowType } from '../src/components/inventory/movementGroups.ts'
 import { fmtDate } from '../src/utils/formatters.ts'
 
 // REVERT-SET (owner report, 6 Oct 2026, SK-II Gentle Cleanser 20g): the owner
@@ -46,6 +46,17 @@ assert.equal(translateMovementRowType({ movement_type: 'remove', reference_id: '
 assert.equal(translateMovementRowType({ movement_type: 'remove', reference_id: 'revert:48034' }, t), 'Revert')
 assert.equal(translateMovementRowType({ movement_type: 'adjustment', reference_id: null }, t), 'Adjustment')
 assert.equal(translateMovementRowType({ movement_type: 'adjustment', reference_id: 'stock-set:x:0' }, (key) => packs.km[key]), packs.km.movement_type_stock_set)
+// Where the dates held more than the branch, the two lines a Set has before its own say what they are, in both languages and in the grouped list too.
+{
+  const rows = [{ id: 1, movement_type: 'adjustment', quantity: 10, batch_id: null, reference_id: 'stock-set:x:0' }, { id: 2, movement_type: 'adjustment', quantity: -10, batch_id: 7, reference_id: 'stock-set:x:0' }, { id: 3, movement_type: 'remove', quantity: 2, batch_id: 7, reference_id: 'stock-set:x:0' }]
+  for (const pack of [packs.en, packs.km]) {
+    const words = [pack.movement_type_branch_matched, pack.stock_kind_count, pack.movement_type_stock_set], say = (key: string) => pack[key]
+    assert.deepEqual(rows.map((row) => translateMovementRowType(row, say)), words)
+    assert.deepEqual(rows.map((row) => translateMovementRowType({ ...row, quantity: Math.abs(row.quantity), signed_quantity: row.movement_type === 'remove' ? -row.quantity : row.quantity }, say)), words, 'as the ledger answers them')
+    const groups = buildMovementGroups(rows) as unknown as Array<Record<string, unknown>>
+    assert.deepEqual(groups.map((group) => [translateMovementRowType(group, say), group.signedQuantity]).sort((a, b) => Number(b[1]) - Number(a[1])), [[words[0], 10], [words[2], -2], [words[1], -10]])
+  }
+}
 // A stock-in session's History Undo / Redo rows (Worker sessionReplaySql) are
 // named as such; the session's own receipt lines stay "Add Stock".
 assert.equal(translateMovementRowType({ movement_type: 'remove', reference_id: '12', session_replay: 1 }, t), 'Session undo')

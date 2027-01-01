@@ -19,7 +19,8 @@ export function AskingPage({ tr, give }: { tr: (key: string, fallback?: string) 
 
 if (!ssr) {
   const words = pack('en'), tr = (key: string, fallback?: string) => words[key] ?? fallback ?? key
-  const line = (id: number, name: string, says = { reason: '', note: '' }, refusals = 0): SetCauseLine => ({ id, rows: [{ label: name, value: '9 → 3' }], says, refusals })
+  const line = (id: number, name: string, says = { reason: '', note: '' }, refusals = 0): SetCauseLine => ({ id, asks: 'reason-note', rows: [{ label: name, value: '9 → 3' }], says, refusals })
+  const higher = (id: number, name: string): SetCauseLine => ({ id, asks: 'note', rows: [{ label: name, value: '3 → 9' }], says: { reason: '', note: '' }, refusals: 0 })
   const harness = await createHarness({})
   let ask: Ask = async () => null
   const surface = await harness.mount({ component: '../tests/inventoryCheckSetCauses.test.ts', exportName: 'AskingPage', app: {}, doubles: reasonsDouble, props: { tr, give: (next: Ask) => { ask = next } } })
@@ -47,6 +48,16 @@ if (!ssr) {
   assert.equal(gaps(4), 1); assert.equal((noteOf(4) as unknown as { value: string }).value, 'Bag open')
   await surface.click(surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === words.cancel).at(-1)!)
   assert.equal(answer(), null, 'going back answers nothing')
+
+  // A figure that goes up asks the note alone; the note of a lowered line serves it too, the reason does not.
+  answer = await open([line(5, 'Salt'), higher(6, 'Oil')])
+  assert.equal(reasonButton(surface, at(6)), undefined)
+  await surface.click(set())
+  assert.deepEqual([5, 6].map(gaps), [2, 1])
+  await chooseReason(surface, 'Missing', at(5)); await surface.type(noteOf(5), 'Counted twice')
+  await surface.click(surface.find(node => node.getAttribute('data-set-cause-use-for-others') !== null, 'one note for the others'))
+  await surface.click(set())
+  assert.deepEqual([...answer()!], [[5, { reason: 'Missing', note: 'Counted twice' }], [6, { reason: '', note: 'Counted twice' }]])
   await surface.unmount()
   await harness.close()
   console.log('PASS one window for the reasons of a Set after an approval: one line each, one reason for the others, a refused one red')

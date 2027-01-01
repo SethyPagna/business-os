@@ -7740,13 +7740,13 @@ export async function finalizeProductReplacement(db: D1Compat, cutoff: string,
     const result = await executeStockTransaction(db, [
       { sql: `SELECT CASE WHEN EXISTS(SELECT 1 FROM products p WHERE ${candidates} AND ${productHasStockSql()})
           THEN json_extract('[]','$[product_has_stock]') ELSE 1 END`, params: { cutoff, keepIds } },
+      removalHistoryStatement(REPLACE_REMOVAL_APPLIER, 'Removed by a replace-all import', { sql: `SELECT p.id FROM products p WHERE ${candidates}`, params: { cutoff, keepIds } },
+        { id: context.actor?.id ?? null, name: context.actor?.name ?? null }),
       { sql: `INSERT INTO audit_logs(user_id,user_name,action,entity,entity_id,details,table_name,record_id,new_value)
           SELECT @actorId,@actorName,'delete','product',p.id,
             json_object('source','replace_all','importJobId',@jobId,'cutoff',@cutoff,'productName',p.name,
               'membership','removed','priorMembership','present'), 'product',p.id,NULL
           FROM products p WHERE ${candidates}`, params },
-      removalHistoryStatement(REPLACE_REMOVAL_APPLIER, 'Removed by a replace-all import', { sql: `SELECT p.id FROM products p WHERE ${candidates}`, params: { cutoff, keepIds } },
-        { id: context.actor?.id ?? null, name: context.actor?.name ?? null }),
       { sql: `UPDATE products SET is_active=0,updated_at=CURRENT_TIMESTAMP
           WHERE is_active=1 AND (updated_at IS NULL OR updated_at < @cutoff) AND id NOT IN (SELECT value FROM json_each(@keepIds))`, params: { cutoff, keepIds } },
     ], 'retry')

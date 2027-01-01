@@ -640,9 +640,8 @@ app.patch('/:id/branches/:branchId', async (c) => {
   // A direct SET of one lot at one branch (a stock-take correction) is the
   // lot-scope Set, and there is exactly ONE writer for it: lib/
   // stockLotAdjustment.ts, shared with POST /api/inventory/adjust. It keeps
-  // this route's Part-77 decisions (the lot figure is authoritative; the
-  // branch aggregate floors at zero; positive stock reactivates the lot) and
-  // adds what this route never had: one atomic batch under the maintenance
+  // this route's decisions (the lot figure is authoritative; positive stock
+  // reactivates the lot) and adds what this route never had: one atomic batch under the maintenance
   // guard, the owner's loss rule (a downward correction is a 'remove' at the
   // lot's cost), a per-request idempotency id and exact undo/redo. It also asks
   // a saved reason and the Note (lib/stockKindRule.ts): nothing is written for the person.

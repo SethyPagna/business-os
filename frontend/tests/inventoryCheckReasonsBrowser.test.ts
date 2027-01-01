@@ -58,8 +58,8 @@ const fixture = String.raw`
   setSyncServerUrl(location.origin)
   function SetWindow() {
     const { askSetCauses, setCausesDialog } = useSetCausesDialog((key, fallback) => pack[key] ?? fallback ?? key)
-    const rows = (id, value) => [{ label: names[id - 1] + ' · ' + pack.inventory_check_branch_total, value }]
-    React.useEffect(() => { void askSetCauses([{ id: 1, rows: rows(1, '8 → 6'), says: { reason: '', note: '' }, refusals: 0 }, { id: 2, rows: rows(2, '8 → 5'), says: { reason: '', note: khmer ? 'កេសទទេ' : 'Empty box' }, refusals: 0 }, { id: 4, rows: rows(4, '6 → 5'), says: { reason: '', note: '' }, refusals: 0 }]).then(answer => { window.__answer = answer && [...answer] }) }, [])
+    const line = (id, value, note = '') => ({ id, asks: 'reason-note', rows: [{ label: names[id - 1] + ' · ' + pack.inventory_check_branch_total, value }], says: { reason: '', note }, refusals: 0 })
+    React.useEffect(() => { void askSetCauses([line(1, '8 → 6'), line(2, '8 → 5', khmer ? 'កេសទទេ' : 'Empty box'), line(4, '6 → 5')]).then(answer => { window.__answer = answer && [...answer] }) }, [])
     return setCausesDialog
   }
   createRoot(document.getElementById('root')).render(<AppContext.Provider value={app}><div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>{scene === 'set' ? <SetWindow /> : <InventoryChecksPage />}</div></AppContext.Provider>)

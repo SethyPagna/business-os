@@ -61,6 +61,8 @@ interface ReturnRecord {
   // so a damaged line is visible on the row -- the list shows one row per
   // return and never its items, so this used to require opening the return.
   damaged_item_count?: number
+  /** 1 while an exchange's cancel stopped half-way (routes/returns.ts CANCEL_UNFINISHED_SQL). */
+  cancel_unfinished?: number | boolean | null
   // 6.0.992: the old-format lock (a v0 return on a v1 sale) -- GET /api/returns carries the sale's version.
   money_precision_version?: number | string | null
   sale_money_precision_version?: number | string | null
@@ -72,6 +74,16 @@ function SaleCancelledTag({ ret, tr }: { ret: ReturnRecord; tr: TranslateFn }) {
   return (
     <span data-tag="sale-cancelled" className="ml-1 inline-flex items-center whitespace-nowrap rounded border border-gray-300 bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600 dark:border-zinc-600 dark:bg-zinc-700 dark:text-gray-300">
       {tr('record_kind_cancelled', 'Sale cancelled')}
+    </span>
+  )
+}
+
+/** The new items of an exchange came back but its cancel was not finished: opening the return offers to finish it. */
+function CancelUnfinishedTag({ ret, tr }: { ret: ReturnRecord; tr: TranslateFn }) {
+  if (!Number(ret.cancel_unfinished)) return null
+  return (
+    <span data-tag="cancel-unfinished" className="ml-1 inline-flex items-center whitespace-nowrap rounded border border-red-300 bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
+      {tr('return_cancel_unfinished', 'Cancel not finished')}
     </span>
   )
 }
@@ -375,6 +387,7 @@ export default function ReturnsListSurface({
                                   </span>
                                 ) : null}
                                 <SaleCancelledTag ret={ret} tr={tr} />
+                                <CancelUnfinishedTag ret={ret} tr={tr} />
                                 <ReturnLegacyLockTag ret={ret} onConvert={onConvertLegacy} />
                               </td>
                               <td className="whitespace-nowrap text-gray-500">{fmtTime(ret.created_at)}</td>
@@ -529,6 +542,7 @@ export default function ReturnsListSurface({
                                 </span>
                               ) : null}
                               <SaleCancelledTag ret={ret} tr={tr} />
+                              <CancelUnfinishedTag ret={ret} tr={tr} />
                               <ReturnLegacyLockTag ret={ret} onConvert={onConvertLegacy} />
                             {renderAmount(ret)}
                           </div>

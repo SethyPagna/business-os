@@ -125,6 +125,27 @@ await found.click(found.find(node => node.getAttribute('data-approval-action') =
 assert.deepEqual(sent, [[{ productId: 16, found_batch_id: 95 }]])
 await found.unmount()
 
+// Every line that differs needs somebody's words (owner, 31 Dec 2026): above stock, and dates that only swapped units, a note where the counter gave nothing; one note serves all of them.
+readDates = async () => dates([91, '2026-10-01', 8])
+sent.length = 0
+const swapped = { baseline_quantity: 8, lot_lines: [{ batch_id: 91, scope: 'lot', counted: 4, seen: 5 }, { batch_id: 92, scope: 'lot', counted: 4, seen: 3 }] }
+const higher = await mount({ items: [item(17, 9, { found_batch_id: 91 }), item(18, 8, swapped), item(19, 9, { found_batch_id: 91, reason: 'Correction', stock_reason: 'Correction' }), item(20, 9, { found_batch_id: 91, reason: 'Two boxes', note: 'Two boxes' })] })
+await higher.waitFor(() => higher.text().includes('Correction'), 'the lines')
+const lineOf = (id: number) => higher.find(node => node.getAttribute('data-approval-cause') === String(id), `cause of ${id}`)
+const notesOf = (id: number) => higher.findAll(node => node.tagName === 'INPUT' && node.getAttribute('type') === 'text' && lineOf(id).contains(node))
+assert.deepEqual([17, 18, 19, 20].map(id => notesOf(id).length), [1, 1, 0, 0], 'the counter\'s reason or note is enough')
+assert.equal(reasonButton(higher, lineOf(17)), undefined, 'a higher figure asks no reason of the list')
+await higher.click(higher.find(node => node.getAttribute('data-approval-action') === 'approve', 'Approve all'))
+assert.equal(sent.length, 0, 'nothing is sent without words')
+assert.deepEqual([17, 18].map(id => lineOf(id).querySelectorAll('[data-stock-gap]').length), [1, 1])
+assert.ok(lineOf(17).textContent.includes('Write a note.'))
+await higher.type(notesOf(17)[0], 'Behind the shelf')
+await higher.click(higher.find(node => node.getAttribute('data-approval-use-for-others') !== null, 'one note for the others'))
+assert.equal(valueOf(notesOf(18)[0]), 'Behind the shelf')
+await higher.click(higher.find(node => node.getAttribute('data-approval-action') === 'approve', 'Approve all'))
+assert.deepEqual(sent, [[{ productId: 17, note: 'Behind the shelf' }, { productId: 18, note: 'Behind the shelf' }]])
+await higher.unmount()
+
 // A count that needs nothing said is one press.
 const plain = await mount({ items: [items[0]] })
 sent.length = 0

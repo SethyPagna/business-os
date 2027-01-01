@@ -270,16 +270,24 @@ app.post('/stock-integrity/repair', async (c) => {
     // Scope the write to the exact product IDs represented in the confirmed
     // preview. A concurrent new legacy row must not get swept into a repair
     // the caller never reviewed. Chunking respects D1's 100-binding ceiling.
-    for (const chunk of chunkForBinding(missingIssues.map((row) => row.product_id), 1)) {
+    for (const chunk of chunkForBinding(missingIssues.map((row) => row.product_id), 3)) {
       const ids = buildInClause('missingId', chunk)
-      statements.push({
-        sql: `INSERT INTO branch_stock (product_id, branch_id, quantity)
-              SELECT p.id, @branchId, MAX(0, COALESCE(p.stock_quantity, 0))
-              FROM products p
+      const unplaced = `FROM products p
               WHERE p.id IN (${ids.sql})
                 AND p.is_active = 1
                 AND ABS(COALESCE(p.stock_quantity, 0)) > 0.000001
-                AND NOT EXISTS (SELECT 1 FROM branch_stock bs WHERE bs.product_id = p.id)
+                AND NOT EXISTS (SELECT 1 FROM branch_stock bs WHERE bs.product_id = p.id)`
+      // The movement comes first: it reads which products have no branch yet. A negative total places 0 units and moves nothing.
+      statements.push({
+        sql: `INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,unit_cost_usd,unit_cost_khr,total_cost_usd,total_cost_khr,reason,user_id,user_name,created_at)
+              SELECT p.id, p.name, @branchId, (SELECT name FROM branches WHERE id = @branchId), 'adjustment', p.stock_quantity, NULL, NULL, NULL, NULL,
+                'Stock placed in this branch: the product had stock and no branch', @userId, @userName, CURRENT_TIMESTAMP
+              ${unplaced} AND p.stock_quantity > 0`,
+        params: { ...ids.params, branchId: defaultBranch.id, userId: user?.id ?? null, userName: actorSnapshot(user) },
+      }, {
+        sql: `INSERT INTO branch_stock (product_id, branch_id, quantity)
+              SELECT p.id, @branchId, MAX(0, COALESCE(p.stock_quantity, 0))
+              ${unplaced}
               ON CONFLICT(product_id, branch_id) DO NOTHING`,
         params: { ...ids.params, branchId: defaultBranch.id },
       })

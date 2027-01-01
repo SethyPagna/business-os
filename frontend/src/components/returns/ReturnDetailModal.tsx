@@ -68,6 +68,9 @@ interface ReturnDetail {
   settlement_mode?: string | null
   settlement_diff_usd?: number | string | null
   settlement_diff_khr?: number | string | null
+  /** 1 while the cancel of this exchange stopped half-way: its new items are back, the return still stands. */
+  cancel_unfinished?: number | boolean | null
+  replacement_outstanding?: unknown
 }
 
 interface ReturnDetailModalProps {
@@ -75,6 +78,8 @@ interface ReturnDetailModalProps {
   onClose: () => void
   onMinimize: () => void
   onEdit?: () => void
+  /** Opens the cancel of this return again; absent for someone who may not cancel returns. */
+  onFinishCancel?: () => void
   // The return's records -- who changed it, when, from what to what. A READ,
   // exactly like the sale's: it is not gated on the edit permission, because
   // hiding the trail from the people who reconcile the books is the opposite
@@ -101,7 +106,7 @@ function isPositiveMoney(value: number | string | null | undefined): boolean {
   return Number(value || 0) > 0
 }
 
-export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, onOpenRecords, fmtUSD, fmtKHR }: ReturnDetailModalProps) {
+export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, onFinishCancel, onOpenRecords, fmtUSD, fmtKHR }: ReturnDetailModalProps) {
   const { t, user } = useApp()
   const canViewCosts = canViewAcquisitionCosts(user)
   const tr = (key: string, fallback: string): string => {
@@ -217,6 +222,17 @@ export default function ReturnDetailModal({ ret, onClose, onMinimize, onEdit, on
           bare unlabelled KHR line under the refund total -- and fixing only
           the sale would have left the two record details disagreeing. */}
       <div className="space-y-4">
+        {Number(ret.cancel_unfinished) ? (
+          <div role="alert" data-return-cancel-unfinished="" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
+            <span className="min-w-0">
+              <span className="block font-semibold">{tr('return_cancel_unfinished', 'Cancel not finished')}</span>
+              {/* Null: none of them is with the customer any more. */}
+              {ret.replacement_outstanding === null ? tr('return_cancel_unfinished_detail', 'Replacement items of this exchange are already returned.')
+                : tr('return_cancel_unfinished_some', 'Some replacement items of this exchange are already returned.')}
+            </span>
+            {onFinishCancel ? <button type="button" className="btn-danger shrink-0 text-sm" onClick={onFinishCancel}>{tr('return_cancel_finish', 'Finish cancel')}</button> : null}
+          </div>
+        ) : null}
         <div className="rounded-xl border border-gray-200 p-3 dark:border-gray-700">
           <DetailRowGroup>
             <DetailRow

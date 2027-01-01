@@ -28,8 +28,8 @@ assert.match(route, /originalType === 'set' \? 'stock_set'/, 'the audit trail st
 // compute, and a Set that would RAISE the branch with no dated lot is refused
 // there instead of sneaking in as a receipt, because raising stock is an Add.
 assert.match(entry, /label=\{mode === 'set' \? tr\('set_to', 'Set to'\) : tr\('stock_line_qty', 'Qty'\)\}/, 'the set input is explicitly labelled as the total it sets to')
-assert.match(draft, /export function scopedSetPreviewForLot\(quantity: string, lot: SessionLot, branchQuantity: number\)[\s\S]*targetQuantity: Number\(raw\), lotQuantity: lot\.quantity, branchQuantity/, 'the entry row previews the difference from the typed total')
-assert.match(session, /const setPreview = mode === 'set' && chosenLot \? scopedSetPreviewForLot\(quantity, chosenLot, branchQuantity\) : null/, 'the session previews the exact difference for the chosen lot')
+assert.match(draft, /export function scopedSetPreviewForLot\(quantity: string, lot: SessionLot, branchQuantity: number, lots: [^)]*\)[\s\S]*targetQuantity: Number\(raw\), lotQuantity: lot\.quantity, branchQuantity, datesQuantity \}/, 'the entry row previews the difference from the typed total')
+assert.match(session, /const setPreview = mode === 'set' && chosenLot \? scopedSetPreviewForLot\(quantity, chosenLot, branchQuantity, batchOptions\) : null/, 'the session previews the exact difference for the chosen lot, beside what all dates hold')
 assert.match(session, /mode === 'set' && batchChoice === 'none' && Number\(quantity\) > branchQuantity[\s\S]*no_batches_for_branch/, 'a set that would raise the branch with no dated lot is refused: raising is an Add')
 
 console.log('PASS adjust-to-total Stock Session and Worker contract')

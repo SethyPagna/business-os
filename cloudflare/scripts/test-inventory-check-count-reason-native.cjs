@@ -77,6 +77,60 @@ async function changedByApprover(w) {
   assert.equal(qty(w, 130), counted + 1)
 }
 
+/** A figure above stock, and dates that only swapped units, are approved with somebody's words too (owner, 31 Dec 2026): the counter's, or the approver's. */
+const approvalOf = (w) => {
+  const id = w.row("SELECT session_id AS id FROM inventory_check_approvals WHERE status='pending'").id
+  return (body = {}) => w.call('admin', 'POST', `/api/inventory-checks/sessions/${id}/approval`, { decision: 'approve', requestId: w.rid('dec'), ...body })
+}
+/** Every movement, with the words of a person: the Set adds its own figures behind them, "(Set received ... from 3 to 2)". */
+const movements = (w) => w.rows('SELECT product_id,quantity,reason FROM inventory_movements ORDER BY id').map((r) => [r.product_id, r.quantity, r.reason.split(' (Set ')[0]])
+const datesOf = (w, product) => w.rows('SELECT b.id AS id, s.quantity AS q FROM product_batches b JOIN branch_batch_stock s ON s.batch_id=b.id AND s.branch_id=1 WHERE b.variant_product_id=? ORDER BY b.id', product)
+async function higherAsksWords(w) {
+  const now = qty(w, 130), found_batch_id = datesOf(w, 130)[0].id
+  assert.equal((await send(w, 'blind', [{ productId: 130, countedQuantity: now + 2 }], {})).status, 201)
+  const approve = approvalOf(w)
+  for (const note of [undefined, '   ', '\u200b\u200b']) {
+    const unsaid = await approve({ choices: [{ productId: 130, found_batch_id, ...(note === undefined ? {} : { note }) }] })
+    assert.deepEqual([unsaid.status, unsaid.json.code, unsaid.json.productIds], [409, 'stock_note_required', [130]], JSON.stringify(unsaid.json))
+  }
+  assert.equal(qty(w, 130), now); assert.deepEqual(movements(w), [], 'nothing was written')
+  assert.equal((await approve({ choices: [{ productId: 130, found_batch_id, note: 'Behind the shelf' }] })).status, 200)
+  assert.equal(qty(w, 130), now + 2)
+  assert.deepEqual(movements(w), [[130, 2, `Inventory check approved: counted ${now + 2}. Behind the shelf`]])
+}
+/** A reason of the list is words enough, and it is written down. */
+async function higherTakesAReason(w) {
+  const now = qty(w, 130), found_batch_id = datesOf(w, 130)[0].id
+  assert.equal((await send(w, 'blind', [{ productId: 130, countedQuantity: now + 2 }], {})).status, 201)
+  assert.equal((await approvalOf(w)({ choices: [{ productId: 130, found_batch_id, stock_reason: 'Correction' }] })).status, 200)
+  assert.deepEqual(movements(w), [[130, 2, `Inventory check approved: counted ${now + 2}. Correction`]])
+}
+async function swappedDatesAskWords(w) {
+  const now = qty(w, 131), dates = datesOf(w, 131)
+  assert.equal((await send(w, 'blind', [{ productId: 131, lots: dates.map((d, i) => ({ batchId: d.id, scope: 'lot', counted: d.q + (i ? 1 : -1) })) }], {})).status, 201)
+  const approve = approvalOf(w), unsaid = await approve()
+  assert.deepEqual([unsaid.status, unsaid.json.code], [409, 'stock_note_required'], JSON.stringify(unsaid.json))
+  assert.deepEqual(datesOf(w, 131), dates)
+  let done = await approve({ requestId: 'swap-dates-01', choices: [{ productId: 131, note: 'Shelves mixed' }] })
+  while (done.status === 200 && !done.json.done) done = await approve({ requestId: 'swap-dates-01', choices: [{ productId: 131, note: 'Shelves mixed' }] })
+  assert.equal(done.status, 200, JSON.stringify(done.json))
+  assert.equal(qty(w, 131), now)
+  assert.deepEqual(datesOf(w, 131).map((d) => d.q), dates.map((d, i) => d.q + (i ? 1 : -1)))
+  assert.equal(movements(w).length, 2); assert.ok(movements(w).every(([, , reason]) => reason.endsWith('. Shelves mixed')), JSON.stringify(movements(w)))
+}
+/** The counter's own words are enough, and a line without words never holds back one that has them. */
+async function counterWordsAreEnough(w) {
+  const now = { a: qty(w, 130), b: qty(w, 131) }
+  assert.equal((await send(w, 'emp1', [plain(w, 130, 2, 'Two found')])).status, 201)
+  assert.equal((await approvalOf(w)({ choices: [{ productId: 130, found_batch_id: datesOf(w, 130)[0].id }] })).status, 200)
+  assert.equal(qty(w, 130), now.a + 2)
+  assert.equal((await send(w, 'blind', [{ productId: 131, countedQuantity: now.b + 1 }, { productId: 132, countedQuantity: qty(w, 132) + 1 }], {})).status, 201)
+  const both = await approvalOf(w)({ choices: [{ productId: 131, found_batch_id: datesOf(w, 131)[0].id, note: 'One found' }, { productId: 132, found_batch_id: datesOf(w, 132)[0].id }] })
+  assert.equal(both.status, 200, JSON.stringify(both.json))
+  assert.deepEqual(both.json.refused, [{ productId: 132, code: 'stock_note_required' }])
+  assert.equal(qty(w, 131), now.b + 1)
+}
+
 async function main() {
 
   const failures = []
@@ -84,6 +138,10 @@ async function main() {
   await run('old page, plain writer', () => unmarked(world(undefined, 'off')))
   await run('old page, lot writer', () => unmarked(world()))
   await run('an approver changes a figure with no words and approves it with a reason', () => changedByApprover(withFixStock(world())))
+  await run('a figure above stock is approved only with words', () => higherAsksWords(withFixStock(world())))
+  await run('a reason of the list is words enough for a figure above stock', () => higherTakesAReason(withFixStock(world())))
+  await run('dates that only swapped units are approved only with words', () => swappedDatesAskWords(withFixStock(world())))
+  await run('the counter\'s words are enough; a line without words is refused on its own', () => counterWordsAreEnough(withFixStock(world())))
   await run('plain writer', () => rule(world(undefined, 'off')))
   await run('lot writer, one total', () => rule(world()))
   await run('lot writer, by received date', () => dated(world()))

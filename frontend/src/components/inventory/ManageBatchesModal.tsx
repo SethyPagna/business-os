@@ -15,6 +15,7 @@ import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.js'
 import BranchPick from '../shared/BranchPick.tsx'
 import StockKindNote from './StockKindNote.tsx'
 import { EMPTY_STOCK_KIND_NOTE, stockKindNoteAsks, stockKindNoteRefusal, stockKindNoteWire, stockRuleAsk, withServerAsk, type StockKindNoteValue, type StockRuleAsk } from '../../utils/stockKindNote.ts'
+import { adjustBranchQuantity, scopedSetPreview } from '../../utils/stockReceiptFields.ts'
 import { branchPickIds, useProductBranchChoice } from '../../utils/productBranchChoice.ts'
 import { splitReceivedDates } from '../../utils/receivedDatesView.ts'
 import SupplierPickerField from '../shared/SupplierPickerField.tsx'
@@ -126,6 +127,8 @@ export default function ManageBatchesModal({
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [editingId, setEditingId] = useState<InventoryId | null>(null)
+  /** What a branch holds after a quantity saved here; `product` is the list's row from before it. */
+  const [branchNow, setBranchNow] = useState<Record<string, number>>({})
   const [draft, setDraft] = useState<{ expiryDate: string; receivedAt: string; notes: string; quantity: string; branchId: string; supplierId: number | null; supplierName: string }>({ expiryDate: '', receivedAt: '', notes: '', quantity: '', branchId: '', supplierId: null, supplierName: '' })
   // Reason and Note of a changed quantity: what was given, how often Save found a gap, and what the server asked beyond this page.
   const [change, setChange] = useState<StockKindNoteValue>(EMPTY_STOCK_KIND_NOTE)
@@ -273,6 +276,11 @@ export default function ManageBatchesModal({
           .replace('{from}', String(held))
           .replace('{to}', String(nextQuantity))}`
       : ''
+    // Dates that hold more than the branch bring it with them: both figures are said before saving.
+    const branchStock = branchNow[draft.branchId] ?? (Array.isArray(product.branch_stock) ? adjustBranchQuantity(product.branch_stock, draft.branchId, 0) : null)
+    const preview = quantityChange && branchStock != null ? scopedSetPreview({ scope: 'lot', targetQuantity: nextQuantity, lotQuantity: held, branchQuantity: branchStock,
+      datesQuantity: batches.reduce((sum, entry) => sum + heldAt(entry, draft.branchId), 0) }) : null
+    const overBranch = preview?.otherDates == null ? null : preview
     if (!(await askToConfirm({
       title: tr('save_changes', 'Save Changes'),
       message: tr(
@@ -283,7 +291,12 @@ export default function ManageBatchesModal({
         .replace('{product}', product.name || 'this product')
         .replace('{note}', quantityNote),
       items: quantityChange
-        ? [{ label: quantityBranch ? `${tr('quantity', 'Quantity')} · ${quantityBranch}` : tr('quantity', 'Quantity'), value: `${held} → ${nextQuantity}` }]
+        ? [{ label: quantityBranch ? `${tr('quantity', 'Quantity')} · ${quantityBranch}` : tr('quantity', 'Quantity'), value: `${held} → ${nextQuantity}` },
+          ...(overBranch ? [
+            { label: tr('branch_stock', 'Branch Stock'), value: `${overBranch.beforeBranchQuantity} → ${overBranch.afterBranchQuantity}` },
+            ...(overBranch.otherDates ? [{ label: tr('stock_other_dates_hold', 'Other dates hold {n}').replace('{n}', String(overBranch.otherDates)), value: '' }] : []),
+            { label: tr('stock_dates_over_branch_note', 'The dates held more than the branch. The branch follows its dates.'), value: '' },
+          ] : [])]
         : undefined,
       confirmLabel: tr('save', 'Save'),
       cancelLabel: tr('cancel', 'Cancel'),
@@ -318,6 +331,8 @@ export default function ManageBatchesModal({
         try {
           const qtyRes = await updateBatchBranchQuantity(batch.id, draft.branchId, nextQuantity, held, stockKindNoteWire(change, asks))
           if ((qtyRes as any)?.success === false) throw new Error((qtyRes as any)?.error || tr('update_failed', 'Changes not saved'))
+          const saved = Number((qtyRes as any)?.after?.branchQuantity)
+          if (Number.isFinite(saved)) setBranchNow((prev) => ({ ...prev, [draft.branchId]: saved }))
         } catch (error) {
           // The date's own fields are saved, so the row is read again before the next Save; what was typed stays.
           await load()

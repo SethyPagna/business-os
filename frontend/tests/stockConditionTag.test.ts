@@ -166,7 +166,7 @@ runTest('a set offers a tag only once its preview LOWERS the lot', () => {
   assert.match(fast, /const entryTag = mode === 'set' && !setLowers \? '' : conditionTag/, 'a stale tag is dropped when the Set stops lowering stock')
   assert.match(fast, /^\s+conditionTag: entryTag,\r?$/m, 'and the item is queued without it')
   const worker = readSource('cloudflare/src/lib/stockLotAdjustment.ts')
-  assert.match(worker, /if \(request\.conditionTag && lotDelta >= 0\)/, 'the Worker enforces the same direction rule')
+  assert.match(worker, /const had = exactFigure\(Math\.max\(0, -lotDelta - units\)\)\r?\n\s+if \(request\.conditionTag && !had\)/, 'the Worker enforces the same direction rule, for units the branch really had')
 })
 
 runTest('held units are excluded from sellable stock, structurally', () => {

@@ -4658,10 +4658,11 @@ const APPLIERS: Record<string, UndoApplierDef> = {
   'product.cleanup_removal': {
     permission: 'products', action: 'zero_qty_cleanup',
     run: async (payload, ctx) => {
-      if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
+      if (!ctx.user || !ctx.historyId) throw new UndoConflictError('The signed-in user is required to replay this action.')
       const { replayBulkRemoval } = await import('./productBulkRemoval')
       const { actorId } = await import('./actorSnapshot')
-      const ids = await replayBulkRemoval(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      const { ids, kept } = await replayBulkRemoval(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload, ctx.historyId)
+      if (ctx.effects) ctx.effects.kept = kept
       await bumpChange(ctx, ['products'])
       await announceChange(ctx, 'products', { action: ctx.direction === 'undo' ? 'update' : 'delete', id: ids[0] })
     },
@@ -4669,10 +4670,11 @@ const APPLIERS: Record<string, UndoApplierDef> = {
   'product.replace_removal': {
     permission: 'products', action: 'import_replace_all',
     run: async (payload, ctx) => {
-      if (!ctx.user) throw new UndoConflictError('The signed-in user is required to replay this action.')
+      if (!ctx.user || !ctx.historyId) throw new UndoConflictError('The signed-in user is required to replay this action.')
       const { replayBulkRemoval } = await import('./productBulkRemoval')
       const { actorId } = await import('./actorSnapshot')
-      const ids = await replayBulkRemoval(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload)
+      const { ids, kept } = await replayBulkRemoval(getDb(ctx.env), { id: actorId(ctx.user), name: actorSnapshot(ctx.user) }, ctx.direction, payload, ctx.historyId)
+      if (ctx.effects) ctx.effects.kept = kept
       await bumpChange(ctx, ['products'])
       await announceChange(ctx, 'products', { action: ctx.direction === 'undo' ? 'update' : 'delete', id: ids[0] })
     },

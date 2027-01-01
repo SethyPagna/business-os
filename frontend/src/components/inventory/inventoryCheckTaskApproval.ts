@@ -211,13 +211,14 @@ export function stockSetResultReview(t: Translator, tally: SetTally, moved: read
 /** Products by outcome: set, need a new count, not set, result unknown. One product is one request, so there is no "partly". */
 export type SetTally = { done: number; recount: number; failed: number; unknown: number }
 
-/** What the units of one product are Set with: whether its stock goes down, and the Reason and Note the counter gave (the server's own words for no note are none). */
+/**
+ * What the units of one product are Set with: whether its stock goes down, and the Reason and Note the counter gave (the server's own words for no note are none). Only a lowered
+ * product is Set with a Reason, so for any other one the Reason alone is its note.
+ */
 export function setSays(rows: readonly InventoryCheckStockDifference[]): StockKindNoteValue & { lowers: boolean } {
-  return {
-    lowers: rows.reduce((sum, row) => sum + row.counted - row.stock_now, 0) < -1e-9,
-    reason: rows.find(row => row.stock_reason)?.stock_reason ?? '',
-    note: rows.find(row => row.note && row.note !== DEFAULT_COUNT_NOTE)?.note ?? '',
-  }
+  const lowers = rows.reduce((sum, row) => sum + row.counted - row.stock_now, 0) < -1e-9
+  const reason = rows.find(row => row.stock_reason)?.stock_reason ?? '', note = rows.find(row => row.note && row.note !== DEFAULT_COUNT_NOTE)?.note ?? ''
+  return { lowers, reason, note: note || (lowers ? '' : reason) }
 }
 /** The reason of the Set: what it came from, then the note, within what the writer and its undo accept. */
 export const setReason = (reason: string, note: string): string => note ? `${reason}: ${note}`.slice(0, 500).replace(/[\uD800-\uDBFF]$/, '') : reason

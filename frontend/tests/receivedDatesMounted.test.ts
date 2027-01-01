@@ -39,18 +39,18 @@ const doubles = {
     updateBatchBranchQuantity: async (id: number, branchId: string, quantity: number, expected: number, words: Record<string, unknown>) => {
       calls.push(['set', id, branchId, quantity, expected, words])
       if (refuse) { const error = refuse(); refuse = null; throw error }
-      return { success: true }
+      return { success: true, after: { branchQuantity: 77 } }
     },
   },
 }
 const harness = await createHarness()
 const tr = (_key: string, fallback = '') => fallback
-const mount = (): Promise<MountedSurface> => {
+const mount = (product: Record<string, unknown> = {}): Promise<MountedSurface> => {
   calls.length = 0
   return harness.mount({
     component: 'components/inventory/ManageBatchesModal.tsx',
     props: {
-      product: { id: 7, name: 'Synthetic serum', unit: 'pcs' }, branchSelectOptions: [{ value: '1', label: 'LC Store' }, { value: '2', label: 'Warehouse' }], defaultBranchId: '1',
+      product: { id: 7, name: 'Synthetic serum', unit: 'pcs', ...product }, branchSelectOptions: [{ value: '1', label: 'LC Store' }, { value: '2', label: 'Warehouse' }], defaultBranchId: '1',
       canEditBatches: true, notify() {}, onClose() {}, onChanged() {}, t: (key: string) => key, tr,
     },
     app: { t: (key: string) => key, user: { id: 1, role_code: 'admin', role_permissions: { all: true } }, notify() {} },
@@ -104,6 +104,26 @@ try {
   assert.deepEqual(setCalls(), [['set', 5, '2', 3, 4, { reason: 'One missing', stock_reason: 'Missing' }]], 'one quantity, for the branch that holds the date, with its words')
   await surface.unmount()
   console.log('PASS a lower quantity asks Reason and Note under it and sets the branch holding the date')
+
+  // The dates hold more than the branch: the question names the branch's old and new figure and what the other dates hold. A branch in step with its dates: only the date.
+  const held = dates.reduce((sum, date) => sum + date.branches[0].quantity, 0)
+  for (const [branch, over] of [[1, true], [held, false]] as const) {
+    const window = await mount({ branch_stock: [{ branch_id: 1, quantity: branch }] })
+    const lower = async (from: number, to: number) => {
+      await window.click(window.button(/^edit$/, card(window, 4)))
+      assert.equal(valueOf(quantity(window)), String(from)); await window.type(quantity(window), String(to))
+      await chooseReason(window, 'Missing'); await window.type(noteBox(window), 'Counted'); await pressSave(window)
+    }
+    await lower(2, 1)
+    assert.equal(window.text().includes(`Branch Stock${branch} → ${held - 1}`), over, window.text().slice(-400))
+    assert.equal(window.text().includes(`Other dates hold ${held - 2}`), over); assert.equal(window.text().includes('The branch follows its dates.'), over)
+    await confirm(window)
+    // The branch's own figure from the answer, not the list's row from before: 77 is more than the dates hold.
+    await lower(2, 1)
+    assert.ok(!window.text().includes('The branch follows its dates.'))
+    await window.unmount()
+  }
+  console.log('PASS dates over the branch: both numbers are said before saving')
 
   // Higher: only the note. A reason chosen on the way there does not go along.
   const raised = await mount()

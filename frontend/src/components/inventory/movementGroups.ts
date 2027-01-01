@@ -83,6 +83,8 @@ function canonicalMovementType(type: unknown): string {
 function buildGroupKey(movement: MovementRecord): string {
   const normalizedType = canonicalMovementType(movement.movement_type)
   const referenceId = movement.reference_id ? `ref:${movement.reference_id}` : ''
+  // The two adjustments of one Set (below) are two lines, not one of +10 and -10.
+  if (isStockSetMovement(movement.reference_id)) return `${normalizedType}|${referenceId}|${movement.batch_id ?? ''}`
   if (referenceId) return `${normalizedType}|${referenceId}`
 
   const reason = normalizeText(movement.reason)
@@ -125,7 +127,7 @@ function describeMovementType(type: unknown): string {
 // the app (they're only ever emitted by the same-product multi-row-merge
 // write path) so those two get their own small dedicated keys instead.
 /** A recorded row's type: a Revert reads "Revert" whichever way it moved stock. */
-export function translateMovementRowType(row: { movement_type?: unknown; reference_id?: unknown; reverts_movement_id?: unknown; session_replay?: unknown }, t?: (key: string) => string | undefined): string {
+export function translateMovementRowType(row: { movement_type?: unknown; reference_id?: unknown; reverts_movement_id?: unknown; session_replay?: unknown; batch_id?: unknown; quantity?: unknown; signed_quantity?: unknown; signedQuantity?: unknown }, t?: (key: string) => string | undefined): string {
   if (revertsMovementId(row) != null) return (typeof t === 'function' ? t('revert') : undefined) || 'Revert'
   // REVERT-SET: a stock-in session's History Undo takes its lines back (a
   // 'remove') and its Redo puts them back (an 'add'); the Worker flags those
@@ -146,6 +148,13 @@ export function translateMovementRowType(row: { movement_type?: unknown; referen
   // (up) or a 'remove' (down), so it read "Adjustment" and the owner could not
   // tell which row was the Set. Its forward rows carry `stock-set:` (Worker
   // lib/stockLotAdjustment.ts); its Undo is a Revert and reads so above.
+  // Where the dates held more than the branch, a Set by received date has two rows more: the branch brought up to its dates (it names no date), and the units only
+  // the date held (below zero).
+  if (isStockSetMovement(row.reference_id) && row.movement_type === 'adjustment') {
+    if (row.batch_id === null) return (typeof t === 'function' ? t('movement_type_branch_matched') : undefined) || 'Branch matched to its received dates'
+    // The ledger answers the units without a sign beside signed_quantity; a group has its own sum.
+    if (Number(row.signed_quantity ?? row.signedQuantity ?? row.quantity) < 0) return (typeof t === 'function' ? t('stock_kind_count') : undefined) || 'Count'
+  }
   if (isStockSetMovement(row.reference_id)) return (typeof t === 'function' ? t('movement_type_stock_set') : undefined) || 'Set stock'
   return translateMovementType(row.movement_type, t)
 }
@@ -315,6 +324,7 @@ export function buildMovementGroups(movements: unknown[] = []): MovementGroup[] 
         created_at: normalizeMovementTimestamp(normalizedMovement),
         latest_at: normalizeMovementTimestamp(normalizedMovement),
         reference_id: normalizedMovement.reference_id || null,
+        ...(isStockSetMovement(normalizedMovement.reference_id) ? { batch_id: normalizedMovement.batch_id } : {}),
         reason: normalizeText(normalizedMovement.reason),
         branch_name: normalizeText(normalizedMovement.branch_name),
         user_name: normalizeText(normalizedMovement.user_name),

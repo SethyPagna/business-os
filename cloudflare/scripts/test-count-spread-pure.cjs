@@ -35,6 +35,9 @@ assert.deepEqual(spreadTotal([], 0, 3), { lines: [], uncovered: 0 })
 assert.deepEqual(spreadTotal(dates(0.1, 0.2), 0.3, 0.1), { lines: [line(1, 0.1, 0), line(2, 0.2, 0.1)], uncovered: 0 })
 assert.deepEqual(spreadTotal(dates(0.1, 0.2), 0.3, 0.1 + 0.2), { lines: [], uncovered: 0 })
 assert.deepEqual(spreadTotal(dates(6), 16, 5), { lines: [line(1, 6, 0)], uncovered: 5 })
+// The dates hold 16 and the branch 2: the dates go to the total, and the Set brings the branch with them. The total they hold already: the oldest names itself.
+assert.deepEqual([0, 2, 12, 19].map((total) => spread(total, shelf, 2).lines.reduce((sum, entry) => sum + entry.to - entry.from, 16)), [0, 2, 12, 19])
+assert.deepEqual(spread(16, shelf, 2), { lines: [line(1, 2, 2)], uncovered: 0 })
 const unit = { product_id: 1, counted: 12, stock_now: 16, batch_id: 3, spread: [line(1, 2, 0)] }
 assert.deepEqual(unitsForViewer([unit], true), [unit])
 assert.deepEqual(unitsForViewer([unit], false), [{ product_id: 1, counted: 12, stock_now: 16, batch_id: 3 }], 'no received-date field: no figure per date')

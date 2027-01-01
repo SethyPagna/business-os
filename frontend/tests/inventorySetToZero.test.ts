@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stockAdjustQuantityError, STOCK_ADJUST_QUANTITY_FALLBACKS } from '../src/utils/stockReceiptFields.ts'
-import { lineEntryRefusal } from '../src/utils/stockSessionDraft.ts'
+import { lineEntryRefusal, reviewStockLine, scopedSetPreviewForLot, stockLineAsks } from '../src/utils/stockSessionDraft.ts'
 
 // The checkout is CRLF on disk and LF in the index; the pins are written
 // against LF so they hold in both.
@@ -101,6 +101,21 @@ runTest('the Stock Session posts a set to zero and refuses a blank or negative o
     assert.equal(typeof en[key], 'string', `en.${key}`)
     assert.equal(typeof km[key], 'string', `km.${key}`)
   }
+})
+
+runTest('the Stock Session takes any figure where the received dates hold more than the branch, and its review says both numbers', () => {
+  for (const quantity of ['0', '5', '12']) assert.equal(lineEntryRefusal({
+    mode: 'set', hasProduct: true, branchId: '1', quantity, unitCost: '', supplierName: '', lotChoice: 7,
+    lot: { id: 7, quantity: 12 } as never, canReceive: true, canEditCosts: true, branchQuantity: 2,
+  }), null)
+  assert.equal(scopedSetPreviewForLot('5', { id: 7, quantity: 12 }, 2, [{ quantity: 12 }, { quantity: 3 }])?.afterBranchQuantity, 8)
+  const line = (quantity: number) => ({ key: 'a', mode: 'set', product: { id: 1, branch_stock: [{ branch_id: 1, quantity: 2 }] }, productName: 'A', quantity, freeQuantity: 0, batchChoice: 7, batchLabel: '02/09/2026',
+    expectedLotQuantity: 12, datesQuantity: 15, savedReason: '', reason: '', conditionTag: '' }) as never
+  const review = reviewStockLine(line(5), '1')
+  assert.deepEqual([review.stockBefore, review.stockAfter, review.lotBefore, review.lotAfter, review.otherDates], [2, 8, 12, 5, 3])
+  assert.deepEqual([stockLineAsks(line(5), '1'), stockLineAsks(line(12), '1')], ['reason-note', 'note'], 'what the server asks for')
+  const step = read('../src/components/stock-session/StockSessionReviewStep.tsx')
+  for (const key of ['stock_other_dates_hold', 'stock_dates_over_branch_note']) { assert.ok(step.includes(`tr('${key}', '${en[key]}')`), key); assert.match(String(km[key]), /[ក-៿]/) }
 })
 
 runTest('no retired per-row guard survives on the Inventory page', () => {

@@ -11404,14 +11404,14 @@ app.post('/zero-quantity-delete', async (c) => {
       }
     }
     statements.push({
-      sql: 'UPDATE products SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = @id',
+      sql: 'UPDATE products SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = @id AND is_active = 1',
       params: { id },
-    }, buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'zero_quantity_delete', 'product', String(id), { productName: row.name ?? null }))
+    }, buildAuditStatement(user?.id ?? null, actorSnapshot(user), 'zero_quantity_delete', 'product', String(id), { productName: row.name ?? null }, undefined, { onlyAfterChange: true }))
     deletedIds.push(id)
   }
 
   if (statements.length) {
-    const record = removalHistoryStatement(CLEANUP_REMOVAL_APPLIER, 'Removed products with no stock', { sql: 'SELECT value AS id FROM json_each(@removalIds)', params: { removalIds: JSON.stringify(deletedIds) } },
+    const record = removalHistoryStatement(CLEANUP_REMOVAL_APPLIER, 'Removed products with no stock', { sql: 'SELECT id FROM products WHERE is_active = 1 AND id IN (SELECT value FROM json_each(@removalIds))', params: { removalIds: JSON.stringify(deletedIds) } },
       { id: user?.id ?? null, name: actorSnapshot(user) })
     try { await executeStockTransaction(db, [productStockGuardStatement(deletedIds), record, ...statements], 'retry') } catch (error) {
       const stockError = productStockGuardError(error)
