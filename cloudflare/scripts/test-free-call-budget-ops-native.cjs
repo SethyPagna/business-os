@@ -523,7 +523,7 @@ async function main() {
     assert.equal(impact.status, 200, impact.text.slice(0, 300))
     const replaced = await api('POST', '/api/settings/payment-methods/replace', { from: 'ABA', to: 'Wing', scope: 'linked', currentPassword: ADMIN_PASSWORD, expected_updated_at: impact.json?.settings_updated_at })
     measured['payment-method replace'] = replaced.calls
-    // One call per scan page plus a fixed handful (Free: 3 pages of 5,000 -> at most 15; Paid: 60 pages of 200 -> at most 72).
+    // One call per scan page plus a fixed handful (3 pages of 5,000 -> at most 15).
     const scanPages = Math.ceil(12000 / limits.paymentMethodScanPageSize)
     assert.ok(impact.calls <= scanPages + 12, `impact calls ${impact.calls} for ${scanPages} scan pages`)
     assert.equal(impact.json.live_snapshots.sales, aba)

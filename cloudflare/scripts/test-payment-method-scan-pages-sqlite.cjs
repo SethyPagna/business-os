@@ -1,7 +1,7 @@
 'use strict'
 // Lane P1.2 (S4): payment-method impact preview and linked replace on the Workers Free plan's limit of 50 D1 calls per
 // invocation. The sales scan read 200 rows a page (80 calls for 15.8k sales); it now reads the plan's page of three
-// columns (Free 5,000, Paid 200 = today's), keyset on the unique sales.id, so a page edge can never split a sale.
+// columns (5,000 on both plans), keyset on the unique sales.id, so a page edge can never split a sale.
 //
 // Runs the REAL routes/settings.ts (Hono app) against the full migrated schema in node:sqlite, every D1 call counted
 // and call 51 refused. Pinned: identical impact counts for every page size with the edge on any sale, malformed
@@ -122,7 +122,7 @@ check('B2 malformed allocations that name the method are found wherever the page
   }
 })
 
-check('B3 the scan is one call per page, and the page comes from the plan tier (Free 5,000, Paid 200)', async () => {
+check('B3 the scan is one call per page, and the page comes from the plan tier (5,000 on both)', async () => {
   const w = paymentWorld()
   w.exec(`WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM n WHERE k<12000)
     INSERT INTO sales(id,receipt_number,payment_method,payment_details,search_normalized,updated_at)
@@ -140,15 +140,15 @@ check('B3 the scan is one call per page, and the page comes from the plan tier (
   assert.ok(w.counter.state.calls <= 16, `the linked replace is ${w.counter.state.calls} calls`)
   assert.equal(w.rows("SELECT COUNT(*) n FROM sales WHERE payment_method='Wing'")[0].n, 4000)
   assert.equal(w.rows("SELECT COUNT(*) n FROM sales WHERE payment_method='ABA' OR payment_details LIKE '%\"ABA\"%'")[0].n, 0)
-  // Paid keeps today's page: 60 pages, which only Paid's 1000 calls can carry.
+  // Paid reads the same large page.
   const paid = paymentWorld(); paid.exec(`WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM n WHERE k<12000)
     INSERT INTO sales(id,receipt_number,payment_method,payment_details,search_normalized,updated_at)
     SELECT 200000+k,'B'||k,'Cash',json_array(json_object('method','Cash','amount_usd',1,'amount_khr',0)),'b '||k,'2026-11-01T00:00:00.000Z' FROM n`)
   paid.useTier('paid')
   paid.counter.state.statements.length = 0
-  const refused = await paid.request('/payment-methods/impact?from=ABA&to=Wing')
-  assert.equal(refused.status, 500, 'the Paid page (200) needs 60 calls: it would not fit Free, which is why the page is a plan field')
-  assert.ok(paid.salePages() > 40)
+  const paidPreview = await paid.request('/payment-methods/impact?from=ABA&to=Wing')
+  assert.equal(paidPreview.status, 200, JSON.stringify(paidPreview.body))
+  assert.equal(paid.salePages(), 3)
 })
 
 check('B4 linked replace is identical for a one-page and a many-page scan (same sales, same text, same audit counts)', async () => {

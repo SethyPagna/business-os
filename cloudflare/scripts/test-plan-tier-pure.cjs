@@ -131,7 +131,7 @@ const PAID = {
   stockActionAddConcurrency: 12,
   historicalSalesImportConcurrency: 12,
   bulkDeleteChunkSize: 500,
-  paymentMethodScanPageSize: 200,
+  paymentMethodScanPageSize: 5000,
   maxAssetsPerBackup: 100,
   scheduledBackupEnabled: true,
   scheduledBackupAfterHourLocal: 21,
@@ -416,12 +416,7 @@ check('both tables carry exactly the same field set, with no extras', async () =
 // approver takes it over. Free is the longer one (a Free request applies one line, a slow phone is normal there): Paid 5 min, Free 15 min.
 const FREE_IS_LONGER = ['productListCacheSeconds', 'dashboardStockOverviewCacheSeconds', 'readSwitchMemoSeconds', 'buildSharePollMs', 'buildShareWaitMs', 'buildShareStaleMs', 'inventoryCheckApprovalTakeoverSeconds']
 
-// PAGE SIZES (planTier.ts): a page is one D1 call and calls are what Free rations (50 per invocation), so on these Free is
-// deliberately the LARGER number; Paid keeps its old size so its reads do not change. Their own list, one line apart from the
-// lifetimes above, so a lane that names a new lifetime and a lane that names a new page size never edit the same line.
-const FREE_IS_LONGER_PAGE_SIZES = ['paymentMethodScanPageSize']
 // The bell's section lifetime (routes/notifications.ts): owner 11 Nov, up to 5 minutes. A device re-reads L + 25 s + up to 20 s after an event, so L is 245 on both tiers and the worst case, with the 8 s read limit, stays under 5 minutes (deploy 11, bell catch-up).
-const FREE_IS_LONGER_ALL = [...FREE_IS_LONGER, ...FREE_IS_LONGER_PAGE_SIZES]
 
 // Fields that are deliberately the SAME number on both tiers, named so the exemption cannot grow unnoticed. The Expenses export asks for 500 rows a page and the
 // offset path caps at 500, so a smaller Free page only turned an export of up to 500 rows (a month's: one request today) into two pages that each pay the cursor's
@@ -438,6 +433,8 @@ const SAME_ON_BOTH_TIERS = ['monthRowsRead', 'monthRowsWritten', 'monthNoticePer
 
 // The shopper Telegram sign-in limits (G38 S3): security and pacing rules, not plan sizes. Their own line, so no other lane edits it.
 SAME_ON_BOTH_TIERS.push(...Object.keys(PAID).filter((key) => key.startsWith('portalTelegram')), 'portalMemberSeenIntervalSeconds', 'portalSessionTouchIntervalSeconds')
+// The sales a rename of a payment method reads per call: the rows are the same with any page, only the calls differ.
+SAME_ON_BOTH_TIERS.push('paymentMethodScanPageSize')
 
 // ---- POSITIVE CONTROL -----------------------------------------------------
 //
@@ -454,13 +451,13 @@ check('POSITIVE CONTROL: free actually differs from paid; ceilings are smaller, 
       continue
     }
     if (free[key] === paid[key]) same.push(key)
-    if (typeof paid[key] === 'number' && FREE_IS_LONGER_ALL.includes(key)) {
+    if (typeof paid[key] === 'number' && FREE_IS_LONGER.includes(key)) {
       assert.ok(free[key] > paid[key], `free.${key} (${free[key]}) is a lifetime and must be strictly LONGER than paid.${key} (${paid[key]})`)
     } else if (typeof paid[key] === 'number') {
       assert.ok(free[key] < paid[key], `free.${key} (${free[key]}) must be strictly smaller than paid.${key} (${paid[key]})`)
     }
   }
-  for (const key of FREE_IS_LONGER_ALL) assert.ok(Object.hasOwn(paid, key), `FREE_IS_LONGER names a field that does not exist: ${key}`)
+  for (const key of FREE_IS_LONGER) assert.ok(Object.hasOwn(paid, key), `FREE_IS_LONGER names a field that does not exist: ${key}`)
   for (const key of SAME_ON_BOTH_TIERS) assert.ok(Object.hasOwn(paid, key), `SAME_ON_BOTH_TIERS names a field that does not exist: ${key}`)
   assert.deepEqual(same, [], `these fields are identical on both tiers, so the split does nothing for them: ${same.join(', ')}`)
   // And the control's own control: a deliberately identical pair must be
@@ -485,8 +482,8 @@ check('a free deployment stays inside the platform ceilings it is sized against'
   // times the shop's ~16k, and must still fit.
   assert.ok(Math.ceil(100_000 / free.paymentMethodScanPageSize) + 20 <= free.d1QueriesPerInvocation,
     'a free payment-method rename over 100,000 sales must fit the 50-call ceiling')
-  assert.ok(Math.ceil(16_000 / PLAN_LIMITS_BY_TIER.paid.paymentMethodScanPageSize) + 20 > free.d1QueriesPerInvocation,
-    'control: the PAID page would not fit the Free ceiling (that is why the page is a plan field)')
+  assert.ok(Math.ceil(16_000 / 200) + 20 > free.d1QueriesPerInvocation,
+    'control: the old page of 200 would not fit the Free ceiling')
 })
 
 // 6.0.1048 (owner rule, 3 Nov): a Free-sized number is a field here, never a literal at the call site. The switch/epoch memo was one.
