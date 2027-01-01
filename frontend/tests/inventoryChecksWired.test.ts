@@ -1,5 +1,6 @@
 import { dayChoices, dayChosen, dayOf, openDayFilter } from './inventoryDayFilter.ts'
 import assert from 'node:assert/strict'
+import { scopedWorkDraftKey } from '../src/utils/workDrafts.ts'
 import { createHarness } from './mountedComponentHarness.ts'
 import { APP_NAVIGATION_EVENT } from '../src/app/pathRouting.ts'
 import * as dirtyWork from '../src/utils/dirtyWork.ts'
@@ -60,7 +61,21 @@ const doubles = {
   },
   'api/dataEpoch.ts': { currentDataEpoch: () => epoch },
   'api/productSearchIndex.ts': { searchProductIndex: () => ranked },
+  'api/batchesTransport.ts': { getProductBatches: async () => ({ batches: [] }) },
+  'api/methods.ts': { getProductFilters: async () => ({ brands: [] }), searchProducts: async () => ({ items: [], total: 0 }) },
+  'api/inventoryWriteTransport.ts': {
+    getInventoryReasons: async () => ({}), isDeferredStockInResult: () => false,
+    commitFastStockIn: async (requests: unknown[], onRound: (settled: unknown[]) => void) => {
+      // The server broadcasts what it wrote before its answer is read.
+      for (const id of [12, 13]) sync({ channel: 'inventory', payload: { id, action: 'adjust' } })
+      const results = requests.map(() => ({ ok: true }))
+      onRound(results.map((result, index) => ({ index, result })))
+      return results
+    },
+  },
   'api/productReadTransport.ts': {
+    // A session with items is parked on the device only now: the page refuses to open a second one over it.
+    getProductsByIds: async () => { if (parked) localStorage.setItem(scopedWorkDraftKey('fast_stockin'), parked); return { items: [productRow(12, 'Sequence product', 8)] } },
     peekProductSearch: (query: string) => held.get(query) ?? null,
     primeProductSearch: (query: string, payload: unknown) => { held.set(query, payload) },
     getProductFilters: async () => ({ brands: [], categories: [] }),
@@ -82,6 +97,7 @@ const doubles = {
     readInventoryCheckHistory: async () => ({ items: [], total: 0, page: 1, pageSize: 20 }),
   },
 }
+let parked = ''
 async function mount(permissions: Record<string, boolean> = FIELDS, overlay: Row[] = []) {
   lists.length = 0; overlays.length = 0; held.clear(); authorityCurrent = true; epoch = 'epoch-a'; ranked = null; overlayEntries = new Map(overlay.map(entry => [Number(entry.product_id), entry]))
   open('hub:inventory:products')
@@ -173,6 +189,44 @@ try {
     assert.equal(overlays[1].get('ids'), '12')
     await surface.waitFor(() => hintNode().length === 0, 'the hint clears')
     assert.ok(surface.text().includes('Second product'), 'the other rows stay')
+    await surface.unmount()
+  }
+
+  // ---- an own save from the stock window: its broadcast beats the answer, and the rows still refresh by themselves, never as "changed on another device" ----
+  {
+    listAnswer = query => query.get('ids') ? listBody(query.get('ids')!.split(',').map(id => productRow(Number(id), Number(id) === 12 ? 'Sequence product' : 'Second product', 5))) : listBody([productRow(12, 'Sequence product', 8), productRow(13, 'Second product', 3)])
+    const surface = await mount()
+    const hint = () => surface.findAll(node => node.getAttribute('data-inventory-check-changed-elsewhere') !== null).length
+    const line = (id: number) => ({ key: `k${id}`, requestId: `stockline-00${id}`, product: productRow(id, `Queued ${id}`, 8), productName: `Queued ${id}`, mode: 'set', quantity: 5, freeQuantity: 0, unitCost: '', sellingPrice: '', wholesalePrice: '', freeGoods: false, expiryDate: '', batchChoice: 'none', batchLabel: '', savedReason: 'Counted', reason: 'Counted again', conditionTag: '', createdProduct: false, status: 'queued', detail: '' })
+    localStorage.clear()
+    parked = JSON.stringify({ at: Date.now(), data: { version: 2, sessionId: 7, mode: 'set', step: 'review', brand: '', branchId: '1', receivedDate: '2026-12-30', supplier: { supplierId: null, supplierName: '' }, paymentStatus: 'paid', creditDueDate: '', paidAmount: '',
+      query: '', picked: null, quantity: '', unitCost: '', sellingPrice: '', expiryDate: '', reason: '', savedReason: '', conditionTag: '', batchChoice: 'none', createPayload: null, createRequestId: '', scannedBarcode: '', createdProductIds: [], lines: [line(12), line(13)] } })
+    const openWindow_ = async (on: typeof surface) => {
+      await on.click(on.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Sequence product', 'product button'))
+      await on.click(on.find(node => node.getAttribute('data-check-adjust-stock') !== null, 'Adjust stock'))
+      await on.waitFor(() => on.findAll(node => node.getAttribute('data-stock-session-line') !== null).length === 1, 'the window of the product')
+    }
+    const openWindow = async () => {
+      await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.getAttribute('aria-label') === 'Sequence product', 'product button'))
+      await surface.click(surface.find(node => node.getAttribute('data-check-adjust-stock') !== null, 'Adjust stock'))
+      await surface.waitFor(() => surface.findAll(node => node.tagName === 'BUTTON' && node.textContent === 'Complete Session').length === 1, 'the review of the session')
+    }
+    // First closed without a save: what was heard behind the window is another device's change, and it is said.
+    const armed = parked
+    parked = ''
+    await openWindow_(surface)
+    sync({ channel: 'products', payload: { id: 13, action: 'update' } })
+    await surface.settle()
+    assert.deepEqual([hint(), lists.length], [0, 1], 'behind the window nothing is said and nothing is read')
+    await surface.click(surface.findAll(node => node.tagName === 'BUTTON' && /\bwindow-close\b/.test(node.className)).at(-1)!)
+    await surface.settle()
+    assert.deepEqual([hint(), lists.length], [1, 1])
+    parked = armed
+    await openWindow()
+    await surface.click(surface.find(node => node.tagName === 'BUTTON' && node.textContent === 'Complete Session', 'Complete'))
+    await surface.waitFor(() => lists.length === 2 && overlays.length === 2, 'one read of the saved rows')
+    await surface.settle()
+    assert.deepEqual([lists[1].get('ids'), lists.length, overlays.length, hint()], ['12,13', 2, 2, 0], 'one list and one overlay request, and no line')
     await surface.unmount()
   }
 

@@ -35,6 +35,7 @@ import { salesCellText, salesIdsOf } from './inventoryCheckSalesFigures.ts'
 import { useInventorySalesFigures } from './useInventorySalesFigures.ts'
 import InventoryCheckSalesControls from './InventoryCheckSalesControls.tsx'
 import { isExactBarcodeHit } from '../../utils/scanExactHit.ts'
+import { stockSessionSavedScope } from '../../utils/stockSessionBusy.ts'
 import { foldNativeDigits } from '../../utils/searchMatch.ts'
 import { useSavedStockReasons } from '../../utils/useSavedStockReasons.ts'
 import { useIsCompactViewport } from '../../utils/useViewport.ts'
@@ -432,6 +433,15 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   const mounted = useRef(true)
   const inFlight = useRef(false)
   const ownSets = useRef(new Map<number, number>())
+  // While this tab may be writing stock, the socket's word of its own write can arrive before the write's answer: what is heard is held until it is known which ids were ours.
+  const heldEchoes = useRef<Set<number> | null>(null)
+  const holdEchoes = () => { heldEchoes.current ??= new Set() }
+  // What was not ours is another device's change, and is said now.
+  const releaseEchoes = () => {
+    const heard = [...heldEchoes.current ?? []]
+    heldEchoes.current = null
+    if (heard.length) setChangedIds(previous => [...previous, ...heard.filter(id => !previous.includes(id))])
+  }
   const checkStateRetried = useRef(false)
   const checkedOnRetried = useRef(false)
   const attempts = useRef(new Map<number, Attempt>())
@@ -774,7 +784,8 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       const ownAt = ownSets.current.get(id)
       if (ownAt !== undefined && Date.now() - ownAt < OWN_SET_ECHO_MS) return
       lotsReadSince.current.delete(id)
-      setChangedIds(previous => previous.includes(id) ? previous : [...previous, id])
+      if (heldEchoes.current) heldEchoes.current.add(id)
+      else setChangedIds(previous => previous.includes(id) ? previous : [...previous, id])
     }
     window.addEventListener('sync:update', onSync)
     return () => window.removeEventListener('sync:update', onSync)
@@ -1071,6 +1082,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       if (!confirmed || !current()) return false
       const body = rowSetBody(units, Number(branchId), reason, fixStockRequestId(product.check_session_id, id) ?? createClientRequestId('inventory_set'), stock_reason)
       const send = () => adjustStock(body)
+      holdEchoes()
       let sent: unknown
       try { sent = await send() } catch (cause) { if (!isUnknownResult(cause)) throw cause; sent = await sendSetAgain(send) }
       if (!current() || !wiredRaw.current) return true
@@ -1083,6 +1095,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       setData(previous => wiredResult(next, previous))
       readAgainIfDatesMiss(id, next)
       ownSets.current.set(id, Date.now())
+      heldEchoes.current?.delete(id)
       markSetHere(id)
       const dates = new Map(written.map(line => [line.batchId, line.after.lotQuantity]))
       setDrafts(previous => previous[String(id)] ? { ...previous, [String(id)]: draftAfterSet(previous[String(id)], branchAfter, dates) } : previous)
@@ -1104,7 +1117,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         sayForProduct(product, tr(refusal?.key ?? 'inventory_check_save_failed', refusal?.fallback ?? 'Check not saved. Try again.'))
       }
       return false
-    } finally { inFlight.current = false; if (current()) setBusy(false) }
+    } finally { releaseEchoes(); inFlight.current = false; if (current()) setBusy(false) }
   }
   function markIssueClosed(product: InventoryCheckProduct, quantity: number) {
     if (!current() || !wiredRaw.current) return
@@ -1441,6 +1454,7 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
   function openFixStock(opening: FixStockOpening) {
     if (stockSessionOpen()) return
     setDetail(null)
+    holdEchoes()
     setFixStock(opening)
   }
   async function openAdjustStock(product: InventoryCheckProduct) {
@@ -1454,17 +1468,27 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
       if (!current() || windowOf.current !== id) return
       if (!found) throw new Error('product not read')
       setDetail(null)
+      holdEchoes()
       setAdjusting({ product: found, branchId: branch })
     } catch { if (current()) sayForProduct(product, tr('inventory_check_load_failed', 'Inventory not loaded. Try again.')) }
     finally { adjustAsked.current = false }
   }
-  // After a save from either stock window only that product's row is read again; typed counts stay.
-  function stockSaved(id: number) {
-    if (!wiredRaw.current || !wiredNow || !Number.isSafeInteger(id)) { reloadAll(); return }
-    ownSets.current.set(id, Date.now())
-    lotsReadSince.current.delete(id)
-    markSetHere(id)
-    void refreshChanged([id])
+  // After a save from either stock window only the saved products' rows are read again, in one request; typed counts stay.
+  function stockSaved(windowProduct: number) {
+    const raw = wiredRaw.current
+    if (!raw || !wiredNow) { reloadAll(); return }
+    // The session's draft says which products it saved; none (or the draft already gone): the window's own.
+    const written = stockSessionSavedScope()?.productIds
+    const ids = written?.length ? written : [windowProduct]
+    const shown = new Set(raw.list.items.map(row => Number(row.id)))
+    const saved = ids.filter(id => shown.has(id))
+    for (const id of saved) {
+      ownSets.current.set(id, Date.now())
+      heldEchoes.current?.delete(id)
+      lotsReadSince.current.delete(id)
+      markSetHere(id)
+    }
+    void refreshChanged(saved)
   }
   // ---- Count tasks: the board, issuing, picking up, handing back, closing ----
   const taskRow: InventoryCheckTask | null = taskView ? tasks.board?.items.find(item => item.id === taskId) ?? null : null
@@ -1879,11 +1903,11 @@ function InventoryWorkspace({ boundary, access, selection, onSelect, boardView, 
         {fixStock ? <Suspense fallback={null}><FastStockInModal
           branchOptions={branches.map(branch => ({ value: String(branch.id), label: branch.name }))} defaultBranchId={fixStock.branchId} initialMode="set" lockMode="set" initialHeader={{ branchId: String(fixStock.branchId) }}
           initialLines={[{ mode: 'set', quantity: fixStock.quantity, reason: fixStock.reason, ...fixStock.requestId ? { requestId: fixStock.requestId } : {}, product: fixStockCandidate(fixStock, branches.find(branch => branch.id === fixStock.branchId)?.name ?? null) }]}
-          tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setFixStock(null)} onDone={() => stockSaved(Number(fixStock.product.id))} /></Suspense> : null}
+          tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => { setFixStock(null); releaseEchoes() }} onDone={() => stockSaved(Number(fixStock.product.id))} /></Suspense> : null}
         {adjusting ? <Suspense fallback={null}><FastStockInModal
           branchOptions={branches.map(branch => ({ value: String(branch.id), label: branch.name }))} defaultBranchId={adjusting.branchId} initialMode="set" initialHeader={adjusting.branchId ? { branchId: String(adjusting.branchId) } : undefined}
           initialProduct={adjusting.product} oneProduct exchangeRate={exchangeRate}
-          tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => setAdjusting(null)} onDone={() => stockSaved(Number(adjusting.product.id))} /></Suspense> : null}
+          tr={(key: string, fallback?: string) => tr(key, fallback ?? key)} notify={notify} onClose={() => { setAdjusting(null); releaseEchoes() }} onDone={() => stockSaved(Number(adjusting.product.id))} /></Suspense> : null}
         {sheetTask ? <InventoryCheckTaskDetailsSheet key={sheetTask.id} task={sheetTask} t={t} compact={compact} busy={tasks.busy || controlsLocked} inTask={taskView && sheetTask.id === taskId}
           canWork={access.canWorkTasks} canIssue={tasks.board?.capabilities.issue === true} seeStock={access.fields.stock} onClose={() => { countOpenDone(); setDetailsId('') }}
           onOpen={() => { leaveSheet(); onSelect({ branchId: String(sheetTask.branch_id), sessionId: '', taskId: sheetTask.id }) }} onApprove={task => { leaveSheet(); void approveTask(task) }}

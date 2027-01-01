@@ -707,7 +707,8 @@ try {
     adjustAnswer = () => { throw Object.assign(new Error('branch'), { status: 409, code: 'branch_redirect_required' }) }
     await pressSet(surface)
     assert.ok(alerts('disabled branch'), 'G7: a disabled branch has its own sentence')
-    adjustAnswer = () => ({ productId: 12, branchId: 1, after: { branchQuantity: 7 }, lines: [{ batchId: 7, after: { lotQuantity: 4, branchQuantity: 7 } }] })
+    // The server's broadcast of this very Set can arrive before its answer does.
+    adjustAnswer = () => { sync({ channel: 'products', payload: { id: 12, action: 'update' } }); return { productId: 12, branchId: 1, after: { branchQuantity: 7 }, lines: [{ batchId: 7, after: { lotQuantity: 4, branchQuantity: 7 } }] } }
     await pressSet(surface)
     sync({ channel: 'products', payload: { id: 12, action: 'update' } })
     await new Promise(resolve => setTimeout(resolve, 20))
