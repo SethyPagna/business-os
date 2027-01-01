@@ -104,7 +104,7 @@ export default function TelegramSignInPanel() {
       ) : null}
       {trial && !on ? (
         <div className="space-y-2">
-          <a href={trial.link} target="_blank" rel="noopener noreferrer" className="btn-primary flex min-h-11 items-center justify-center">{t('tg_signin_try_open')}</a>
+          <a href={trial.link} target="_blank" rel="noopener noreferrer" className="btn-primary mx-auto flex min-h-11 w-full items-center justify-center sm:w-fit sm:px-8">{t('tg_signin_try_open')}</a>
           <PhoneCode link={trial.link} caption={t('tg_signin_try_scan')} />
         </div>
       ) : null}
