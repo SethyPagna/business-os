@@ -7098,7 +7098,7 @@ app.get('/customer-report', async (c) => {
     db.prepare(`
       SELECT s.id, s.receipt_number, s.created_at, s.branch_name, ${saleStatusExpr('s.')} AS status,
              COALESCE(s.total_usd, 0) AS total_usd,
-             s.sale_status, s.status_before_return, s.return_state, s.delivery_pending, s.amount_paid_usd, s.amount_paid_khr, s.exchange_rate, s.money_precision_version,
+             s.sale_status, s.status_before_return, s.return_state, s.return_review_state, s.delivery_pending, s.amount_paid_usd, s.amount_paid_khr, s.exchange_rate, s.money_precision_version,
              s.calculated_total_usd, s.legacy_receipt_number, substr(s.client_request_id, 1, 13) AS client_request_id,
              CASE WHEN s.return_state IS NOT NULL OR s.sale_status IN ('partial_return', 'returned') THEN (SELECT COALESCE(SUM(${returnDebtLoweredSql('r')}), 0) FROM returns r
                WHERE r.sale_id = s.id AND COALESCE(r.status, 'completed') <> 'cancelled' AND COALESCE(r.return_scope, 'customer') = 'customer') ELSE 0 END AS return_owed_reduction_usd

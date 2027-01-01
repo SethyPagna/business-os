@@ -1938,12 +1938,12 @@ export default function Sales({ embedded = false }: { embedded?: boolean }) {
       setSales(salesRef.current)
       setDetailSale(mark)
       setSelectedSale(mark)
-      notify(translateOr('record_kind_return_confirmed', 'Return confirmed', 'បានបញ្ជាក់ការប្រគល់'), 'success')
+      notify(translateOr('record_kind_return_confirmed', 'Return confirmed', 'បានបញ្ជាក់ការប្រគល់មកវិញ'), 'success')
     } catch (error) {
       // The return was taken back by someone else since the list was read: there is nothing to try again.
       const gone = (error as { code?: unknown } | null)?.code === 'no_return_to_confirm'
       notify(gone ? translateOr('no_return_to_confirm', 'There is nothing left to confirm.', 'គ្មានអ្វីត្រូវបញ្ជាក់ទៀតទេ។')
-        : translateOr('return_not_confirmed', 'Return not confirmed. Try again.', 'ការប្រគល់មិនទាន់បានបញ្ជាក់ទេ។ សូមព្យាយាមម្តងទៀត។'), 'error')
+        : translateOr('return_not_confirmed', 'Return not confirmed. Try again.', 'ការប្រគល់មកវិញមិនទាន់បានបញ្ជាក់ទេ។ សូមព្យាយាមម្តងទៀត។'), 'error')
       if (gone) void loadSales(true)
     }
   }
@@ -3188,7 +3188,7 @@ ${buildEquation(profitExclDelivery ? { key: 'rpt_profit_excl_delivery', fallback
               id: 'matching',
               label: translateOr('export_all_matching', 'All matching'),
               detail: [
-                wholeExport.filters.status ? String(wholeExport.filters.status).split(',').map((status) => getStatusLabel(status, t)).join(', ') : '',
+                wholeExport.filters.status ? String(wholeExport.filters.status).split(',').map((status) => status === RETURN_TO_CONFIRM ? translateOr('returned_to_confirm', 'Returned, to confirm', 'បានប្រគល់ ត្រូវបញ្ជាក់') : getStatusLabel(status, t)).join(', ') : '',
                 exportRangeText({ startDate: '', endDate: '', ...wholeExport.range }),
                 wholeExport.filters.userId ? String(wholeExport.filters.userId).split(',').map((id) => {
                   const picked = userOptions.find((option) => String(option?.id) === id)

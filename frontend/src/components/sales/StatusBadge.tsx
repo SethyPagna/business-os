@@ -94,11 +94,11 @@ export function StillOwed({ sale, t, fmtUSD }: { sale: SaleOwedRow; t: (key: str
 
 export type SaleMarksRow = SaleOwedRow & { return_review_state?: unknown; no_open_shift?: unknown }
 
-/** Beside every StatusBadge of a sale: a return that lowered the debt and by how much, a full return still to be confirmed, a sale saved without an open shift. */
+/** Beside every StatusBadge of a sale: a return that lowered the debt and by how much, a full return still to be confirmed, a sale saved without an open shift (the sales list sends that one). */
 export function SaleMarks({ sale, t, fmtUSD }: { sale: SaleMarksRow; t: (key: string) => string | undefined; fmtUSD: (value: number) => string }) {
   const lowered = debtLoweredByReturnUsd(sale)
   const marks = [
-    ...(lowered > 0 ? [['debt', STATUS_COLORS.returned, (t('return_debt_lowered') || '{status}, debt lowered by {amount}.')
+    ...(lowered > 0 ? [['debt', `min-w-[8.5rem] ${STATUS_COLORS.returned}`, (t('return_debt_lowered') || '{status}, debt lowered by {amount}.')
       .replace('{status}', () => getStatusBadgeLabel(saleStatusDisplay(sale).returnTag, (key) => t(key) || key)).replace('{amount}', () => fmtUSD(lowered))]] : []),
     ...(returnWaitsForConfirmation(sale) ? [['confirm', 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200', t('return_to_confirm') || 'To confirm']] : []),
     ...(sale.no_open_shift === true ? [['shift', 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200', t('no_open_shift') || 'No shift']] : []),

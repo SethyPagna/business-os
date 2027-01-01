@@ -123,7 +123,7 @@ async function main() {
     const marks = [(await listed(half.id)).no_open_shift, (await listed(withShift.id)).no_open_shift, (await listed(half.id, { cookie: seller })).no_open_shift]
     r.check(`marked when no shift was open, not marked with one, and an employee sees the same -- ${JSON.stringify(marks)}`, () => assert.deepEqual(marks, [true, false, true]))
     const trips = [statements('sale without shift'), statements('sale with shift')]
-    r.check(`the mark costs no database trip: the same number with and without a shift -- ${JSON.stringify(trips)}`, () => { assert.ok(trips[0] > 0); assert.equal(trips[0], trips[1]) })
+    r.check(`the mark costs no database trip: the same number with and without a shift, and no more than before it existed -- ${JSON.stringify(trips)}`, () => { assert.equal(trips[0], trips[1]); assert.ok(trips[0] > 0 && trips[0] <= 34) })
   } finally {
     await h.mf.dispose()
   }

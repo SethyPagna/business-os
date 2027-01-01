@@ -77,7 +77,7 @@ async function main() {
       assert.equal(redo.status, 200, JSON.stringify(redo.body).slice(0, 200))
       assert.deepEqual([afterRedo.return_state, afterRedo.return_review_state], ['partial', null])
     })
-    // A confirmed review (slice S4 writes it) is history: leaving full keeps it, and an Undo gives it back unchanged.
+    // A confirmed review ends when the sale is no longer fully returned: what comes back later, an Undo included, is looked at again.
     const restoreSecond = await bulk('rt-restore-r2', [secondId], 'cancelled', 'completed', 'restore the second return (full again)')
     const afterRestoreSecond = await state(paidId)
     await h.db.prepare("UPDATE sales SET return_review_state='confirmed' WHERE id=?").bind(paidId).run()
@@ -85,11 +85,11 @@ async function main() {
     const afterCancelConfirmed = await state(paidId)
     const undoConfirmed = await H.historyStep(h, Number(cancelConfirmed.body.actionHistoryId), 'undo', 0, 'undo that cancel')
     const afterUndoConfirmed = await state(paidId)
-    r.check(`a restore back to full raises pending again; a CONFIRMED review survives leaving full and its Undo (${restoreSecond.status} ${JSON.stringify(afterRestoreSecond)} / ${cancelConfirmed.status} ${JSON.stringify(afterCancelConfirmed)} / ${undoConfirmed.status} ${JSON.stringify(afterUndoConfirmed)})`, () => {
+    r.check(`a restore back to full raises pending again; a CONFIRMED review ends with leaving full, and its Undo asks again (${restoreSecond.status} ${JSON.stringify(afterRestoreSecond)} / ${cancelConfirmed.status} ${JSON.stringify(afterCancelConfirmed)} / ${undoConfirmed.status} ${JSON.stringify(afterUndoConfirmed)})`, () => {
       for (const result of [restoreSecond, cancelConfirmed, undoConfirmed]) assert.equal(result.status, 200, JSON.stringify(result.body).slice(0, 200))
       assert.deepEqual([afterRestoreSecond.return_state, afterRestoreSecond.return_review_state], ['full', 'pending'])
-      assert.deepEqual([afterCancelConfirmed.return_state, afterCancelConfirmed.return_review_state], ['partial', 'confirmed'])
-      assert.deepEqual([afterUndoConfirmed.return_state, afterUndoConfirmed.return_review_state], ['full', 'confirmed'])
+      assert.deepEqual([afterCancelConfirmed.return_state, afterCancelConfirmed.return_review_state], ['partial', null])
+      assert.deepEqual([afterUndoConfirmed.return_state, afterUndoConfirmed.return_review_state], ['full', 'pending'])
     })
     const cancelAll = await bulk('rt-cancel-all', [firstId, secondId], 'completed', 'cancelled', 'cancel both returns')
     const afterNone = await state(paidId)

@@ -1450,7 +1450,7 @@ export default function SaleDetailModal({
     && (newStatus === 'completed' || newStatus === 'awaiting_delivery')
     && !settlementRowsEqual(settlementRows, settlementBaselineRef.current)
   const [confirmingReturn, setConfirmingReturn] = useState(false)
-  const saleWriteBusy = statusSaving || addSaving || amendSaving || lineRecoveryBusy || driverSaving
+  const saleWriteBusy = confirmingReturn || statusSaving || addSaving || amendSaving || lineRecoveryBusy || driverSaving
   useVisualViewportInset()
   // Under a product sheet the whole window waits; while a changed line has no answer yet, or the sale was changed elsewhere, everything but the way out of it does.
   const overlayRef = useRef<HTMLDivElement | null>(null)
@@ -2012,7 +2012,7 @@ export default function SaleDetailModal({
             </div>
             <SaleMarks sale={sale} t={t} fmtUSD={fmtUSD} />
             {onConfirmReturn && returnWaitsForConfirmation(sale) ? (
-              <button type="button" disabled={saleWriteBusy || confirmingReturn} className="btn-secondary mt-2 px-3 py-1.5 text-sm" onClick={() => { setConfirmingReturn(true); void onConfirmReturn(sale).finally(() => setConfirmingReturn(false)) }}>
+              <button type="button" disabled={saleWriteBusy || typedWork || paymentEntryOpen} className="btn-secondary mt-2 px-3 py-1.5 text-sm" onClick={() => { setConfirmingReturn(true); void onConfirmReturn(sale).finally(() => setConfirmingReturn(false)) }}>
                 {t('confirm_return') || 'Confirm Return'}
               </button>
             ) : null}
