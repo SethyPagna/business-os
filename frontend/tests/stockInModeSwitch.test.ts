@@ -165,7 +165,7 @@ runTest('the write honours the mode through the one adjust kernel; add keeps its
   assert.equal(refusalFor({ mode: 'add', supplierName: '' })?.gate, 'supplier_required')
   assert.equal(refusalFor({ mode: 'remove', supplierName: '', unitCost: '' }), null)
   assert.equal(refusalFor({ mode: 'set', supplierName: '', unitCost: '', quantity: '3', lotChoice: 4 }), null)
-  assert.equal(refusalFor({ mode: 'add', canEditCosts: false })?.key, 'product_cost_edit_required', 'hidden receipt inputs refuse an add, never a correction')
+  assert.equal(refusalFor({ mode: 'add', canEditCosts: false })?.key, 'stock_date_required', 'without the cost right an Add takes a date that exists, never a new receipt')
   // only a session with an Add is a receipt: only then is there a Payment step (credit + due date)
   assert.deepEqual(sessionSteps('add', []), ['items', 'payment', 'review'])
   assert.deepEqual(sessionSteps('remove', [{ mode: 'remove' }]), ['items', 'review'])
@@ -206,7 +206,7 @@ runTest('the Add button states the receipt gate reason before the click, from th
   assert.match(draftSource, /const gate = stockReceiptGateCode\(qty === 0/)
   assert.match(modalSource, /let refusal: LineEntryRefusal \| null = lineEntryRefusal\(\{/)
   assert.match(modalSource, /refusal\.gate\s*\? tr\(STOCK_RECEIPT_GATE_KEYS\[refusal\.gate\], STOCK_RECEIPT_GATE_FALLBACKS\[refusal\.gate\]\)/)
-  assert.match(modalSource, /refusal=\{refusal \? refusalMessage : kindRefusal \? tr\(kindRefusal, kindRefusal\) : null\}/)
+  assert.match(modalSource, /refusal=\{refusal \? refusalMessage : noteRefusal \? tr\(noteRefusal, noteRefusal\) : null\}/)
   assert.match(lineEntrySource, /aria-disabled=\{refusal \? true : undefined\}\s+title=\{refusal \|\| undefined\}/)
 })
 

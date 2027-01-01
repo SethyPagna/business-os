@@ -60,7 +60,7 @@ runTest('no hard-coded rate or currency symbol is left for the form or the line 
   assert.doesNotMatch(modal, /usdSymbol="|khrSymbol="/, 'no literal symbol props')
   // The Stock Session rewrite (UI-STOCK-2) prints its totals in the footer and
   // hands the symbol to every part that prints money.
-  assert.match(modal, /const footerTotal = canViewCosts && received\.some\(\(line\) => line\.mode === 'add'\) \? `\$\{usdSymbol\}\$\{itemsTotal\.toFixed\(2\)\}` : null/, 'the session total uses the Settings symbol')
+  assert.match(modal, /const footerTotal = canViewCosts && received\.some\(\(line\) => line\.mode === 'add' && !line\.quantityOnly\) \? `\$\{usdSymbol\}\$\{itemsTotal\.toFixed\(2\)\}` : null/, 'the session total uses the Settings symbol')
   assert.equal((modal.match(/usdSymbol=\{usdSymbol\}/g) || []).length, 4, 'Items, Payment, Review and the product form get the Settings symbol')
   for (const part of ['StockSessionItems', 'StockSessionPaymentStep', 'StockSessionReviewStep']) {
     const source = read(`../src/components/stock-session/${part}.tsx`)

@@ -138,6 +138,8 @@ async function settledBetweenGroups() {
     hono: { Hono }, './inventory': { runAdjustAction: kernel }, './batches': { runReceiveBatchAction: kernel },
     '../lib/permissions': { hasPermission: () => true, isActionBlocked: () => false },
     '../lib/planTier': { getPlanLimits: () => ({ stockInLinesPerRequest: 24, stockInLinesPerRequestByCalls: 24 }) },
+    '../lib/cache': { oneBump: (env, run) => run() },
+    '../durable-objects/broadcastHub': { broadcast: async () => {} },
   }
   const mod = { exports: {} }
   const text = sources[ROUTE] ?? fs.readFileSync(path.join(ROOT, 'src', ROUTE), 'utf8')
@@ -243,7 +245,12 @@ async function freePlan() {
     const now = await freeSession({}, count)
     assert.ok(now.results.every((r) => r.ok), JSON.stringify(now.results.filter((r) => !r.ok)))
     assert.deepEqual(now.results, old.results)
-    for (const table of Object.keys(old.tables)) assert.deepEqual(now.tables[table], old.tables[table], `free: table ${table}`)
+    for (const table of Object.keys(old.tables)) if (table !== 'quota_usage') assert.deepEqual(now.tables[table], old.tables[table], `free: table ${table}`)
+    // A group of two raises the products version once: one KV write is counted where there were two.
+    const kvWrites = (rows) => rows.map((row) => JSON.parse(row)).filter((row) => row.resource === 'kv_write').reduce((sum, row) => sum + row.used, 0)
+    const rest = (rows) => rows.filter((row) => JSON.parse(row).resource !== 'kv_write')
+    assert.deepEqual(rest(now.tables.quota_usage), rest(old.tables.quota_usage))
+    assert.deepEqual([kvWrites(old.tables.quota_usage), kvWrites(now.tables.quota_usage)], [count, count / 2], 'KV writes counted')
     assert.equal(now.requests.length, old.requests.length, 'as many requests as before')
     assert.equal(now.requests.length, count / 2, 'two lines a request')
     assert.ok(Math.max(...now.requests) <= 50, `a Free request made ${Math.max(...now.requests)} trips`)

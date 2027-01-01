@@ -8398,6 +8398,8 @@
   "stock_reason_no_loss": "No loss",
   "stock_reason_not_set": "Not set",
   "stock_reason_admin_only": "Only an administrator can change this reason.",
+  "stock_add_no_date": "No received date here, so a person who can edit costs must enter it.",
+  "stock_changed_since_entry": "Stock changed from {from} to {to} after you entered this: confirm the line or remove it.",
   "stock_date_required": "Choose the received date.",
   "stock_dates_load_failed": "Received dates not loaded",
   "stock_new_date_not_allowed": "Only a person who may add stock with cost can add a new received date.",
@@ -9047,7 +9049,7 @@
   "perm_short_approve_counts": "Approve counts",
   "perm_hint_approve_counts": "Checks submitted counts and tasks. Setting stock also needs Adjust.",
   "inventory_check_error_self_approval": "You submitted this count, so another approver must approve it.",
-  "inventoryCheckCountPending": "Set is blocked while a count of this product is waiting for approval. Approve or reject that count first.",
+  "inventoryCheckCountPending": "This is blocked while a count of this product is waiting for approval. Approve or reject that count first.",
   "inventory_check_status_draft_ok": "Matches stock · not submitted yet",
   "inventory_check_status_draft_issue": "Differs from stock · not submitted yet",
   "inventory_check_status_draft_empty": "Enter the count · not submitted yet",

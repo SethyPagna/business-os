@@ -25,7 +25,7 @@ const js = ts.transpileModule(`${float.slice(start, end)}\nreturn reviewSummary`
 type Line = { mode: 'add' | 'remove' | 'set' }
 function summaryFor(input: { lines: Line[]; paymentStatus: 'paid' | 'credit'; creditDueDate: string; paidAmount?: string; seesSupplier?: boolean }): string[] {
   const bindings = {
-    mode: input.lines[0].mode, user: null, canViewSupplier: () => input.seesSupplier ?? true,
+    mode: input.lines[0].mode, quantityOnly: false, user: null, canViewSupplier: () => input.seesSupplier ?? true,
     branchOptions: [{ value: '1', label: 'Store' }], branchId: '1', supplier: { supplierName: 'Supplier A' },
     received: input.lines, paidAmount: input.paidAmount ?? '', itemsTotal: 12.5, canViewCosts: true, usdSymbol: '$',
     paymentStatus: input.paymentStatus, creditDueDate: input.creditDueDate, receivedDate: '2026-09-30',
