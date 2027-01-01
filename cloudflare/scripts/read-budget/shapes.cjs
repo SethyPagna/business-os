@@ -95,6 +95,9 @@ function getEntries(ctx) {
     ['products/bulk-delete-jobs/:id', '/api/products/bulk-delete-jobs/1'], ['products/merge-duplicates/preview', '/api/products/merge-duplicates/preview'],
     ['products/possible-duplicates (Conflicts)', '/api/products/possible-duplicates'],
     ['products/possible-duplicates of the rows of a list', `/api/products/possible-duplicates?ids=${Array.from({ length: 50 }, (_, i) => 1000 + i).join(',')}`],
+    // What the Conflicts tab asks: it groups the names of its own search list.
+    ['products/possible-duplicates, the keep separate rulings', '/api/products/possible-duplicates?rulings=1'],
+    ['products/possible-duplicates, the figures of 300 members', `/api/products/possible-duplicates?members=${Array.from({ length: 300 }, (_, i) => 1000 + i).join(',')}`],
     // The "Keep both" rulings every product list reads to decide which unmerged twins keep the Duplicate tag: one covering-index SELECT over product_duplicate_dismissals per cache miss.
     ['products/duplicate-dismissals (twin tag rulings)', '/api/products/duplicate-dismissals'],
     ['products/data-gaps/counts (Conflicts badges)', '/api/products/data-gaps/counts'],
