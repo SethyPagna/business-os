@@ -3,40 +3,22 @@
 // (harness/exact-world.cjs). The list of addresses is read from the running app (app.routes), never typed here. Synthetic data only.
 // Each request runs inside a savepoint that is taken back, so one answer cannot hide the next (a sign-out does not sign the rest out).
 const assert = require('node:assert/strict')
-const fs = require('node:fs')
 const path = require('node:path')
 const { createExactShop } = require('./harness/exact-shop.cjs')
 const { createExactWorld } = require('./harness/exact-world.cjs')
+const { LIST, routesOf, allRoutes, missingRoutes } = require('./harness/exact-routes.cjs')
 
 const root = path.resolve(__dirname, '..')
 const SAVING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const PAGE = '<!doctype html><html></html>'
 
 // ---------------------------------------------------------------- the app's own route table
-// index.ts does not export the app. Its last mount returns it, so one added line of the bundle text keeps its route table where the test can read it.
-const LAST_MOUNT = '.route("/api/sync", createSyncRoute());'
-const ROUTES_EDIT = [LAST_MOUNT, '.route("/api/sync", createSyncRoute()).routes.forEach((route, index, all) => { globalThis.__exactRoutes = all; });']
-
-function listRoutes() {
-  const all = globalThis.__exactRoutes
-  const handlers = all.filter((route) => route.method !== 'ALL')
-  const unique = new Map()
+/** Every address once, without the middleware, and what the source registers beside it. */
+async function listRoutes(world) {
+  const list = await routesOf(world), all = allRoutes(list), handlers = all.filter((route) => route.method !== 'ALL'), unique = new Map()
   // HEAD is answered by the GET handler without its body, so GET asks it.
   for (const route of handlers) if (route.method !== 'HEAD') unique.set(`${route.method} ${route.path}`, { method: route.method, path: route.path })
-  return { all, handlers, routes: [...unique.values()] }
-}
-
-function savingRegistrationsInSource() {
-  let count = 0
-  const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const file = path.join(dir, entry.name)
-      if (entry.isDirectory()) walk(file)
-      else if (file.endsWith('.ts')) count += (fs.readFileSync(file, 'utf8').match(/^\s*(?:app|route|router)\.(?:post|put|patch|delete)\(/gm) || []).length
-    }
-  }
-  walk(path.join(root, 'src'))
-  return count
+  return { all, handlers, routes: [...unique.values()], ...missingRoutes(root, list) }
 }
 
 // ---------------------------------------------------------------- marker values: none of these may appear in an answer to someone without the right
@@ -384,20 +366,21 @@ async function refusedSocket(world) {
   assert.equal(reached, 0, 'the hub is not reached without a sign-in')
 }
 
-// The control: the same signed-out check on a Worker whose one route has had its sign-in check taken out.
+// The control: the same signed-out check on a Worker whose one route has had its sign-in check taken out, and which never loads the notes.
 async function control() {
-  const world = await createExactWorld({ bindings: BINDINGS, sourceEdits: { bundle: [ROUTES_EDIT, ['.get("/current", requireAuth, ', '.get("/current", ']] } })
+  const world = await createExactWorld({ bindings: BINDINGS, sourceEdits: { bundle: [LIST, ['.get("/current", requireAuth, ', '.get("/current", '], [/late\d*\("\/api\/notes", .*\);/, '']] } })
   await world.run(async () => {
-    const routes = listRoutes().routes.filter((route) => route.path.startsWith('/api/organizations/'))
+    const list = await listRoutes(world), routes = list.routes.filter((route) => route.path.startsWith('/api/organizations/'))
+    assert.ok(list.missing.length > 1 && list.missing.every((line) => line.startsWith('routes/notes.ts: ')), `a file that is never loaded is reported, and only it:\n${list.missing.join('\n')}`)
     const { failures } = await signedOutPass(world, routes)
     assert.ok(failures.length > 0 && failures.every((line) => line.startsWith('GET /api/organizations/current: signed out answered 200')), `the planted fault is reported, and only it:\n${failures.join('\n')}`)
-    console.log(`PASS control: with one sign-in check removed, ${routes.length} addresses asked and exactly GET /api/organizations/current is reported`)
+    console.log(`PASS control: with one sign-in check removed, ${routes.length} addresses asked and exactly GET /api/organizations/current is reported; a file that is never loaded is named`)
   })
   world.dispose()
 }
 
 async function main() {
-  const shop = await createExactShop({ sourceEdits: { bundle: [ROUTES_EDIT] },bindings: BINDINGS, accounts: { lookonly: { permissions: lookOnlyPermissions() } } })
+  const shop = await createExactShop({ sourceEdits: { bundle: [LIST] }, bindings: BINDINGS, accounts: { lookonly: { permissions: lookOnlyPermissions() } } })
   const { world } = shop
   seedMarkers(world)
   const sale = await shop.sell({ items: [{ product: 101, quantity: 1 }, { product: 102, quantity: 1 }], payment: [{ method: 'Cash', amount_usd: 17.25 }] })
@@ -413,18 +396,16 @@ async function main() {
     const env = world.live().env
     await env.ASSETS.put('backups/zz-backup.json', MARK.backupBody)
     await env.ASSETS.put('private/portal-submissions/zz.png', MARK.screenshot)
-    await world.send('GET', '/api/runtime/version', undefined, { as: null })
 
-    const { all, handlers, routes } = listRoutes()
+    const { all, handlers, routes, missing, registered, late } = await listRoutes(world)
+    assert.deepEqual(missing, [], 'every address the source registers is in the list')
     const keys = new Set(routes.map((route) => `${route.method} ${route.path}`))
     for (const named of ['POST /api/sales', 'POST /api/returns/bulk', 'GET /api/users', 'POST /api/users', 'POST /api/backups', 'POST /api/settings', 'GET /health', 'GET /ws', 'GET /uploads/*', 'GET /robots.txt']) {
       assert.ok(keys.has(named), `the list of addresses holds ${named}`)
     }
-    const savingRaw = handlers.filter((route) => SAVING.has(route.method)).length
-    const savingSource = savingRegistrationsInSource()
-    assert.ok(savingSource > 200 && savingRaw >= savingSource, `the app holds ${savingRaw} saving handlers, the source registers ${savingSource}`)
+    assert.ok(registered > 450, `the source registers ${registered} addresses`)
     const saving = routes.filter((route) => SAVING.has(route.method)).length
-    console.log(`PASS list: ${routes.length} addresses (${saving} saving), ${all.length - handlers.length} middleware entries skipped; ${savingRaw} saving handlers against ${savingSource} registrations in the source`)
+    console.log(`PASS list: ${routes.length} addresses (${saving} saving), ${all.length - handlers.length} middleware entries skipped; all ${registered} registrations of the source are in it, ${late} files loaded for it`)
     const stale = [...Object.keys(PUBLIC), ...Object.keys(ANY_SIGNED_IN), ...Object.keys(LOOK_ONLY_WRITES)].filter((key) => !keys.has(key))
     assert.deepEqual(stale, [], 'every named entry is an address of the app')
 

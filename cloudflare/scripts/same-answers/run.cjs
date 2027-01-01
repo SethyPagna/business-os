@@ -35,7 +35,6 @@ function checkoutOf(name, into) {
 async function askBoth({ old, now, database, questions, folder, edits, spoil, again = true }) {
   const routes = {}
   const open = async (checkout, name, sourceEdits) => {
-    globalThis.__sameAnswers = { routes: [] }
     const file = path.join(folder, `${name}.sqlite`)
     fs.copyFileSync(database.file, file)
     const world = await createExactWorld({ checkout, database: { ...database, file }, sourceEdits: { bundle: [LIST, ...sourceEdits] } })
