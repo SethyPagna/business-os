@@ -2674,7 +2674,7 @@ ${inventoryFeesFormulaText}`,
             branchOptions={branchSelectOptions}
             defaultBranchId={branchFilter !== 'all' ? branchFilter : null}
             initialProduct={fastStockInProduct}
-            initialMode="add"
+            initialMode="set"
             tr={tr}
             notify={notify}
             exchangeRate={exchangeRate}
