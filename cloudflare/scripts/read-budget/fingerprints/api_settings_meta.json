@@ -5,7 +5,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "f5099b2476a8",
+   "131d7f33205f",
    "SELECT MAX(updated_at) AS updated_at FROM settings WHERE lower(key) NOT IN ('cron_rotation_state', 'cron_heavy"
   ]
  ]
