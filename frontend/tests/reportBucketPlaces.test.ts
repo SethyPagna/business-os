@@ -36,7 +36,9 @@ test('a split row prints 4 places in USD and BOTH; the headline default keeps ce
 
 test('formatUsd4 rounds half-up by magnitude to 4 places and groups thousands', () => {
   assert.equal(formatUsd4(1234.56785), '$1,234.5679')
-  assert.equal(formatUsd4(-0.00005), '$-0.0001')
+  assert.equal(formatUsd4(-0.00005), '-$0.0001')
+  assert.equal(formatUsd4(-8), '-$8.0000', 'the sign stands before the symbol')
+  assert.match(fs.readFileSync(new URL('../src/AppContext.tsx', import.meta.url), 'utf8'), /amount < 0 \? '-' : ''\}\$\{usdSymbol\}\$\{Math\.abs\(amount\)/, 'the app-wide dollar formatter does the same')
   assert.equal(formatUsd4(300, '៛'), '៛300.0000')
 })
 

@@ -131,3 +131,12 @@ test('the window draws the border after its panel, and no page sets a width of i
   assert.match(css, /body\[data-beside\] main \{ padding-right: calc\(var\(--beside-width\)/, 'the list is laid out in its own part')
   assert.doesNotMatch(css, /--beside-width:/, 'besideSplit.ts alone says how wide')
 })
+
+test('a border that cannot move is not drawn as one that can', () => {
+  // 800 px beside the menu: both smallest widths fill it.
+  const stuck = splitFor(800, 0.6)
+  assert.equal(stuck.max, stuck.min)
+  assert.ok(splitFor(1200, 0.6).max > splitFor(1200, 0.6).min)
+  const divider = readFileSync(new URL('../src/components/shared/BesideDivider.tsx', import.meta.url), 'utf8')
+  assert.match(divider, /if \(!room \|\| \(split && split\.max <= split\.min\)\) return null/)
+})

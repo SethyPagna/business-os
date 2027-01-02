@@ -174,7 +174,7 @@ async function main() {
   const it = item(stale)
   assert.ok(it, 'a last good visit older than the limit shows the item')
   assert.equal(it.tone, 'danger')
-  assert.equal(it.pageId, 'backup')
+  assert.deepEqual([it.pageId, it.anchor], ['settings', 'hub:settings:backup'])
   assert.equal(it.kind, 'system_backup_missing')
   assert.equal(it.metaParams.hours, staleHours + 8)
   assert.equal(it.labelKey, 'notification_backup_missing')

@@ -50,6 +50,7 @@ import { useIsCompactViewport } from '../../utils/useViewport.ts'
 
 const ManageAnnouncementStripModal = lazyRetry(() => import('./ManagePromotionsModal'), 'catalog-editor-announcement-strip-modal')
 const ABOUT_IMAGE_DESCRIPTION_MAX_LENGTH = 200
+const LOYALTY_ANCHOR = 'hub:promotions:loyalty'
 const ABOUT_TITLE_MAX_LENGTH = 160
 const ABOUT_TEXT_MAX_LENGTH = 4000
 const ABOUT_BLOCKS_MAX = 30
@@ -249,7 +250,7 @@ type CatalogEditorSurfaceContext = {
   getMediaUploadState: (target: string) => CatalogUploadState
   moveAboutBlockBefore: (dragId: string | null, targetId: string) => void
   movePromoItemBefore: (dragId: string | null, targetId: string) => void
-  navigateTo: (page: string) => void
+  navigateTo: (page: string, anchor?: string) => void
   normalizeHexColor: (value: DraftPrimitive, fallback: string) => string
   openFilePicker: (target: string, type: string, label: string) => void
   openPortalImage: (title: string, images: Array<string | null | undefined>, startIndex?: number) => void
@@ -2001,7 +2002,7 @@ function CatalogEditorSurfaceContent() {
                 title={copy('portalMembershipSettings', 'Membership settings')}
                 hint={copy('pointsPageHint', 'Point rules are set in Loyalty Points.')}
               />
-                <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => navigateTo('loyalty_points')}>
+                <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => navigateTo('promotions', LOYALTY_ANCHOR)}>
                   {copy('openPointsPage', 'Open Loyalty Points', 'បើកពិន្ទុសមាជិក')}
                 </button>
             </div>
@@ -2029,7 +2030,7 @@ function CatalogEditorSurfaceContent() {
                 title={copy('reviewQueue', 'Review queue')}
                 hint={copy('reviewQueueMovedHint', 'Customer shares are approved in Loyalty Points.')}
               />
-              <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => navigateTo('loyalty_points')}>
+              <button type="button" className="btn-secondary mt-2 text-sm" onClick={() => navigateTo('promotions', LOYALTY_ANCHOR)}>
                 {copy('openPointsPage', 'Open Loyalty Points', 'បើកពិន្ទុសមាជិក')}
               </button>
             </div>

@@ -641,7 +641,7 @@ async function buildLoyaltySection(env: Env, threshold: number, statementsUsed: 
   return {
     id: 'loyalty',
     label: 'Loyalty',
-    pageId: 'loyalty_points',
+    pageId: 'promotions',
     count: matches.length,
     summary: `${matches.length} customer${matches.length === 1 ? '' : 's'} reached ${threshold}+ points`,
     summaryKey: 'notification_loyalty_summary',
@@ -655,7 +655,8 @@ async function buildLoyaltySection(env: Env, threshold: number, statementsUsed: 
       metaKey: 'notification_loyalty_points_balance',
       metaParams: { balance: customer.balance },
       kind: 'loyalty_points_balance',
-      pageId: 'loyalty_points',
+      pageId: 'promotions',
+      anchor: 'hub:promotions:loyalty',
     })),
     enabledKey: 'notifications_loyalty_enabled',
   }
@@ -789,7 +790,8 @@ function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boole
         meta: 'No off-site copy. Connect in Backup.',
         metaKey: 'notification_drive_off_meta',
         kind: 'system_drive_sync_connect',
-        pageId: 'backup',
+        pageId: 'settings',
+        anchor: 'hub:settings:backup',
       }
     : {
         id: 'system-drive-sync',
@@ -799,7 +801,8 @@ function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boole
         meta: 'No off-site copy',
         metaKey: 'notification_drive_sync_off_meta',
         kind: 'system_drive_sync_disabled',
-        pageId: 'backup',
+        pageId: 'settings',
+        anchor: 'hub:settings:backup',
       }
   // Admin only (the caller passes null for anyone else) and Paid only: the cron record says the backup step has had no complete
   // visit for scheduledBackupStaleHours, i.e. a night was missed or given up. Danger tone: a shop with no backup is one bad day from none.
@@ -813,7 +816,8 @@ function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boole
         metaKey: 'notification_backup_missing_meta',
         metaParams: { hours: backupMissing.hours },
         kind: 'system_backup_missing',
-        pageId: 'backup',
+        pageId: 'settings',
+        anchor: 'hub:settings:backup',
       }
     : null
   const items = [...(missingItem ? [missingItem] : []), ...(driveItem ? [driveItem] : [])]
@@ -821,7 +825,7 @@ function buildSystemSection(driveSyncEnabled: boolean, driveSyncConnected: boole
   return {
     id: 'system',
     label: 'System',
-    pageId: 'backup',
+    pageId: 'settings',
     count: items.length,
     summary: missingItem ? 'Backup needs attention' : 'Google Drive backup needs attention',
     summaryKey: 'notification_system_backup_summary',
@@ -874,10 +878,9 @@ async function buildDeviceApprovalSection(env: Env): Promise<NotificationSection
       metaKey: 'notification_device_new_country',
       metaParams: { previousCountry: parsed.previousCountry || '', newCountry: parsed.newCountry || '' },
       kind: 'security_device_new_country',
-      // Device history lives on the Users > Devices tab (DeviceApprovals.tsx),
-      // not Settings -- there is nothing about devices on the Settings page.
-      pageId: 'users',
-      anchor: 'devices',
+      // Device history lives on Settings > Users > Devices (DeviceApprovals.tsx).
+      pageId: 'settings',
+      anchor: 'hub:settings:users:devices',
     }
   })
 
@@ -890,10 +893,9 @@ async function buildDeviceApprovalSection(env: Env): Promise<NotificationSection
       metaKey: 'notification_device_pending',
       metaParams: { username: entry.username },
       kind: 'security_device_pending',
-      // Same reasoning as countryItems above: the approve/decline controls
-      // are on Users > Devices (DeviceApprovals.tsx), not Settings.
-      pageId: 'users',
-      anchor: 'devices',
+      // The approve/decline controls are there too.
+      pageId: 'settings',
+      anchor: 'hub:settings:users:devices',
     })),
     ...countryItems,
   ]
@@ -903,7 +905,7 @@ async function buildDeviceApprovalSection(env: Env): Promise<NotificationSection
     label: 'Security',
     // Section-level fallback pageId, used when an individual item doesn't
     // set its own -- keep this in sync with the items above.
-    pageId: 'users',
+    pageId: 'settings',
     count: items.length,
     summary: rows.length && countryItems.length
       ? `${rows.length} device${rows.length === 1 ? '' : 's'} waiting for approval, ${countryItems.length} new-country sign-in${countryItems.length === 1 ? '' : 's'}`

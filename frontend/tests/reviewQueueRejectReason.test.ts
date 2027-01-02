@@ -100,7 +100,7 @@ try {
         const field = await openRejectDialog(ctx)
         assert.equal(maxLengthOf(field), MAX, 'the field itself stops at the Worker cap')
         assert.ok(ctx.surface.text().includes(`0/${MAX}`), 'the counter is visible from first paint')
-        assert.ok(ctx.surface.text().includes(baseRow.summary), 'the dialog names the request being rejected')
+        assert.ok(ctx.surface.text().includes(baseRow.summary.replace('Delete fee', packs[lang].review_delete_expense)), 'the dialog names the request being rejected')
         assert.ok(ctx.surface.text().includes(`${words.open} → ${words.rejected}`), 'the dialog shows the status before and after')
         await ctx.surface.type(field, '  Not needed  ')
         assert.ok(ctx.surface.text().includes(`14/${MAX}`), 'the counter follows what is typed')

@@ -40,7 +40,8 @@ export type ReportMoneyPlaces = typeof ACTUAL_USD_DECIMALS | typeof FINANCIAL_CA
 /** A split row's dollar figure at 4 places: `$1,234.5678`. A value that is not a finite number prints as zero, as the cents formatter does, so one bad row never breaks the screen. */
 export function formatUsd4(value: number, symbol = '$'): string {
   const places = FINANCIAL_CALCULATION_DECIMALS
-  return `${symbol}${normalizeInternalMoney(value).toLocaleString('en-US', { minimumFractionDigits: places, maximumFractionDigits: places })}`
+  const amount = normalizeInternalMoney(value)
+  return `${amount < 0 ? '-' : ''}${symbol}${Math.abs(amount).toLocaleString('en-US', { minimumFractionDigits: places, maximumFractionDigits: places })}`
 }
 
 /**

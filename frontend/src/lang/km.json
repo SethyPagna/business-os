@@ -5331,6 +5331,7 @@
   "review_in_inventory": "ពិនិត្យក្នុងស្តុក",
   "review_products": "ពិនិត្យផលិតផល",
   "review_queue": "ជួរត្រួតពិនិត្យ",
+  "review_delete_expense": "លុបចំណាយ",
   "review_queue_hint": "អនុម័ត ឬបដិសេធការផ្លាស់ប្តូរដែលដាក់ស្នើដោយអ្នកប្រើកម្រិតពិនិត្យ។",
   "review_ready": "រួចរាល់សម្រាប់ពិនិត្យ",
   "review_required": "ពិនិត្យ",
