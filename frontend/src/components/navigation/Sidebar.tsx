@@ -590,7 +590,7 @@ export default function Sidebar({ notificationSlot = null, desktopNotificationSl
                 alt={user?.name || 'User'}
                 className="h-8 w-8 rounded-full object-cover"
                 fallback={(
-                  <span className="text-sm font-bold" style={{ color: 'var(--ui-accent)' }}>
+                  <span className="bos-nav-avatar-letter text-sm font-bold" style={{ color: 'var(--ui-accent)' }}>
                     {user?.name?.[0]?.toUpperCase()}
                   </span>
                 )}

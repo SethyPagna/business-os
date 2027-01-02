@@ -580,7 +580,7 @@ export default function SalesListSurface({
                             <div className={`font-semibold ${status === 'cancelled' ? 'line-through text-gray-400' : 'text-gray-900 dark:text-white'}`}>{fmtUSD(totalUsd)}</div>
                             {totalKhr > 0 ? <div className="text-xs text-gray-400">{fmtKHR(totalKhr)}</div> : null}
                             <StillOwed sale={sale} t={t} fmtUSD={fmtUSD} />
-                            <button type="button" className="ml-auto mt-0.5 flex h-9 w-9 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800" aria-label={t('print') || 'Print'} title={t('print') || 'Print'} onClick={(event) => { event.stopPropagation(); setSelectedSale(sale) }}>
+                            <button type="button" className="ml-auto mt-0.5 flex h-9 w-9 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:hover:bg-slate-800" aria-label={t('print') || 'Print'} title={t('print') || 'Print'} onClick={(event) => { event.stopPropagation(); setSelectedSale(sale) }}>
                               <Printer className="h-4 w-4" aria-hidden="true" />
                             </button>
                           </div>
