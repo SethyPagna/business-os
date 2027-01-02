@@ -132,7 +132,7 @@ const LEGACY_SECTION_PATHS: Record<string, string> = {
 export const LEGACY_SECTION_ANCHORS: Record<string, string> = { 'inventory:issues': 'tasks' }
 
 /** A view inside a section with an address of its own, which is kept: Branches' Transfer records are part of its overview. */
-export const SECTION_VIEW_ANCHORS: Record<string, string> = { 'branches:transfers': 'overview' }
+export const SECTION_VIEW_ANCHORS: Record<string, string> = { 'branches:transfers': 'overview', 'settings:users:devices': 'users' }
 
 export function resolveChromeSection(page: string, pathname: string, hash: string, allowed: readonly string[]): string {
   const prefix = `#hub:${page}:`

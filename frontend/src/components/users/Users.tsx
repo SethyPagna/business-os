@@ -706,7 +706,7 @@ export default function Users() {
   useEffect(() => {
     if (!canManage) return
     const applyHashTab = () => {
-      if (window.location.hash === '#devices') setTab('devices')
+      if (['#devices', '#hub:settings:users:devices'].includes(window.location.hash)) setTab('devices')
     }
     applyHashTab()
     window.addEventListener(APP_NAVIGATION_EVENT, applyHashTab)
