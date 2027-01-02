@@ -17,12 +17,8 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "a2379a72ff68",
-   "B| SELECT upper(substr(trim(p.name), 1, 1)) AS initial, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p"
-  ],
-  [
-   "e995d0a8271a",
-   "B| WITH raw AS (SELECT json_group_array(DISTINCT trim(p.brand)) FILTER (WHERE trim(COALESCE(p.brand, '')) <> '"
+   "6e4c49b103d7",
+   "B| WITH raw AS MATERIALIZED (SELECT upper(substr(trim(p.name), 1, 1)) AS initial, COUNT(DISTINCT COALESCE(NULL"
   ]
  ],
  "products-filters-pos-scoped": [
@@ -43,12 +39,8 @@
    "SELECT key, value FROM settings WHERE key IN (?,?,?)"
   ],
   [
-   "a2379a72ff68",
-   "B| SELECT upper(substr(trim(p.name), 1, 1)) AS initial, COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p"
-  ],
-  [
-   "e995d0a8271a",
-   "B| WITH raw AS (SELECT json_group_array(DISTINCT trim(p.brand)) FILTER (WHERE trim(COALESCE(p.brand, '')) <> '"
+   "6e4c49b103d7",
+   "B| WITH raw AS MATERIALIZED (SELECT upper(substr(trim(p.name), 1, 1)) AS initial, COUNT(DISTINCT COALESCE(NULL"
   ]
  ]
 }

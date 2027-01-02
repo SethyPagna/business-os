@@ -581,7 +581,8 @@ async function loadProductFilterFacets(env: Env, query: Record<string, string> =
   // (reported as duplicate/near-duplicate options in the Brand filter).
   // MIN() over each normalized group picks one deterministic casing.
   // The five dropdown lists that share one WHERE (all five, when no filter is set) are ONE scan: the distinct trimmed values of each field, folded by lower(trim) in SQL
-  // exactly as the per-field GROUP BY did (MIN of each group, ordered by its lower-case). The initials are their own grouped read. One db.batch: one D1 call.
+  // exactly as the per-field GROUP BY did (MIN of each group, ordered by its lower-case). The initials join that scan when they share its WHERE, otherwise they are their own grouped read.
+  // One db.batch: one D1 call.
   const facetFields = ['brand', 'category', 'unit', 'supplier', 'tag_label'] as const
   const variantOf = { brand: variants.brands, category: variants.categories, unit: variants.units, supplier: variants.suppliers, tag_label: variants.tags }
   const facetGroups = new Map<string, { variant: ReturnType<typeof buildSearchFilters>; fields: Array<typeof facetFields[number]> }>()
@@ -593,35 +594,44 @@ async function loadProductFilterFacets(env: Env, query: Record<string, string> =
     else facetGroups.set(key, { variant, fields: [field] })
   }
   const groupList = [...facetGroups.values()]
+  const initialsGroup = facetGroups.get(JSON.stringify([joinSql(variants.initials), sql(variants.initials), variants.initials.params]))
+  const INITIAL = 'upper(substr(trim(p.name), 1, 1))'
   const facetRead = (group: typeof groupList[number]) => {
-    const raw = group.fields.map((field) => `json_group_array(DISTINCT trim(p.${field})) FILTER (WHERE trim(COALESCE(p.${field}, '')) <> '') AS ${field}`).join(', ')
-    const folded = group.fields.map((field) => `(SELECT json_group_array(value) FROM (SELECT MIN(j.value) AS value FROM json_each(raw.${field}) j GROUP BY lower(j.value) ORDER BY lower(MIN(j.value)))) AS ${field}`).join(', ')
-    return { sql: `WITH raw AS (SELECT ${raw} FROM products p ${joinSql(group.variant)} ${sql(group.variant)}) SELECT ${folded} FROM raw`, params: group.variant.params }
+    const withInitials = group === initialsGroup
+    const raw = group.fields.map((field) => `json_group_array(DISTINCT trim(p.${field})) FILTER (WHERE trim(COALESCE(p.${field}, '')) <> '') AS ${field}`)
+    const folded = group.fields.map((field) => `(SELECT json_group_array(value) FROM (SELECT MIN(j.value) AS value FROM raw, json_each(raw.${field}) j GROUP BY lower(j.value) ORDER BY lower(MIN(j.value)))) AS ${field}`)
+    if (withInitials) {
+      // A product without a name has no initial, but its brand and the other fields still count.
+      raw.unshift(`${INITIAL} AS initial`, `COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count`)
+      folded.unshift(`(SELECT json_group_array(json_object('initial', initial, 'count', count)) FROM (SELECT initial, count FROM raw WHERE initial <> '' ORDER BY initial)) AS initials`)
+    }
+    return { sql: `WITH raw AS MATERIALIZED (SELECT ${raw.join(', ')} FROM products p ${joinSql(group.variant)} ${sql(group.variant)}${withInitials ? ` GROUP BY ${INITIAL}` : ''}) SELECT ${folded.join(', ')}`, params: group.variant.params }
   }
-  const [initialsRead, ...facetReads] = await db.batch([
-    { sql: `
-      SELECT upper(substr(trim(p.name), 1, 1)) AS initial,
+  const reads = await db.batch([
+    ...groupList.map(facetRead),
+    ...(initialsGroup ? [] : [{ sql: `
+      SELECT ${INITIAL} AS initial,
              COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count
       FROM products p
       ${joinSql(variants.initials)}
       ${sql(variants.initials)}
         AND trim(COALESCE(p.name, '')) <> ''
-      GROUP BY upper(substr(trim(p.name), 1, 1))
+      GROUP BY ${INITIAL}
       ORDER BY initial ASC
-    `, params: variants.initials.params },
-    ...groupList.map(facetRead),
+    `, params: variants.initials.params }]),
   ])
   const lists: Record<string, Array<{ value: string }>> = {}
+  let initials = (initialsGroup ? [] : reads[groupList.length]?.results ?? []) as Array<{ initial: string; count: number }>
   groupList.forEach((group, index) => {
-    const row = (facetReads[index]?.results?.[0] ?? {}) as Record<string, string | null>
+    const row = (reads[index]?.results?.[0] ?? {}) as Record<string, string | null>
     for (const field of group.fields) lists[field] = (JSON.parse(row[field] || '[]') as string[]).map((value) => ({ value }))
+    if (group === initialsGroup) initials = JSON.parse(row.initials || '[]')
   })
   const brands = lists.brand
   const categories = lists.category
   const units = lists.unit
   const suppliers = lists.supplier
   const tags = lists.tag_label
-  const initials = (initialsRead?.results ?? []) as Array<{ initial: string; count: number }>
 
   const values = (rows: Array<{ value: string }> = []) => rows.map((row) => row.value).filter(Boolean)
   return {

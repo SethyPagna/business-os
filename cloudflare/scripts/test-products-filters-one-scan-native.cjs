@@ -137,6 +137,17 @@ async function main() {
     try { await get('/filters') } finally { h.raw.batch = real }
     assert.equal(seen.filter((s) => /MIN\(trim\(p\.(brand|category|unit|supplier|tag_label)\)\)/.test(s)).length, 0, 'no per-field statements')
     assert.equal(seen.filter((s) => /json_group_array\(DISTINCT trim\(p\.brand\)\)/.test(s)).length, 1)
+    assert.equal(seen.filter((s) => /FROM products p/.test(s)).length, 1, 'the initials come from the same scan')
+  })
+
+  await check('a product without a name: its brand is listed, it adds no initial, and no NULL or empty initial is answered', async () => {
+    permit(`INSERT INTO products(id,name,name_key,barcode,unit,brand,category,supplier,tag_label,is_active,is_group,stock_quantity) VALUES (17,'   ','','b17','pcs','Nameless Brand','Cat A','Sup One','new',1,0,0)`)
+    for (const query of ['?unit=pcs', '?unit=pcs&branchId=1']) {
+      const body = await get('/filters' + query)
+      assert.ok(body.brands.includes('Nameless Brand'), query)
+      assert.deepEqual(body.initials, oldInitials(" AND lower(trim(COALESCE(p.unit, ''))) = 'pcs'"), query)
+      assert.ok(body.initials.every((i) => i.initial), query)
+    }
   })
 
   console.log(`\n${process.exitCode ? 'RED' : 'GREEN'} products filters one scan native: ${passed} checks passed`)
