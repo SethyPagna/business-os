@@ -1823,6 +1823,7 @@ export default function Returns({ embedded = false }: { embedded?: boolean }) {
       <div className="mb-3">
         <ToolbarPagerRow
           oneLineFrom="sm"
+          onePage={allVisibleReturns.length <= returnPageSize}
           leading={(
             <div className="flex min-w-0 items-center gap-1">
               <ShiftHistoryModal

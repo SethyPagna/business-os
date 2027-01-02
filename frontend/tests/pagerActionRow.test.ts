@@ -27,4 +27,6 @@ assert.match(toolbarRow, /data-row-pager="" className=\{`col-span-2 [^`]*\$\{sid
 assert.match(toolbarRow, /data-row-leading="" className=\{`col-start-1 row-start-1 /)
 assert.match(toolbarRow, /data-row-trailing="" className=\{`col-start-2 row-start-1 /, 'the buttons stay on the first line')
 assert.match(toolbarRow, /inline-grid w-full/, 'not the phone-wide .grid gap rule')
+assert.ok(toolbarRow.includes("onePage: 'max-sm:hidden'") && toolbarRow.includes("onePage: 'max-[389px]:hidden'"), 'a single page needs no second line where the pager would take one')
+for (const page of ['returns/Returns', 'fees/FeesPage']) assert.match(readFileSync(new URL(`../src/components/${page}.tsx`, import.meta.url), 'utf8'), /onePage=\{/, `${page} says when there is one page`)
 console.log('PASS shared toolbar pager row')

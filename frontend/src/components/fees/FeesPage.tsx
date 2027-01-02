@@ -864,8 +864,9 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
     }] : []),
   ]), [tr, t, typeFilter, typeFilterValues, branchFilter, branches])
 
-  // The phone's day headings pin just under the sticky search block, which is one button row (2.75rem) taller below 390px.
-  const dayHeadingTop = canEditFee || canAddFee ? 'top-[10rem] min-[390px]:top-[7.25rem]' : 'top-[7.25rem]'
+  // The phone's day headings pin just under the sticky search block, which is one pager row (2.75rem) taller below 390px when there are more pages.
+  const onePage = result.total <= pageSize
+  const dayHeadingTop = (canEditFee || canAddFee) && !onePage ? 'top-[10rem] min-[390px]:top-[7.25rem]' : 'top-[7.25rem]'
 
   const pager = (
     <PaginationControls
@@ -961,6 +962,7 @@ export default function FeesPage({ embedded = false }: { embedded?: boolean }) {
         </div>
         <ToolbarPagerRow
           oneLineFrom="phone"
+          onePage={onePage}
           leading={(
             <div className="flex min-w-0 items-center gap-1">
               <ShiftHistoryModal
