@@ -536,7 +536,7 @@ export default function NotesWidget() {
           style={{ touchAction: 'none' }}
           aria-label={label}
           title={label}
-          className="group pointer-events-auto flex cursor-grab items-center gap-1.5 rounded-r-full border border-blue-200 bg-blue-50/95 py-2.5 pl-2 pr-1 text-blue-900 shadow-lg backdrop-blur transition-[padding-right,transform] duration-150 hover:pr-3 focus-visible:pr-3 active:cursor-grabbing dark:border-blue-900/50 dark:bg-blue-950/90 dark:text-blue-100"
+          className="group pointer-events-auto flex cursor-grab items-center gap-1.5 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10 rounded-r-full border border-blue-200 bg-blue-50/95 py-2.5 pl-2 pr-1 text-blue-900 shadow-lg backdrop-blur transition-[padding-right,transform] duration-150 hover:pr-3 focus-visible:pr-3 active:cursor-grabbing dark:border-blue-900/50 dark:bg-blue-950/90 dark:text-blue-100"
         >
           <StickyNote className="h-3.5 w-3.5 flex-shrink-0" />
           <span className="max-w-0 overflow-hidden whitespace-nowrap text-xs font-semibold opacity-0 transition-[max-width,opacity] duration-150 group-hover:max-w-[8rem] group-hover:opacity-100 group-focus-visible:max-w-[8rem] group-focus-visible:opacity-100">

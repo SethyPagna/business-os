@@ -479,12 +479,12 @@ export default function FilterMenu({
             // is bumped to match, so it stays visibly a step above the
             // (now bigger) default rather than collapsing to the same size.
             iconOnly
-              ? `relative inline-flex shrink-0 items-center justify-center rounded-xl border transition-colors ${large ? 'h-10 w-10' : 'h-9 w-9'} ${triggerClassName} ${
+              ? `relative inline-flex shrink-0 items-center justify-center rounded-xl border [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10 transition-colors ${large ? 'h-10 w-10' : 'h-9 w-9'} ${triggerClassName} ${
                   activeCount > 0
                     ? 'border-primary-700 bg-primary-600 text-white shadow-sm'
                     : 'border-slate-300 bg-white text-slate-700 shadow-sm hover:border-primary-400 hover:text-primary-800 hover:bg-primary-50/60 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-primary-500 dark:hover:text-primary-300 dark:hover:bg-slate-700/80'
                 }`
-              : `inline-flex shrink-0 items-center gap-1.5 rounded-xl border font-semibold transition-colors ${
+              : `inline-flex shrink-0 items-center gap-1.5 rounded-xl border [@media(pointer:coarse)]:min-h-10 font-semibold transition-colors ${
                   large ? 'px-4 py-2.5 text-sm sm:text-base' : 'px-3.5 py-2 text-sm'
                 } ${
                   activeCount > 0

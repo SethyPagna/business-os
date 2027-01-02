@@ -147,7 +147,7 @@ export default function PortalListPage({
               aria-pressed={segment === key}
               data-portal-list-segment={key}
               onClick={() => onSegment(key)}
-              className={`min-h-11 rounded-lg px-4 sm:min-h-9 text-center font-semibold transition ${segment === key ? `${PRODUCT_BAND_CLASS} shadow-sm` : 'border border-transparent text-stone-600 dark:text-neutral-300'}`}
+              className={`min-h-11 rounded-lg px-4 sm:min-h-9 text-center font-semibold transition ${segment === key ? `${PRODUCT_BAND_CLASS} shadow-sm` : 'border border-stone-500 text-stone-600 dark:border-neutral-500 dark:text-neutral-300'}`}
             >
               <span>{label}</span>{count > 0 ? <span translate="no" className="notranslate ml-1.5 text-xs font-medium text-stone-600 dark:text-neutral-300">{count}</span> : null}
             </button>

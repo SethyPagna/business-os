@@ -2033,7 +2033,7 @@ html:not(.dark) button.text-blue-500 { color: #2563eb; }
 .dark button.text-blue-500 { color: #60a5fa; }
 /* The chosen accent may be a dark colour: in the dark theme its button keeps a lighter edge and its words a lighter tone. */
 .dark .btn-primary { border-color: color-mix(in srgb, var(--ui-accent, #9c7a3c) 55%, #fff) !important; }
-.dark .bos-nav-avatar { color: color-mix(in srgb, var(--ui-accent, #9c7a3c) 55%, #fff) !important; }
+.dark :is(.bos-nav-avatar, .bos-nav-avatar-face) { color: color-mix(in srgb, var(--ui-accent, #9c7a3c) 55%, #fff) !important; }
 
 /* An iPhone or iPad zooms the page when a field under 16px is tapped, also when the screen is wider than a phone. */
 @media (pointer: coarse) {
