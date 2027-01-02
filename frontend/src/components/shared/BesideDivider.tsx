@@ -15,7 +15,8 @@ export default function BesideDivider() {
   const [split, setSplit] = useState<Split | null>(null)
   useLayoutEffect(rememberOpenRow)
   useLayoutEffect(() => room ? holdSplit(setSplit) : undefined, [room])
-  if (!room) return null
+  // Both smallest widths fill the room: nothing to drag, and the details' own edge is the border.
+  if (!room || (split && split.max <= split.min)) return null
 
   const percent = (px: number) => split ? Math.round(px / split.room * 100) : undefined
 
