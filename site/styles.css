@@ -337,7 +337,7 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 .plan-fit { margin: 0; display: grid; gap: var(--s-4); padding-block: var(--s-8); border-block: 1px solid var(--line); }
 .plan-fit > div { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--s-8); }
 .plan-fit dt { color: var(--ink-2); }
-.plan-fit dd { margin: 0; font-weight: 600; }
+.plan-fit dd { margin: 0 0 0 auto; font-weight: 600; text-align: end; }
 
 .plan-cards { --cols: 2; }
 @media (min-width: 900px) {
