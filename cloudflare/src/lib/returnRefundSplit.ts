@@ -31,6 +31,11 @@ export function returnDebtLoweredSql(alias: string): string {
       AND ${notPaidSaleSql('debt_sale')}) THEN COALESCE(${alias}.total_refund_usd, 0) ELSE 0 END
     ELSE COALESCE(${alias}.owed_reduction_usd, 0) END)`
 }
+/** What the active customer returns of a sale row aliased `saleAlias` took off its debt: RecordedSaleMoney's refund_usd for a list of sales. */
+export function saleDebtLoweredSql(saleAlias: string): string {
+  return `(SELECT SUM(${returnDebtLoweredSql('debt_return')}) FROM returns debt_return WHERE debt_return.sale_id = ${saleAlias}.id
+      AND COALESCE(debt_return.status, 'completed') <> 'cancelled' AND COALESCE(debt_return.return_scope, 'customer') = 'customer')`
+}
 export type ReturnMoneyColumns = { total_refund_usd?: unknown; total_refund_khr?: unknown; owed_reduction_usd?: unknown; refund_currency?: unknown }
 const finite = (value: unknown): number => Number.isFinite(Number(value)) ? Number(value) : 0
 

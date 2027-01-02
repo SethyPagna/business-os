@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import type { Env } from '../index'
 import { getDb } from '../lib/db'
 import { deliveryPendingSaleSql, notPaidSaleSql } from '../lib/salesStatus'
-import { returnDebtLoweredSql } from '../lib/returnRefundSplit'
+import { saleDebtLoweredSql } from '../lib/returnRefundSplit'
 import { recordedSaleOutstandingUsd, type RecordedSaleMoney } from '../lib/saleStatusResolution'
 import { customerPointsReturnSql, loyaltySaleAccrualSql, loyaltySaleSinceSql, loyaltySubmissionSinceSql, loyaltyAdjustmentSinceSql } from '../lib/customerPointsReturn'
 import { readExpiringProducts } from '../lib/expiryAlerts'
@@ -507,7 +507,7 @@ async function buildSalesSection(env: Env): Promise<NotificationSection | null> 
   const [notPaid, awaitingDelivery] = await Promise.all([
     db.prepare(`
       SELECT id, receipt_number, total_usd, amount_paid_usd, amount_paid_khr, exchange_rate, money_precision_version, calculated_total_usd,
-        (SELECT SUM(${returnDebtLoweredSql('r')}) FROM returns r WHERE r.sale_id = sales.id AND COALESCE(r.status, 'completed') <> 'cancelled' AND COALESCE(r.return_scope, 'customer') = 'customer') AS refund_usd
+        ${saleDebtLoweredSql('sales')} AS refund_usd
       FROM sales
       WHERE ${notPaidSaleSql('sales')}
       ORDER BY created_at DESC LIMIT 50

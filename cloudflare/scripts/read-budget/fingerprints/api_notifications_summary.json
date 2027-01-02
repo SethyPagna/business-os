@@ -33,8 +33,8 @@
    "SELECT pb.id, pb.credit_due_date, pb.supplier_name, pb.lot_code, pb.unit_cost_usd, p.name AS product_name, CAS"
   ],
   [
-   "f92c4adafc7d",
-   "SELECT id, receipt_number, total_usd FROM sales WHERE (sales.sale_status = 'awaiting_payment' OR (sales.sale_s"
+   "a47de4d03d14",
+   "SELECT id, receipt_number, total_usd, amount_paid_usd, amount_paid_khr, exchange_rate, money_precision_version"
   ],
   [
    "0d487e4a6dce",
