@@ -117,7 +117,8 @@ export interface LongPressHandlers {
 }
 
 interface LongPressOptions {
-  onLongPress: () => void
+  // Left out where holding does nothing (no right to select rows): the row still opens on a press, however slow.
+  onLongPress?: () => void
   onClick?: (target: EventTarget | null) => void
   thresholdMs?: number
   moveTolerancePx?: number
@@ -169,6 +170,7 @@ export function createLongPressHandlers(
     state.target = target
     clearTimer()
     state.timerId = window.setTimeout(() => {
+      if (!onLongPress) return
       state.fired = true
       onLongPress()
     }, thresholdMs)

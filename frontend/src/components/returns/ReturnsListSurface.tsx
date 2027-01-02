@@ -341,8 +341,8 @@ export default function ReturnsListSurface({
                           // Inventory/Sales rows.
                           const rowLongPressState = getReturnLongPressState(Number(ret.id))
                           const longPress = createLongPressHandlers(rowLongPressState, {
-                            disabled: !selectionEnabled || selectionModeActive,
-                            onLongPress: () => toggleSelected(ret.id),
+                            disabled: selectionModeActive,
+                            onLongPress: selectionEnabled ? () => toggleSelected(ret.id) : undefined,
                             onClick: (target) => surfacePress(target, () => setDetailRet(ret)),
                           })
                           const handleRowClick = () => {
@@ -502,8 +502,8 @@ export default function ReturnsListSurface({
                     // interactive at a given viewport width).
                     const cardLongPressState = getReturnLongPressState(Number(ret.id))
                     const cardLongPress = createLongPressHandlers(cardLongPressState, {
-                      disabled: !selectionEnabled || selectionModeActive,
-                      onLongPress: () => toggleSelected(ret.id),
+                      disabled: selectionModeActive,
+                      onLongPress: selectionEnabled ? () => toggleSelected(ret.id) : undefined,
                       onClick: (target) => surfacePress(target, () => setDetailRet(ret)),
                     })
                     const handleCardClick = () => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   createLongPressState,
   createLongPressHandlers,
@@ -199,6 +200,30 @@ await runTest('a tap on a copy field still fires the surface tap, because the fi
   handlers.onMouseDown({ clientX: 0, clientY: 0, target: copyField } as unknown as React.MouseEvent)
   handlers.onMouseUp({ currentTarget: surface } as unknown as React.MouseEvent)
   assert.equal(clicked, 1)
+})
+
+await runTest('without a hold action a press opens the row, also a slow one, and a drag still does not', async () => {
+  const state = createLongPressState()
+  let clicked = 0
+  const handlers = createLongPressHandlers(state, { onClick: () => { clicked += 1 }, thresholdMs: 20 })
+  const at = (clientX: number) => ({ clientX, clientY: 0, target: null }) as unknown as React.MouseEvent
+  handlers.onMouseDown(at(0))
+  handlers.onMouseUp(at(0))
+  assert.equal(clicked, 1)
+  handlers.onMouseDown(at(0))
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  handlers.onMouseUp(at(0))
+  assert.equal(clicked, 2)
+  handlers.onMouseDown(at(0))
+  handlers.onMouseMove?.(at(200))
+  handlers.onMouseUp(at(200))
+  assert.equal(clicked, 2)
+})
+
+await runTest('a person without the bulk right still opens a return: only holding is switched off', async () => {
+  const source = readFileSync(new URL('../src/components/returns/ReturnsListSurface.tsx', import.meta.url), 'utf8')
+  assert.equal(source.match(/onLongPress: selectionEnabled \? /g)?.length, 2)
+  assert.doesNotMatch(source, /disabled: !selectionEnabled/)
 })
 
 if (failed > 0) {
