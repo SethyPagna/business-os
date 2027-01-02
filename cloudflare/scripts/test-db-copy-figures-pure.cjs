@@ -274,10 +274,12 @@ async function large() {
   statements.length = 0
   assert.deepEqual((await parts(counted(data), counted(target), 'wide')).map((part) => part.same), [true])
   const wide = statements.filter((one) => !one.sql.startsWith('PRAGMA')).map((one) => data.prepare(one.sql).columns().length)
-  assert.ok(wide.length === 4 && wide.every((n) => n <= 90), `${wide} result columns`)
+  assert.ok(wide.length === 6 && wide.every((n) => n <= 90), `${wide} result columns`)
+  const totals = statements.map((one) => (one.sql.match(/\b(count|sum|min|max)\(/g) || []).length)
+  assert.ok(Math.max(...totals) > 90 && totals.every((n) => n <= 100), `${totals} totals: D1 takes at most 100`)
   target.exec('UPDATE wide SET c95 = 3')
   assert.deepEqual((await parts(driver(data), driver(target), 'wide')).map((part) => part.same), [false])
-  console.log('PASS a 100-column table takes two statements of at most 90 result columns')
+  console.log('PASS a 100-column table takes three statements of at most 90 result columns and 100 totals')
   for (const db of pair) db.close()
 }
 
