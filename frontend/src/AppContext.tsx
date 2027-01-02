@@ -2804,7 +2804,8 @@ export function AppProvider({ children, publicMode = false }: { children: ReactN
 
   // Displayed money rounds to the NEAREST cent (owner, 24 Sep 2026); only a selling price rounds up (normalizePriceValue).
   const fmtUSD = useCallback((n: unknown): string => {
-    return `${usdSymbol}${roundDisplayMoney(n || 0).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 })}`
+    const amount = roundDisplayMoney(n || 0)
+    return `${amount < 0 ? '-' : ''}${usdSymbol}${Math.abs(amount).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 })}`
   }, [usdSymbol])
   // Riel has no decimals (owner); the stored figure is untouched.
   const fmtKHR = useCallback((n: unknown): string => {
