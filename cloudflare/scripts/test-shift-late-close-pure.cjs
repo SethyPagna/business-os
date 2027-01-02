@@ -198,7 +198,7 @@ async function main() {
     const res = await close(w, same, {})
     assert.equal(res.status, 200, JSON.stringify(res.body))
     assert.ok(Math.abs(Date.parse(w.stored(same.id).closed_at) - Date.now()) < 60 * 1000, 'stamped now')
-    assert.equal(w.amendment(same.id).reason, 'Historic manual close', 'the same-day amendment text is unchanged')
+    assert.equal(w.amendment(same.id).reason, 'Manual shift close', 'a same-day close is recorded as an ordinary one')
     assert.ok(!w.review(same.id).some((entry) => entry.code === 'closed_late'))
   })
 

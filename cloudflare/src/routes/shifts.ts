@@ -1812,7 +1812,7 @@ app.post('/:id/close', async (c) => {
   const result = await closeWithFigures(c.env, db, user, shift, closing, { closedAt, recordedAt: new Date().toISOString(),
     countedUsd: countedUsd.value, countedKhr: countedKhr.value,
     additionalUsd: additionalUsd.value, additionalKhr: additionalKhr.value,
-    note: optionalText(body.closing_note), deviceName: c.req.header('X-Device-Name') || null, reason: reason ? lateAmendmentReason(reason) : 'Historic manual close', request: mutationRequest(body, id),
+    note: optionalText(body.closing_note), deviceName: c.req.header('X-Device-Name') || null, reason: reason ? lateAmendmentReason(reason) : 'Manual shift close', request: mutationRequest(body, id),
     timeReview: await closeTimeReview(c.env, shift, timing, reviewerName(user), reviewMemo, reason ?? undefined) }, reviewMemo)
   if (!result.changed || !result.shift) return c.json({ error: 'Shift changed concurrently. Reload and try again.' }, 409)
   const telegramConfig = loadTelegramConfig(c.env)
