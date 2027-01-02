@@ -246,6 +246,20 @@ async function main() {
     assert.equal(snapshot(f), before)
   })
 
+  await check('a damaged unit sold or thrown away afterwards took nothing from the shelf and is never named; stock taken off the shelf as damaged is', async () => {
+    const f = fresh()
+    const { movementId, batchId } = await receive(f, 'blocker-held-001', 10)
+    const sold = sell(f, batchId, 8, '20261004-130000')
+    const row = (type, quantity, reference) => seedStockFixture(f.sql, () => Number(f.sql.prepare(`INSERT INTO inventory_movements(product_id,product_name,branch_id,branch_name,movement_type,quantity,reference_id,batch_id)
+      VALUES(1,'Serum',1,'Shop',?,?,?,?)`).run(type, quantity, reference, batchId).lastInsertRowid))
+    for (const held of [['damage_out', -1, sold.sale], ['write_off', 1, 'damaged_lot:1'], ['write_off', 1, 77], ['write_off', 1, 'revert:5']]) row(...held)
+    const revert = async () => { const answer = await send(f, 'POST', `/api/inventory/movements/${movementId}/revert`, {}); assert.equal(answer.status, 400, JSON.stringify(answer.json)); return answer.json.blocker }
+    const named = await revert()
+    assert.deepEqual([named.movement_id, named.count, named.total_qty], [sold.movement, 1, 8])
+    const hold = row('damage_out', 1, null)
+    assert.equal((await revert()).movement_id, hold)
+  })
+
   await check('Undo of a line edit after a sale: refused, names the sale; with no blocker the reversal is exact', async () => {
     const f = fresh()
     const { movementId, batchId } = await receive(f, 'blocker-undo-001', 10)

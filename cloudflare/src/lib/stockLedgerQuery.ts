@@ -155,6 +155,21 @@ export function movementSignedQuantitySql(movement: string): string {
   return `CASE WHEN ${movementIsOutSql(movement)} THEN -ABS(COALESCE(${movement}.quantity, 0)) ELSE ${movementMagnitudeSql(movement)} END`
 }
 
+/**
+ * What a movement did to the SHELF (branch_stock, products.stock_quantity): its signed quantity, or 0 when it moved damaged
+ * goods only. Those are held apart (damaged_stock_lots), and the stored columns say so: damage_in and damage_reversal always;
+ * damage_out below zero (a damaged unit sold; above zero is stock taken off the shelf to be held); write_off of a held lot
+ * ('damaged_lot:<id>'), of a return (its bare id) or of a return's redo ('revert:<id>'). Any other write_off left the shelf.
+ * ops/queries/health-movement-balance*.sql carry the same rule.
+ */
+export function movementShelfQuantitySql(movement: string): string {
+  return `CASE WHEN ${movement}.movement_type IN ('damage_in', 'damage_reversal')
+    OR (${movement}.movement_type = 'damage_out' AND COALESCE(${movement}.quantity, 0) < 0)
+    OR (${movement}.movement_type = 'write_off' AND ${movement}.reference_id <> '' AND (${movement}.reference_id LIKE 'damaged_lot:%'
+      OR ${movement}.reference_id LIKE 'revert:%' OR CAST(${movement}.reference_id AS TEXT) NOT GLOB '*[^0-9]*'))
+    THEN 0 ELSE ${movementSignedQuantitySql(movement)} END`
+}
+
 // A movement's INSTANT, for ordering. inventory_movements.created_at is a mix
 // of 'YYYY-MM-DD HH:MM:SS' (CURRENT_TIMESTAMP writers) and ISO
 // 'YYYY-MM-DDTHH:MM:SS.sssZ' (writers that stamp from JS). As raw strings an
@@ -210,7 +225,7 @@ function transferLegSql(movement: string): string {
 // MOVEMENT_STOCK_BALANCES_SQL below is pinned equal to it.
 export function movementStockAfterSql(movement: string, product: string): string {
   return `COALESCE(${product}.stock_quantity, 0) - COALESCE((
-        SELECT SUM(${movementSignedQuantitySql('mn')})
+        SELECT SUM(${movementShelfQuantitySql('mn')})
         FROM inventory_movements mn
         WHERE mn.product_id = ${movement}.product_id
           AND mn.created_at >= ${movementSeekFloorSql(movement)}
@@ -220,17 +235,17 @@ export function movementStockAfterSql(movement: string, product: string): string
       ), 0)`
 }
 
-/** What the movement did to the product's TOTAL: its own signed quantity, or for a transfer leg the net of every leg of that transfer on the product. */
+/** What the movement did to the product's TOTAL: its own shelf quantity, or for a transfer leg the net of every leg of that transfer on the product. */
 export function movementTotalDeltaSql(movement: string): string {
   return `CASE WHEN ${transferLegSql(movement)} THEN COALESCE((
-        SELECT SUM(${movementSignedQuantitySql('mt')})
+        SELECT SUM(${movementShelfQuantitySql('mt')})
         FROM inventory_movements mt
         WHERE mt.product_id = ${movement}.product_id
           AND mt.created_at >= ${movementSeekFloorSql(movement)}
           AND mt.created_at < COALESCE(date(${movement}.created_at, '+2 day'), '9999')
           AND ${transferLegSql('mt')}
           AND ${movementInstantSql('mt')} = ${movementInstantSql(movement)}
-      ), 0) ELSE ${movementSignedQuantitySql(movement)} END`
+      ), 0) ELSE ${movementShelfQuantitySql(movement)} END`
 }
 
 /**
@@ -282,7 +297,7 @@ export const MOVEMENT_STOCK_BALANCES_SQL = `
     ),
     span AS (
       SELECT mn.id, mn.product_id, mn.branch_id,
-             ${movementSignedQuantitySql('mn')} AS signed_quantity,
+             ${movementShelfQuantitySql('mn')} AS signed_quantity,
              ${movementInstantSql('mn')} AS instant,
              CASE WHEN ${transferLegSql('mn')} THEN 1 ELSE 0 END AS transfer_leg
       FROM scope s

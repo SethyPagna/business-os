@@ -23,7 +23,7 @@
 // uses idx_inventory_movements_batch (batch_id = ? satisfies its
 // IS NOT NULL predicate), the branch lookup idx_inventory_movements_product_created_pg.
 import type { D1Compat } from './db'
-import { LEDGER_OUT_TYPES } from './stockLedgerQuery'
+import { LEDGER_OUT_TYPES, movementShelfQuantitySql } from './stockLedgerQuery'
 import { movementReferenceSelectSql } from './movementReference'
 import { STOCK_IN_EDIT_REFERENCE_PREFIX, revertChainOpenSql } from './stockInSessionsQuery'
 
@@ -60,6 +60,8 @@ type BlockerRow = {
 
 const OUT_LIST = LEDGER_OUT_TYPES.map((type) => `'${type}'`).join(', ')
 const OUT_TYPES = new Set<string>(LEDGER_OUT_TYPES)
+// Every caller of findConsumingBlocker was short of SHELF stock: a damaged unit sold or thrown away took none of it.
+const TOOK_SHELF_STOCK = `m.movement_type IN (${OUT_LIST}) AND ${movementShelfQuantitySql('m')} <> 0`
 
 /** The record family a blocking movement belongs to (pure; pinned by test). */
 export function stockBlockerKind(row: { movement_type: string; reference_id?: unknown; reference_kind?: string | null }): StockBlockerKind {
@@ -113,13 +115,13 @@ export async function findConsumingBlocker(db: D1Compat, input: {
     if (input.batchId != null && input.batchId > 0) {
       const lotRow = await db.prepare(`${SELECT_BLOCKER}
         WHERE m.batch_id = @lot AND m.branch_id = @branch AND m.id > @after AND m.quantity <> 0
-          AND m.movement_type IN (${OUT_LIST}) AND ${STANDING}
+          AND ${TOOK_SHELF_STOCK} AND ${STANDING}
         ORDER BY m.id DESC LIMIT 1`).get<BlockerRow>(params)
       if (lotRow) return details('consumed', lotRow)
     }
     const branchRow = await db.prepare(`${SELECT_BLOCKER}
       WHERE m.product_id = @product AND m.branch_id = @branch AND m.id > @after AND m.quantity <> 0
-        AND m.movement_type IN (${OUT_LIST}) AND ${STANDING}
+        AND ${TOOK_SHELF_STOCK} AND ${STANDING}
       ORDER BY m.id DESC LIMIT 1`).get<BlockerRow>(params)
     return details('consumed', branchRow)
   } catch {

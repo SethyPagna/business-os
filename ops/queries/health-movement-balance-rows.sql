@@ -1,7 +1,7 @@
 -- health-movement-balance-rows: the drill-down for health-movement-balance
 -- (DATA-MATCH DM-05). One row
--- per (product, branch) whose implied opening stock (on-hand minus signed
--- movements, sign by type as the Stock Change ledger derives it) is not 0.
+-- per (product, branch) whose implied opening stock (on-hand minus what the
+-- movements did to the shelf, as the Stock Change ledger works it out) is not 0.
 -- Diff two runs' decrypted files by (product_id, branch_id): a pair whose
 -- implied_opening changed between runs is where stock moved without a movement
 -- (or the reverse) in between; last_movement_id / last_movement_at date it.
@@ -9,9 +9,9 @@
 -- and the branch snapshot, lib/productBatches.ts planReconcileBranchSnapshot):
 -- import_lot_id is the newest lot those writers left at the pair. NULL does not
 -- rule an import out: a snapshot that lowered stock creates no lot.
--- The other two explained sources are counted per pair: merge_rows ('adjustment' rows a
--- product merge wrote onto this keeper) and held_rows / held_remaining (damaged-pool movements
--- and units still held in damaged_stock_lots at the pair); see health-movement-balance.
+-- The other explained source is counted per pair: merge_rows ('adjustment' rows a product merge
+-- wrote onto this keeper); see health-movement-balance. held_rows / held_remaining (damaged-pool
+-- movements and units still held in damaged_stock_lots at the pair) are context and explain nothing.
 -- unbalanced_pairs_total is on every row so a truncated list is visible.
 -- Ids, dates and quantities only.
 -- 6.0.1043: the import-lot and held-pool lookups ran once per unbalanced pair, each scanning every lot, which read 349,382,402
@@ -23,10 +23,14 @@
 -- ops:max-rows-read 257423
 WITH mv AS MATERIALIZED (
   SELECT COALESCE(product_id, -1) AS pid, COALESCE(branch_id, -1) AS bid,
-    SUM(CASE WHEN movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out',
+    SUM(CASE WHEN movement_type IN ('damage_in', 'damage_reversal')
+        OR (movement_type = 'damage_out' AND COALESCE(quantity, 0) < 0)
+        OR (movement_type = 'write_off' AND reference_id <> '' AND (reference_id LIKE 'damaged_lot:%'
+          OR reference_id LIKE 'revert:%' OR CAST(reference_id AS TEXT) NOT GLOB '*[^0-9]*'))
+      THEN 0 ELSE CASE WHEN (movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out',
         'row_move_out', 'move_out', 'write_off', 'damage_out', 'replacement_out', 'out', 'reconciliation_remove', 'delete')
-        OR (movement_type IN ('adjustment', 'damage_reversal') AND COALESCE(quantity, 0) < 0)
-      THEN -ABS(COALESCE(quantity, 0)) ELSE ABS(COALESCE(quantity, 0)) END) AS net,
+        OR (movement_type IN ('adjustment', 'damage_reversal') AND COALESCE(quantity, 0) < 0))
+      THEN -ABS(COALESCE(quantity, 0)) ELSE ABS(COALESCE(quantity, 0)) END END) AS net,
     COUNT(*) AS n, MAX(id) AS last_id,
     SUM(CASE WHEN movement_type IN ('damage_in', 'damage_out', 'damage_reversal') OR COALESCE(reference_id, '') LIKE 'damaged_lot:%' THEN 1 ELSE 0 END) AS held_rows,
     SUM(CASE WHEN movement_type = 'adjustment' AND COALESCE(reason, '') LIKE 'Merged duplicate product %' THEN 1 ELSE 0 END) AS merge_rows

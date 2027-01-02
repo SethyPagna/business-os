@@ -20,7 +20,7 @@
 import type { Env } from '../index'
 import { getDb } from './db'
 import { effectiveLowStockThreshold, LOW_STOCK_SETTING_KEYS, resolveLowStockConfig, type LowStockConfig } from './lowStockSettings'
-import { LEDGER_OUT_TYPES } from './stockLedgerQuery'
+import { movementShelfQuantitySql } from './stockLedgerQuery'
 import { sendTelegramEvent } from './telegram'
 
 export type CrossingTier = 'low' | 'out'
@@ -125,12 +125,10 @@ export const crossingAlertKey = (tier: CrossingTier, branchId: number, productId
 
 // The restock marker counts only REAL INFLOWS: a positive quantity whose movement type is not an outflow. Out-type
 // movements (transfer_out, move_out, remove, ...) are often stored as positive magnitudes, so "quantity > 0" alone
-// would move the marker on an outflow. The outflow list is the Stock Change ledger's own (LEDGER_OUT_TYPES), so the
-// two can never disagree about which way a movement type goes; everything else (add, stock_in, transfer_in, move_in,
-// return, damage_reversal, adjustment ...) is an inflow, exactly as the ledger's In column.
-const OUT_TYPE_LIST = LEDGER_OUT_TYPES.map((type) => `'${type}'`).join(',')
-export const RESTOCK_EPOCH_SQL = `SELECT COALESCE(MAX(id), 0) AS epoch FROM inventory_movements
-  WHERE product_id = @productId AND branch_id = @branchId AND quantity > 0 AND movement_type NOT IN (${OUT_TYPE_LIST})`
+// would move the marker on an outflow. What a row did to the shelf is the Stock Change ledger's own rule, so the two can
+// never disagree: damaged goods that came back are held apart and restock nothing.
+export const RESTOCK_EPOCH_SQL = `SELECT COALESCE(MAX(m.id), 0) AS epoch FROM inventory_movements m
+  WHERE m.product_id = @productId AND m.branch_id = @branchId AND m.quantity > 0 AND ${movementShelfQuantitySql('m')} > 0`
 
 // No sqlite_master probe (6.0.993 removed the same scan from telegram.ts for read budget): when migration 0272 has not landed
 // yet the claim INSERT fails with 'no such table', and recordStockCrossings treats exactly that error as 'nothing to record'.
