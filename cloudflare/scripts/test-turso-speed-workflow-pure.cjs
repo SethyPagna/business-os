@@ -51,7 +51,7 @@ check('the Worker is removed and the test database emptied whatever happened', (
   assert.match(step('Remove the Workers and everything the run made'), /\n {8}if: \$\{\{ always\(\) \}\}\n/)
   assert.match(step('Empty the test database'), /\n {8}if: \$\{\{ always\(\) && env\.MEASURE == 'yes' \}\}\n/)
   assert.match(step('Measure or only remove'), /lane\/turso-go-r4-clean-\*/)
-  for (const one of steps.filter((text) => /deploy\.cjs (?:make|deploy)|COPY_RUN: fill|measure\.cjs/.test(text))) assert.match(one, /if: \$\{\{ env\.MEASURE == 'yes' \}\}/)
+  for (const one of steps.filter((text) => /deploy\.cjs (?:make|deploy)|COPY_RUN: fill|measure\.cjs/.test(text))) assert.match(one, /if: \$\{\{ env\.MEASURE == 'yes'( && env\.WAY_ONLY != 'yes')? \}\}/)
 })
 
 check('nothing is written to Turso before both Workers stand and reach their databases', () => {
