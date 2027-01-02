@@ -632,7 +632,10 @@ async function main() {
     if (process.env.TRACE_HISTORY) console.log(newHistory.log.map((entry, index) => `${index} [${entry.kind}] ${entry.sql.replace(/\s+/g, ' ').slice(0, 150)}`).join('\n'))
     assert.equal(oldHistory.answer.status, 200, JSON.stringify(oldHistory.answer.body))
     assert.equal(newHistory.answer.status, 200)
-    assert.equal(normalizeBody(withoutLossGroups(newHistory.answer.body)), normalizeBody(withUnvaluedUnits(oldHistory.answer.body)), 'the history body')
+    // 6.0.5270: a normal End shift is recorded as 'Manual shift close'; the base wrote the fallback text there. That one text is the only other difference.
+    const oldText = JSON.stringify(oldHistory.answer.body), OLD = '"Historic manual close"', NEW = '"Manual shift close"'
+    assert.equal(oldText.split(OLD).length, 2, 'CONTROL: the base records the close once, with the old text')
+    assert.equal(normalizeBody(withoutLossGroups(newHistory.answer.body)), normalizeBody(withUnvaluedUnits(JSON.parse(oldText.replace(OLD, NEW)))), 'the history body')
     assert.ok(newHistory.answer.body.shift.reconciliation && newHistory.answer.body.amendments.length >= 2, 'CONTROL: a real record with figures and its amendments')
     assert.ok(newHistory.calls <= CEILING, `the history made ${newHistory.calls} calls`)
   })
