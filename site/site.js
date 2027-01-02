@@ -659,7 +659,11 @@ if (typeof document !== 'undefined') {
       plansData.sizes.forEach((size) => {
         const row = el('tr')
         row.appendChild(labelCell(pick(size.label), size.note ? pick(size.note) : null))
-        plansData.plans.forEach((p) => row.appendChild(el('td', 'cell cell-size', pick(size.values[p.key]))))
+        plansData.plans.forEach((p) => {
+          const td = el('td', 'cell cell-size', pick(size.values[p.key]))
+          td.setAttribute('data-plan', p.key)
+          row.appendChild(td)
+        })
         tbody.appendChild(row)
       })
       host.appendChild(tbody)
