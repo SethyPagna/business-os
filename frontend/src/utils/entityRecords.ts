@@ -24,6 +24,7 @@
 import type { ReactNode } from 'react'
 import { buildAuditFieldDiff, formatAuditFieldLabel } from './auditLogFieldDiff.ts'
 import { auditActionLabel, type LabelFn } from './auditVocabulary.ts'
+import { fmtDateTime24 } from './formatters.ts'
 
 export type RecordValue =
   | { state: 'known_value'; value: unknown }
@@ -308,6 +309,7 @@ const ENTITY_FIELD_LABEL_KEYS: Record<string, [string, string]> = {
   // in the Khmer pack too, on a table whose whole job is saying what moved.
   amount_usd: ['amount_usd', 'Amount (USD)'],
   amount_khr: ['amount_khr', 'Amount (KHR)'],
+  fee: ['expense', 'Expense'],
   fee_type: ['fee_type', 'Type'],
   // The rest of an expense's audited columns, in the words the Expenses form
   // and list already show: a delete records every one of them.
@@ -457,8 +459,16 @@ export function entityFieldValue(field: string, value: string, label: LabelFn): 
   if (field === 'marks') {
     return value.replace(/: (none|broken|lost|not set|new) -> (none|broken|lost|not set|removed)(?=; |$)/g, (_, was: string, is: string) => `: ${label(...REASON_MARK_LABEL_KEYS[was])} → ${label(...REASON_MARK_LABEL_KEYS[is])}`)
   }
-  const word = ENTITY_VALUE_LABEL_KEYS[field.split('.').pop() || '']?.[value]
+  const column = field.split('.').pop() || ''
+  // A stored moment is UTC; it reads in shop time like the other times of the page.
+  if (column.endsWith('_at') && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(value)) return fmtDateTime24(value)
+  const word = ENTITY_VALUE_LABEL_KEYS[column]?.[value]
   return word ? label(word[0], word[1]) : value
+}
+
+/** A waiting request's line as the Worker wrote it, its opening words in the reader's language. */
+export function reviewSummaryText(summary: string, label: LabelFn): string {
+  return summary.replace(/^Delete fee(?= #\d)/, () => label('review_delete_expense', 'Delete expense'))
 }
 
 function renderEntityValue(value: RecordValue, ctx: RecordRenderContext, field = ''): string {

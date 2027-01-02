@@ -5335,6 +5335,7 @@
   "review_in_inventory": "Review in inventory",
   "review_products": "Review products",
   "review_queue": "Review Queue",
+  "review_delete_expense": "Delete expense",
   "review_queue_hint": "Approve or reject changes submitted by Review users.",
   "review_ready": "Review ready",
   "review_required": "Review",

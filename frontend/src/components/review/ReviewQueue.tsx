@@ -9,7 +9,7 @@ import PaginationControls, { TopPager } from '../shared/PaginationControls.tsx'
 import { getMessageRequests, sendBackRequest, sendRequestAgain, withdrawRequest, type MessageScope } from './messageRequests.ts'
 import { getHubDestinations, hubAnchor } from '../shared/hubNavigation.ts'
 import { REVIEW_TIER_KEYS } from '../../utils/permissions.ts'
-import { entityFieldLabel, entityFieldValue } from '../../utils/entityRecords.ts'
+import { entityFieldLabel, entityFieldValue, reviewSummaryText } from '../../utils/entityRecords.ts'
 import { buildAuditFieldDiff } from '../../utils/auditLogFieldDiff.ts'
 import type { WaitingDiscount } from '../../api/discountRequestTransport.ts'
 import { discountOutcomeText } from '../../utils/discountRequestText.ts'
@@ -429,7 +429,7 @@ export default function ReviewQueue({ messages = false, returned = 0 }: { messag
     return shown && typeof shown.product === 'string' ? { ...shown, id: row.id, requested_by: row.requested_by_name, created_at: row.created_at } : null
   }
   const discountWords = { t: (key: string) => tr(key, ''), fmtUSD: (amount: number) => fmtUSD ? fmtUSD(amount) : String(amount) }
-  const rowTitle = (row: PendingActionRow): string => row.summary || `${entityFieldLabel(row.entity_type, tr)}${row.entity_id != null ? ` #${row.entity_id}` : ''}`
+  const rowTitle = (row: PendingActionRow): string => reviewSummaryText(row.summary || '', tr) || `${entityFieldLabel(row.entity_type, tr)}${row.entity_id != null ? ` #${row.entity_id}` : ''}`
 
   const pager = messages && (pageNumber > 1 || hasMore) ? (
     <PaginationControls compact rangeAsPageSize editablePageInput={false} totalItemsKnown={false} page={pageNumber} pageSize={MESSAGES_A_PAGE} pageItems={rows.length} hasNext={hasMore && !loading} onPageChange={setPageNumber} t={t} />
