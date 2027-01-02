@@ -11,8 +11,8 @@ import { CopyRefusal, NOT_COPIED_ROWS, quoteIdent, ridColumnFor } from './dbCopy
 
 /** One statement reads at most this many rows of a table. */
 const FIGURE_PART_ROWS = 50_000
-/** D1 answers at most 100 columns: these, the row count and the two row numbers. */
-const COLUMNS_PER_STATEMENT = 87
+/** D1 works out at most 100 totals in one statement: two for each of these, the row count and the two row numbers. */
+const COLUMNS_PER_STATEMENT = 48
 const MOD = 1000000007
 
 async function rowsOf(driver: SqlDriver, sql: string, args: unknown[] = []): Promise<StmtResult['rows']> {

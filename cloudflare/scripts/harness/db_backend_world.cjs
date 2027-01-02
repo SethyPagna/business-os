@@ -94,9 +94,21 @@ const bindable = (values) => values.map((value) => {
   return value instanceof ArrayBuffer ? new Uint8Array(value) : value
 })
 
+// What D1 refuses, so that a statement it would refuse fails here too. `column` also bounds the totals (count, sum, min,
+// max) of one statement. Its documented limit of 32 arguments a function is left out: saving a sale passes more, and D1 takes it.
+const D1_LIMITS = { column: 100, compoundSelect: 5, likePatternLength: 50, sqlLength: 100_000, variableNumber: 100 }
+
+/** Runs `work` under D1's limits; the same database may also stand in for Turso, which has none of them. Node before 24.15 cannot set limits. */
+function underD1Limits(db, work) {
+  if (!db.limits) return work()
+  const before = Object.fromEntries(Object.keys(D1_LIMITS).map((name) => [name, db.limits[name]]))
+  Object.assign(db.limits, D1_LIMITS)
+  try { return work() } finally { Object.assign(db.limits, before) }
+}
+
 /** A D1Database over node:sqlite; `record` receives each call as it is sent. */
 function d1Over(db, record = () => {}) {
-  const run = (sql, values) => {
+  const run = (sql, values) => underD1Limits(db, () => {
     try {
       const statement = db.prepare(sql)
       const before = Number(db.prepare('SELECT total_changes() AS n').get().n)
@@ -108,7 +120,7 @@ function d1Over(db, record = () => {}) {
     } catch (error) {
       throw new Error(`D1_ERROR: ${error.message}`)
     }
-  }
+  })
   const statement = (sql, values) => {
     const send = async () => { record({ kind: 'one', sql, values }); return run(sql, values) }
     return {
