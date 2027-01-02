@@ -149,9 +149,8 @@ async function main() {
   })
 
   await check('the constants the health queries copy still match the Worker source', () => {
-    const { LEDGER_OUT_TYPES } = loadRealLib('stockLedgerQuery.ts')
-    const signed = `CASE WHEN movement_type IN (${LEDGER_OUT_TYPES.map((t) => `'${t}'`).join(', ')}) OR (movement_type IN ('adjustment', 'damage_reversal') AND COALESCE(quantity, 0) < 0) THEN -ABS(COALESCE(quantity, 0)) ELSE ABS(COALESCE(quantity, 0)) END`
-    for (const name of ['health-movement-balance', 'health-movement-balance-rows']) assert.ok(guard.loadQuery(name).sql.includes(signed), `${name} lost the ledger's signed quantity`)
+    const shelf = loadRealLib('stockLedgerQuery.ts').movementShelfQuantitySql('m').replace(/\bm\./g, '').replace(/\s+/g, ' ')
+    for (const name of ['health-movement-balance', 'health-movement-balance-rows']) assert.ok(guard.loadQuery(name).sql.replace(/\s+/g, ' ').includes(shelf), `${name} lost the ledger's shelf quantity`)
     assert.match(fs.readFileSync(path.join(LIB, 'importEngine.ts'), 'utf8'), /notes: 'Received via product import',/)
     assert.match(fs.readFileSync(path.join(LIB, 'productBatches.ts'), 'utf8'), /@receivedAt,1,'Stock reconciled from product import snapshot',/)
     assert.ok(guard.loadQuery('health-movement-balance-rows').sql.includes("pb.notes IN ('Received via product import', 'Stock reconciled from product import snapshot')"))
@@ -315,7 +314,7 @@ async function main() {
       [[1, 1, -1, 3, 4, 5, 5, 1]])
   })
 
-  await check('health-movement-balance counts the explained sources beside the checksum: a merge that carries stock, and the damaged pool', () => {
+  await check('health-movement-balance counts the explained source beside the checksum, a merge that carries stock; damaged goods move nothing', () => {
     const db = migratedDatabase()
     insert(db, 'products', [{ id: 5, name: 'Keeper' }, { id: 8, name: 'Returned damaged' }, { id: 9, name: 'Held' }, { id: 10, name: 'Balanced' },
       { id: 11, name: 'Disposed' }, { id: 12, name: 'Written off' }])
@@ -333,7 +332,7 @@ async function main() {
       move(1, 5, 'add', 5), move(2, 5, 'add', 7), move(3, 5, 'adjustment', 7, { reason: 'Merged duplicate product "Old" (#6) into this product -- review 3' }),
       // a damaged return puts 2 units into the held pool: a ledger row, no branch_stock change
       move(4, 8, 'add', 10), move(5, 8, 'damage_in', 2, { reference_id: '55', reason: 'broken seal' }),
-      // a hold moves 3 units from sellable stock into the pool: -3 in both ledgers, balanced
+      // (and so it is balanced); a hold moves 3 units from sellable stock into the pool: -3 in both ledgers, balanced
       move(6, 9, 'add', 10), move(7, 9, 'damage_out', 3, { reference_id: 'session-1', reason: 'damaged: dropped' }),
       move(8, 10, 'add', 4),
       // a merge-looking reason on a movement that is not an adjustment is not counted
@@ -344,9 +343,9 @@ async function main() {
     ])
     const row = one(db, 'health-movement-balance')
     assert.deepEqual(pick(row, ['products_seen', 'products_unbalanced', 'pairs_unbalanced', 'movement_rows', 'merge_adjustment_rows', 'held_movement_rows', 'held_pool_units']),
-      { products_seen: 6, products_unbalanced: 3, pairs_unbalanced: 3, movement_rows: 14, merge_adjustment_rows: 1, held_movement_rows: 4, held_pool_units: 5 })
+      { products_seen: 6, products_unbalanced: 1, pairs_unbalanced: 1, movement_rows: 14, merge_adjustment_rows: 1, held_movement_rows: 4, held_pool_units: 5 })
     assert.deepEqual(all(db, 'health-movement-balance-rows').map((r) => [r.product_id, r.implied_opening, r.merge_rows, r.held_rows, r.held_remaining]),
-      [[5, -7, 1, 0, 0], [8, -2, 0, 1, 2], [11, 3, 0, 2, 0]], 'each unbalanced pair says which explained source it carries; the balanced hold is absent')
+      [[5, -7, 1, 0, 0]], 'the unbalanced pair says which explained source it carries; the damaged return, the hold and the held unit thrown away are balanced')
   })
 
   await check('health-movement-balance-rows names the newest movement-less products-import lot of a pair, and no other lot', () => {

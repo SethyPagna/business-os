@@ -19,7 +19,11 @@
 -- ops:refused-on-free
 WITH mv AS MATERIALIZED (
   SELECT COALESCE(product_id, -1) AS pid, COALESCE(branch_id, -1) AS bid,
-    SUM(CASE WHEN movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out',
+    SUM(CASE WHEN movement_type IN ('damage_in', 'damage_reversal')
+        OR (movement_type = 'damage_out' AND COALESCE(quantity, 0) < 0)
+        OR (movement_type = 'write_off' AND reference_id <> '' AND (reference_id LIKE 'damaged_lot:%'
+          OR reference_id LIKE 'revert:%' OR CAST(reference_id AS TEXT) NOT GLOB '*[^0-9]*'))
+      THEN 0 WHEN movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_out',
         'row_move_out', 'move_out', 'write_off', 'damage_out', 'replacement_out', 'out')
       THEN -ABS(COALESCE(quantity, 0)) ELSE ABS(COALESCE(quantity, 0)) END) AS net,
     COUNT(*) AS n, MAX(id) AS last_id,

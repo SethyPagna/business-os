@@ -13,11 +13,11 @@
    "SELECT m.batch_id, COUNT(DISTINCT CASE WHEN m.reference_id IS NOT NULL AND CAST(m.reference_id AS TEXT) NOT LI"
   ],
   [
-   "ff8fc8b99ed3",
+   "3c689a9723eb",
    "WITH target AS ( SELECT m.id, m.product_id, m.created_at FROM inventory_movements m WHERE m.id IN (SELECT CAST"
   ],
   [
-   "ba281145ff43",
+   "0953ab822708",
    "SELECT m.id AS origin_id, s.id, s.movement_type, s.quantity, s.batch_id, s.created_at, b.received_at FROM json"
   ]
  ]

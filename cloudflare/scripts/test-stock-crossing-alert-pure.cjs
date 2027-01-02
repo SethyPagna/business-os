@@ -273,7 +273,17 @@ async function main() {
     assert.deepEqual(racing, { crossings: 1, claimed: 0, sent: 0 }, 'an outflow did not move the epoch')
     assert.equal(sent.length, 0)
     for (const type of ledger.LEDGER_OUT_TYPES) assert.ok(alert.RESTOCK_EPOCH_SQL.includes(`'${type}'`), `${type} is excluded from the marker`)
-    for (const type of ['add', 'stock_in', 'transfer_in', 'move_in', 'return', 'adjustment', 'damage_reversal']) assert.ok(!ledger.LEDGER_OUT_TYPES.includes(type), `${type} is an inflow`)
+    for (const type of ['add', 'stock_in', 'transfer_in', 'move_in', 'return', 'adjustment']) assert.ok(!ledger.LEDGER_OUT_TYPES.includes(type), `${type} is an inflow`)
+  })
+
+  await check('a damaged return is no restock: the racing sale of the same crossing stays silent; a unit put back on sale is one', async () => {
+    const d = productRow('Damaged Mist', 12)
+    assert.equal((await sell(311, d, 3)).sent, 1)
+    movement(d, 'damage_in', 1)
+    reset()
+    assert.deepEqual(await hook(313, [line(d, 3)]), { crossings: 1, claimed: 0, sent: 0 }, 'damaged goods did not move the marker')
+    movement(d, 'in', 1)
+    assert.equal((await hook(314, [line(d, 3)])).claimed, 1, 'Restore to sellable did')
   })
 
   await check('a restock followed by another crossing alerts again (a new crossing)', async () => {
