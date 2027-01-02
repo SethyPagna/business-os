@@ -48,7 +48,7 @@ function ActionButtons({ row, tr, canWrite, onAction, compact }: {
     : 'h-7 px-2 text-[11px]'
   const base = `inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border font-medium transition-colors ${size}`
   return (
-    <div className="flex shrink-0 items-center gap-1">
+    <div className="flex flex-wrap items-center gap-1">
       <button
         type="button"
         className={`${base} border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700`}
@@ -77,8 +77,9 @@ function TagPill({ row }: { row: TaggedStockRow }) {
 }
 
 /** Desktop: an ordinary child <tr> in the products table, so the excel-style
- *  columns line up with the sellable rows above it. Only the name rail (tag and
- *  branch) and the quantity carry content -- a held row has no price, no margin
+ *  columns line up with the sellable rows above it. Only the name rail (tag,
+ *  branch and the two actions: the one cell wide enough for them and always in
+ *  view) and the quantity carry content -- a held row has no price, no margin
  *  and no catalog identity of its own. The cells follow the table's chosen
  *  columns: the quantity sits under Stock, or under the last column when Stock
  *  is hidden, or on the name rail when no data column is shown. */
@@ -92,10 +93,7 @@ function TaggedStockDesktopRowComponent({ row, tr, canWrite, onAction, selection
 }) {
   const quantityKey = columnKeys.includes('stock') ? 'stock' : columnKeys[columnKeys.length - 1]
   const quantity = (
-    <div className="flex items-center justify-end gap-2">
-      <span className="tabular-nums text-sm font-semibold text-orange-700 dark:text-orange-300">{row.quantity}</span>
-      <ActionButtons row={row} tr={tr} canWrite={canWrite} onAction={onAction} compact />
-    </div>
+    <span className="tabular-nums text-sm font-semibold text-orange-700 dark:text-orange-300">{row.quantity}</span>
   )
   const pin = `${PINNED_CELL} bg-orange-50 dark:bg-zinc-800`
   return (
@@ -109,8 +107,9 @@ function TaggedStockDesktopRowComponent({ row, tr, canWrite, onAction, selection
             {tr('stock_tagged_not_sellable', 'Not sellable', 'លក់មិនបាន')}
           </span>
           {row.branch_name ? <span className="text-[11px] text-gray-500 dark:text-gray-400">{row.branch_name}</span> : null}
+          {quantityKey ? null : quantity}
+          <ActionButtons row={row} tr={tr} canWrite={canWrite} onAction={onAction} compact />
         </div>
-        {quantityKey ? null : quantity}
       </td>
       {columnKeys.map((key) => (
         <td key={key} className="overflow-hidden px-3 py-2 text-right">{key === quantityKey ? quantity : null}</td>
