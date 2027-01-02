@@ -82,6 +82,21 @@ async function main() {
     check('fresh=1 again with no write in between: nothing is re-read', freshAgain.count.sales + freshAgain.count.imports + freshAgain.count.portal === 0, freshAgain.count)
     check('the recomputed sales section shows the changed sale; the portal entry still does not show the submission yet', !ids(freshPortalNothingMoved.r).includes('portal'), ids(freshPortalNothingMoved.r))
 
+    // 3b. the amount in the bell is what is still owed: a return lowers it, a fully returned sale has nothing to collect
+    const owedRow = (r) => r.json.sections.find((s) => s.id === 'sales')?.items.find((item) => item.id === 'pay-' + saleRow.id)
+    const total = Number((await world.all('SELECT total_usd FROM sales WHERE id = ' + Number(saleRow.id)))[0].total_usd)
+    check('a Not Paid sale shows its whole amount', total > 1 && owedRow(freshPortalNothingMoved.r)?.metaParams.totalUsd === total.toFixed(2), owedRow(freshPortalNothingMoved.r))
+    const addReturn = (number, usd, scope) => world.db.prepare("INSERT INTO returns (return_number, sale_id, status, return_scope, total_refund_usd) VALUES (?, ?, 'completed', ?, ?)").bind(number, saleRow.id, scope, usd).run()
+    await addReturn('BELL-1', 1, 'customer')
+    await addReturn('BELL-2', 1, 'supplier')
+    await bump('sales')
+    const lowered = await read('?fresh=1')
+    check('after a return of 1 the bell shows 1 less, and a supplier return changes nothing', owedRow(lowered.r)?.metaParams.totalUsd === (total - 1).toFixed(2), owedRow(lowered.r))
+    await addReturn('BELL-3', total - 1, 'customer')
+    await bump('sales')
+    const settled = await read('?fresh=1')
+    check('a sale returned in full owes nothing and leaves the bell', owedRow(settled.r) === undefined, owedRow(settled.r))
+
     // 4. a customers write (a portal review or a contact edit), own and non-sale: fresh=1 recomputes the portal section only
     await bump('customers')
     const freshCustomers = await read('?fresh=1')

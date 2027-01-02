@@ -3,6 +3,8 @@ import { Hono } from 'hono'
 import type { Env } from '../index'
 import { getDb } from '../lib/db'
 import { deliveryPendingSaleSql, notPaidSaleSql } from '../lib/salesStatus'
+import { returnDebtLoweredSql } from '../lib/returnRefundSplit'
+import { recordedSaleOutstandingUsd, type RecordedSaleMoney } from '../lib/saleStatusResolution'
 import { customerPointsReturnSql, loyaltySaleAccrualSql, loyaltySaleSinceSql, loyaltySubmissionSinceSql, loyaltyAdjustmentSinceSql } from '../lib/customerPointsReturn'
 import { readExpiringProducts } from '../lib/expiryAlerts'
 import { readLowStockList } from '../lib/lowStockList'
@@ -495,20 +497,28 @@ async function buildSupplierCreditSection(env: Env, days: number): Promise<Notif
   }
 }
 
+/** What a Not Paid sale still owes after part payments and returns; its total when the stored money cannot be read. */
+function owedUsd(sale: RecordedSaleMoney): number {
+  try { return recordedSaleOutstandingUsd(sale) } catch { return Number(sale.total_usd) || 0 }
+}
+
 async function buildSalesSection(env: Env): Promise<NotificationSection | null> {
   const db = getDb(env)
-  const [awaitingPayment, awaitingDelivery] = await Promise.all([
+  const [notPaid, awaitingDelivery] = await Promise.all([
     db.prepare(`
-      SELECT id, receipt_number, total_usd FROM sales
+      SELECT id, receipt_number, total_usd, amount_paid_usd, amount_paid_khr, exchange_rate, money_precision_version, calculated_total_usd,
+        (SELECT SUM(${returnDebtLoweredSql('r')}) FROM returns r WHERE r.sale_id = sales.id AND COALESCE(r.status, 'completed') <> 'cancelled' AND COALESCE(r.return_scope, 'customer') = 'customer') AS refund_usd
+      FROM sales
       WHERE ${notPaidSaleSql('sales')}
       ORDER BY created_at DESC LIMIT 50
-    `).all<{ id: number; receipt_number: string; total_usd: number }>(),
+    `).all<RecordedSaleMoney & { id: number; receipt_number: string }>(),
     db.prepare(`
       SELECT id, receipt_number, total_usd FROM sales
       WHERE ${deliveryPendingSaleSql('sales')}
       ORDER BY created_at DESC LIMIT 50
     `).all<{ id: number; receipt_number: string; total_usd: number }>(),
   ])
+  const awaitingPayment = notPaid.map((sale) => ({ ...sale, owed: owedUsd(sale) })).filter((sale) => sale.owed > 0)
   if (!awaitingPayment.length && !awaitingDelivery.length) return null
 
   const items: NotificationItem[] = [
@@ -517,9 +527,9 @@ async function buildSalesSection(env: Env): Promise<NotificationSection | null> 
       tone: 'warning' as const,
       label: sale.receipt_number || `Sale #${sale.id}`,
       ...(sale.receipt_number ? {} : { labelKey: 'notification_label_sale', labelParams: { id: sale.id } }),
-      meta: `Awaiting payment${SUMMARY_SEPARATOR}$${Number(sale.total_usd || 0).toFixed(2)}`,
+      meta: `Awaiting payment${SUMMARY_SEPARATOR}$${sale.owed.toFixed(2)}`,
       metaKey: 'notification_sales_awaiting_payment',
-      metaParams: { totalUsd: Number(sale.total_usd || 0).toFixed(2) },
+      metaParams: { totalUsd: sale.owed.toFixed(2) },
       kind: 'sales_awaiting_payment',
       pageId: 'sales',
     })),
