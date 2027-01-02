@@ -5,7 +5,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "a5303121cac6",
+   "4f812ef60ce5",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE date(m.created_at, '+7 hours') >"
   ],
   [
@@ -19,7 +19,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "17cb64b23454",
+   "7e8ac6c4699a",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
@@ -33,7 +33,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "b035991927b6",
+   "d2049fa00e41",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
@@ -47,7 +47,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "17cb64b23454",
+   "7e8ac6c4699a",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
@@ -61,7 +61,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "68c60b276335",
+   "cf4878cffd99",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ]
  ],
@@ -71,7 +71,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "545b3e520e43",
+   "e484bfda0e5f",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE NOT (m.movement_type IN ('remove"
   ],
   [
@@ -85,7 +85,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "17cb64b23454",
+   "7e8ac6c4699a",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
@@ -103,7 +103,7 @@
    "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ],
   [
-   "beb949cb1517",
+   "639e339c0a6c",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE NOT (m.movement_type IN ('remove"
   ]
  ],
@@ -117,7 +117,7 @@
    "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ],
   [
-   "0b6202e93d04",
+   "cbf30ce96eea",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE NOT (m.movement_type IN ('remove"
   ]
  ],
@@ -131,7 +131,7 @@
    "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ],
   [
-   "eaff3994ea76",
+   "720190b220b5",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE (m.movement_type IN ('remove', '"
   ]
  ],
@@ -141,7 +141,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "66de6f5346ca",
+   "660c006a13e4",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.branch_id = ?1 ORDER BY m.crea"
   ],
   [
@@ -159,7 +159,7 @@
    "SELECT SUM(CASE WHEN (m.movement_type IN ('remove', 'sale', 'supplier_return', 'return_reversal', 'transfer_ou"
   ],
   [
-   "b7d4b5ea39e4",
+   "5ffa955c2f4d",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m WHERE m.branch_id = ?1 AND NOT (m.move"
   ]
  ],
@@ -169,7 +169,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "17cb64b23454",
+   "7e8ac6c4699a",
    "WITH raw_page AS ( SELECT m.created_at, m.id FROM inventory_movements m ORDER BY m.created_at DESC, m.id DESC "
   ],
   [
@@ -183,7 +183,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fefce751df85",
+   "4d30e53076fd",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -197,7 +197,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "689296372249",
+   "0dde7c7df385",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
@@ -211,7 +211,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fefce751df85",
+   "4d30e53076fd",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -225,7 +225,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "689296372249",
+   "0dde7c7df385",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
@@ -239,7 +239,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fefce751df85",
+   "4d30e53076fd",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -253,7 +253,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "689296372249",
+   "0dde7c7df385",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
@@ -267,7 +267,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fc322e699173",
+   "95ab2cb08d3f",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -285,7 +285,7 @@
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "66c224541f08",
+   "5ecc56621ff7",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -295,7 +295,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fc322e699173",
+   "95ab2cb08d3f",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -313,7 +313,7 @@
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "613db31fcf2e",
+   "a871db21668c",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -323,7 +323,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "fc322e699173",
+   "95ab2cb08d3f",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -341,7 +341,7 @@
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "613db31fcf2e",
+   "a871db21668c",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -351,7 +351,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "f1c2987d0f2d",
+   "ffd890088063",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -369,7 +369,7 @@
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "e8d87ff55654",
+   "f54cd39e512c",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -379,7 +379,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "f1c2987d0f2d",
+   "ffd890088063",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -397,7 +397,7 @@
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "e8d87ff55654",
+   "f54cd39e512c",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -407,7 +407,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "f1c2987d0f2d",
+   "ffd890088063",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -425,7 +425,7 @@
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "e8d87ff55654",
+   "f54cd39e512c",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -435,7 +435,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "f1c2987d0f2d",
+   "ffd890088063",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -453,7 +453,7 @@
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
-   "4130a36023fb",
+   "9e8d74357933",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ],
@@ -463,7 +463,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "dc56dde410a4",
+   "da06345c059b",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -477,7 +477,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "7aba4413f116",
+   "2e650ef24cd6",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')), raw_page AS ( "
   ],
   [
@@ -491,7 +491,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "9a8b3b2e0c10",
+   "b63c18c98135",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -509,7 +509,7 @@
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')) SELECT SUM(CASE"
   ],
   [
-   "638d376e8c07",
+   "760464827e8d",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')), raw_page AS ( "
   ]
  ],
@@ -519,7 +519,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "ed116de08b1b",
+   "cefeb944a0e0",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -537,7 +537,7 @@
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')) SELECT SUM(CASE"
   ],
   [
-   "238a9b95eda6",
+   "0db6eccd33e2",
    "WITH ledger_codes AS MATERIALIZED (SELECT id FROM products WHERE (barcode LIKE ?1 ESCAPE '\\')), raw_page AS ( "
   ]
  ],
@@ -547,7 +547,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "dc56dde410a4",
+   "da06345c059b",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -561,7 +561,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "eb617954a27c",
+   "b067065d4b24",
    "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ],
   [
@@ -575,7 +575,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "dc56dde410a4",
+   "da06345c059b",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -589,7 +589,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "eb617954a27c",
+   "b067065d4b24",
    "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ],
   [
@@ -603,7 +603,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "dc56dde410a4",
+   "da06345c059b",
    "WITH raw_page AS ( SELECT m.created_at FROM inventory_movements m LEFT JOIN products p ON p.id = m.product_id "
   ],
   [
@@ -617,7 +617,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "eb617954a27c",
+   "b067065d4b24",
    "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ],
   [
@@ -631,7 +631,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "9c6beec4cc71",
+   "dc29b526ef3b",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ],
   [
@@ -645,7 +645,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "44b85a55daeb",
+   "6d2c630fba09",
    "WITH ledger_codes AS MATERIALIZED (SELECT rowid AS id FROM products_fts_code WHERE products_fts_code MATCH ?1 "
   ],
   [
@@ -659,7 +659,7 @@
    "SELECT u.id, u.username, u.name, u.organization_id, u.role_id, u.permissions, u.is_active, u.avatar_path, u.up"
   ],
   [
-   "b53124c9b597",
+   "f3798ca7a3f8",
    "WITH ledger_lots AS MATERIALIZED ( SELECT id FROM product_batches INDEXED BY idx_product_batches_supplier_rece"
   ]
  ]

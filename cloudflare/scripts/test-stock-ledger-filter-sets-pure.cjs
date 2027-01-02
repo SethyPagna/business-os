@@ -137,7 +137,8 @@ const OFF = {}
 const ON = { filterSets: true }
 
 // Digests of every statement the builder made for these filters at the base commit 4e0ff6952 (before the switch), computed from that commit's source: OFF must stay equal to them.
-// Since then only the question "is this row stock out" has changed (movementIsOutSql); it is put back in its words of that commit before the digest is taken, so nothing else may differ.
+// Since then only two questions have changed, "is this row stock out" (movementIsOutSql) and "what did it do to the shelf" (movementShelfQuantitySql, then the signed quantity); both are put back in their words
+// of that commit before the digest is taken, so nothing else may differ.
 const GOLDEN = [
   [{}, '4243fbf50f2c5269'], [{ search: 'a' }, '02322f8e3a7e1def'], [{ search: 'Cream', view: 'in' }, 'c520763c950e7fbb'], [{ search: '៨៨០២០០០០០០០៣៥', view: 'out', branchId: 1 }, '10060a9ed353f609'],
   [{ supplierId: 71 }, '3d5a16d22228bc11'], [{ supplierId: 71, view: 'in', branchId: 1, startDate: '2026-10-02', endDate: '2026-10-06' }, '9c0a2e7b8c376837'],
@@ -151,6 +152,7 @@ const offDigest = (mod, filters) => {
   const nullPlan = mod.planStockLedgerKeyset(q, { d: null, i: null, id: 5 })
   let text = JSON.stringify([q.whereSql, q.baseWhereSql, q.countSql, q.rowsSql, q.rowsSqlFromEnd, q.summarySql, q.leanSummarySql, q.rowsSqlWith('', 'offset', true), plan.rowsSql, plan.tailSql, nullPlan.rowsSql, q.params])
   for (const alias of ['m', 'mt', 'mn']) {
+    text = text.replaceAll(JSON.stringify(mod.movementShelfQuantitySql(alias)).slice(1, -1), () => mod.movementSignedQuantitySql(alias))
     const isOut = mod.movementIsOutSql(alias)
     text = text.replaceAll(`NOT ${isOut}`, `${alias}.movement_type NOT IN ${OUT_AT_BASE}`).replaceAll(isOut, `${alias}.movement_type IN ${OUT_AT_BASE}`)
   }
