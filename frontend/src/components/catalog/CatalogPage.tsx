@@ -265,7 +265,7 @@ type UploadAction = {
 type CatalogAppContext = {
   hasPermission: (permission: string) => boolean
   hasFeature: (key: string) => boolean
-  navigateTo: (page: string) => void
+  navigateTo: (page: string, anchor?: string) => void
   saveSettings: (settings: Record<string, unknown>, options?: unknown) => Promise<unknown> | unknown
   notify: (message: string, type?: string) => void
   theme?: string
