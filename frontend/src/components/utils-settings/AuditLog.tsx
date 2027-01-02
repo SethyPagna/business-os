@@ -866,7 +866,7 @@ export default function AuditLog() {
                 type="button"
                 aria-pressed={view.scope === scope}
                 onClick={() => setView((current) => setAuditScope(current, scope, canSeeAllUsers))}
-                className={`min-h-9 min-w-0 rounded-md px-2 text-xs font-semibold transition-colors ${view.scope === scope ? 'bg-white text-blue-700 shadow-sm ring-1 ring-blue-100 dark:bg-slate-700 dark:text-white dark:ring-slate-600' : 'text-slate-500 hover:text-slate-700 dark:text-slate-300 dark:hover:text-white'}`}
+                className={`edge-control min-h-9 min-w-0 rounded-md px-2 text-xs font-semibold transition-colors ${view.scope === scope ? 'bg-white text-blue-700 shadow-sm ring-1 ring-blue-100 dark:bg-slate-700 dark:text-white dark:ring-slate-600' : 'text-slate-500 hover:text-slate-700 dark:text-slate-300 dark:hover:text-white'}`}
               >
                 <span className="detail-scroll-text text-center">{vocab(AUDIT_SCOPE_LABELS[scope][0], AUDIT_SCOPE_LABELS[scope][1])}</span>
               </button>

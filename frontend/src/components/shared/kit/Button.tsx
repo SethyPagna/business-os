@@ -24,7 +24,7 @@ export type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'classNa
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
   primary: 'bg-[var(--ui-accent)] text-[var(--ui-ground)] border border-transparent hover:not-disabled:brightness-[.94] active:not-disabled:brightness-[.88]',
-  secondary: 'bg-[var(--ui-surface)] text-[var(--ui-ink)] border border-[var(--ui-line-2)] hover:not-disabled:bg-[var(--ui-surface-2)]',
+  secondary: 'bg-[var(--ui-surface)] text-[var(--ui-ink)] border border-[var(--ui-control-line)] hover:not-disabled:bg-[var(--ui-surface-2)]',
   ghost: 'bg-transparent text-[var(--ui-ink)] border border-transparent hover:not-disabled:bg-[var(--ui-surface-2)]',
   danger: 'bg-[var(--ui-danger)] text-[var(--ui-ground)] border border-transparent hover:not-disabled:brightness-[.92]',
 }

@@ -1278,7 +1278,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, onLinkTaken, ac
                       <span className="normal-case tracking-normal text-slate-400">{section.items.length}</span>
                     </label>
                     <div className="flex items-center gap-1">
-                      <button type="button" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-white/70 hover:text-slate-700 dark:text-slate-300 dark:hover:bg-slate-700/60 dark:hover:text-white" onClick={() => toggleSectionCollapsed(section.id)}>
+                      <button type="button" className="edge-control inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-white/70 hover:text-slate-700 dark:text-slate-300 dark:hover:bg-slate-700/60 dark:hover:text-white" onClick={() => toggleSectionCollapsed(section.id)}>
                         {customer.collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                         {customer.collapsed ? (t('expand') || 'Expand') : (t('collapse') || 'Collapse')}
                       </button>
@@ -1390,7 +1390,7 @@ function CustomersTab({ t, notify, active = true, initialSearch, onLinkTaken, ac
                     <span className="normal-case tracking-normal text-slate-400">{section.items.length}</span>
                   </label>
                   <div className="flex items-center gap-1">
-                    <button type="button" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-white/70 hover:text-slate-700 dark:text-slate-300 dark:hover:bg-slate-700/60 dark:hover:text-white" onClick={() => toggleSectionCollapsed(section.id)}>
+                    <button type="button" className="edge-control inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-white/70 hover:text-slate-700 dark:text-slate-300 dark:hover:bg-slate-700/60 dark:hover:text-white" onClick={() => toggleSectionCollapsed(section.id)}>
                       {customer.collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                     </button>
                   </div>

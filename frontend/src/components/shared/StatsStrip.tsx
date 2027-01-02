@@ -150,7 +150,7 @@ export default function StatsStrip({
       aria-label={iconOnly ? tr('stats', 'Stats') : undefined}
       title={iconOnly ? tr('stats', 'Stats') : undefined}
       onClick={() => setStatsOpen((current) => !current)}
-      className={`inline-flex h-10 min-h-10 shrink-0 items-center justify-center rounded-lg text-xs font-semibold ${iconOnly ? 'w-10 px-0' : 'gap-1 px-2'} ${statsOpen ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}>
+      className={`edge-control inline-flex h-10 min-h-10 shrink-0 items-center justify-center rounded-lg text-xs font-semibold ${iconOnly ? 'w-10 px-0' : 'gap-1 px-2'} ${statsOpen ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}>
       <BarChart3 className="h-4 w-4 shrink-0" />
       {iconOnly ? null : tr('stats', 'Stats')}
     </button>

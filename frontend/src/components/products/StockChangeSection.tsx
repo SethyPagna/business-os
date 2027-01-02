@@ -1088,10 +1088,10 @@ export default function StockChangeSection({ t, onRegisterActions }: StockChange
         type="button"
         onClick={() => setView(active ? 'all' : kind)}
         title={isIn ? tr(t, 'stock_in', 'Stock In') : tr(t, 'stock_out', 'Stock Out')}
-        className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-semibold transition ${
+        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-semibold transition ${
           isIn
-            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300'
-            : 'bg-rose-50 text-rose-700 dark:bg-rose-900/20 dark:text-rose-300'
+            ? 'border-emerald-600 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300'
+            : 'border-rose-600 bg-rose-50 text-rose-700 dark:border-rose-400 dark:bg-rose-900/20 dark:text-rose-300'
         } ${active ? 'ring-2 ring-inset ' + (isIn ? 'ring-emerald-400 dark:ring-emerald-600' : 'ring-rose-400 dark:ring-rose-600') : 'hover:brightness-95'}`}
       >
         <span aria-hidden="true">{isIn ? '↑' : '↓'}</span>

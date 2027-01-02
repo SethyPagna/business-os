@@ -660,7 +660,7 @@ export default function ReceiptSettings() {
           <div className="flex gap-1">
             {RECEIPT_LANGUAGE_OPTIONS.map((option) => (
               <button key={option.value} type="button" aria-pressed={shownLanguage === option.value} onClick={() => setPreviewLanguage(option.value)}
-                className={`px-2.5 py-1 text-xs rounded-md font-medium ${shownLanguage === option.value ? 'bg-blue-600 text-white' : 'bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+                className={`edge-control px-2.5 py-1 text-xs rounded-md font-medium ${shownLanguage === option.value ? 'bg-blue-600 text-white' : 'bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
                 {t(option.labelKey) || option.label}
               </button>
             ))}

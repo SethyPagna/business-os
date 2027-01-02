@@ -4247,7 +4247,7 @@ export default function POS() {
                 key={mode}
                 type="button"
                 onClick={() => setPersistedCartViewMode(mode)}
-                className={`flex-1 min-h-7 rounded-lg text-xs font-medium transition-colors ${cartViewMode === mode ? 'bg-blue-600 text-white' : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
+                className={`edge-control flex-1 min-h-7 rounded-lg text-xs font-medium transition-colors ${cartViewMode === mode ? 'bg-blue-600 text-white' : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
               >
                 {label}
               </button>

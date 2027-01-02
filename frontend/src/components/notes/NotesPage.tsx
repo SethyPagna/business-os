@@ -171,7 +171,7 @@ export default function NotesPage() {
               disabled={busy}
               aria-label={t('notes_new') || 'New note'}
               title={t('notes_new') || 'New note'}
-              className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50 dark:bg-blue-950 dark:text-blue-300"
+              className="inline-flex items-center gap-1 rounded-full border border-blue-600 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50 dark:border-blue-400 dark:bg-blue-950 dark:text-blue-300"
             >
               <Plus className="h-3.5 w-3.5" />
               {t('notes_new') || 'New note'}

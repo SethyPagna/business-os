@@ -1402,7 +1402,7 @@ export default function Branches({ embedded = false, view, onViewChange, showSec
             t={t}
             leading={tab === 'branches' ? (
               <button type="button" aria-expanded={statsOpen} aria-controls="branch-overview-stats" onClick={() => setStatsOpen((open) => !open)}
-                className={`inline-flex h-10 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold ${statsOpen ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}>
+                className={`edge-control inline-flex h-10 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold ${statsOpen ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900' : 'bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-gray-300'}`}>
                 <BarChart3 className="h-4 w-4" />{tr('stats', 'Stats')}
               </button>
             ) : undefined}

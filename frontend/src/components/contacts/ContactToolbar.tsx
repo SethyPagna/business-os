@@ -36,7 +36,7 @@ export function contactPageActions({ manageLabel, manageItems, add }: {
       {add ? (
         <button
           type="button"
-          className="inline-flex h-10 min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-700 bg-blue-600 px-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:border-blue-800 hover:bg-blue-700 sm:text-sm"
+          className="inline-flex h-10 min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-blue-700 dark:border-blue-400 bg-blue-600 px-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:border-blue-800 hover:bg-blue-700 sm:text-sm"
           onClick={add.onClick}
           title={add.label}
           aria-label={add.label}
