@@ -45,6 +45,8 @@ jobs:
         run: |
           $only = ($env:GITHUB_REF_NAME -clike 'lane/turso-go-r4-clean-*') -or ($env:REMOVE_ONLY -eq 'true')
           "MEASURE=$(if ($only) { 'no' } else { 'yes' })" >> $env:GITHUB_ENV
+          # Fill, bring it back to a real D1, remove: whether the way back works, without the long measuring.
+          "WAY_ONLY=$(if ($env:GITHUB_REF_NAME -clike 'lane/turso-go-r4-way-*') { 'yes' } else { 'no' })" >> $env:GITHUB_ENV
 
       - name: Check that the secrets are set
         env:
@@ -127,7 +129,7 @@ jobs:
         run: node scripts/speed/measure.cjs copy
 
       - name: Measure
-        if: ${{ env.MEASURE == 'yes' }}
+        if: ${{ env.MEASURE == 'yes' && env.WAY_ONLY != 'yes' }}
         working-directory: cloudflare
         timeout-minutes: 80
         env:
