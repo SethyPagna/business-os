@@ -114,6 +114,17 @@ async function main() {
     console.log(`ok  ${name}: ${found.compared} shops equal the plain walk (${found.moved} methods moved, ${found.onlyRefunds} with refunds alone)`)
   }
 
+  // By hand: 12.50 + 28.00 paid in cash. $12.50 back as $5 cash, 20,500 riel (= $5 at 4100) cash and $2.50 ABA; $3 back on the other, no list.
+  // Cash keeps 40.50 - 10 - 3 = 27.50, ABA -2.50, together 25.00 = 40.50 - 15.50. "Refunds" stays with the method of the sale.
+  const hand = world()
+  fill(hand, { sales: [{ id: 1, total: 12.5, status: 'completed', method: 'Cash', paid: 12.5 }, { id: 2, total: 28, status: 'completed', method: 'Cash', paid: 28 }],
+    returns: [{ id: 1, sale: 1, value: 12.5, owed: 0, rate: 4100, list: [{ method: 'Cash', amount_usd: 5, amount_khr: 20500 }, { method: 'ABA', amount_usd: 2.5, amount_khr: 0 }] },
+      { id: 2, sale: 2, value: 3, owed: 0, rate: 4100, list: null }] })
+  const shown = await answers(hand)
+  assert.deepEqual(['cash', 'aba'].map((key) => [shown.grouped.get(key).refund_usd, shown.grouped.get(key).collected_total_usd]), [[15.5, 27.5], [0, -2.5]])
+  assert.equal(shown.total, 25)
+  console.log('ok  by hand: cash kept 27.50, ABA -2.50, together 25.00')
+
   const file = 'src/lib/salesAnalytics.ts'
   const CONTROLS = {
     'the refund stays on the method of the sale': ['usd: ReportExactDecimal.zero().subtract(part.usd) }))]', 'usd: ReportExactDecimal.zero() }))]'],
