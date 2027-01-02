@@ -596,13 +596,14 @@ async function loadProductFilterFacets(env: Env, query: Record<string, string> =
   const groupList = [...facetGroups.values()]
   const initialsGroup = facetGroups.get(JSON.stringify([joinSql(variants.initials), sql(variants.initials), variants.initials.params]))
   const INITIAL = 'upper(substr(trim(p.name), 1, 1))'
+  const PRODUCTS_BY_NAME = `COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT)))`
   const facetRead = (group: typeof groupList[number]) => {
     const withInitials = group === initialsGroup
     const raw = group.fields.map((field) => `json_group_array(DISTINCT trim(p.${field})) FILTER (WHERE trim(COALESCE(p.${field}, '')) <> '') AS ${field}`)
     const folded = group.fields.map((field) => `(SELECT json_group_array(value) FROM (SELECT MIN(j.value) AS value FROM raw, json_each(raw.${field}) j GROUP BY lower(j.value) ORDER BY lower(MIN(j.value)))) AS ${field}`)
     if (withInitials) {
       // A product without a name has no initial, but its brand and the other fields still count.
-      raw.unshift(`${INITIAL} AS initial`, `COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count`)
+      raw.unshift(`${INITIAL} AS initial`, `${PRODUCTS_BY_NAME} AS count`)
       folded.unshift(`(SELECT json_group_array(json_object('initial', initial, 'count', count)) FROM (SELECT initial, count FROM raw WHERE initial <> '' ORDER BY initial)) AS initials`)
     }
     return { sql: `WITH raw AS MATERIALIZED (SELECT ${raw.join(', ')} FROM products p ${joinSql(group.variant)} ${sql(group.variant)}${withInitials ? ` GROUP BY ${INITIAL}` : ''}) SELECT ${folded.join(', ')}`, params: group.variant.params }
@@ -611,7 +612,7 @@ async function loadProductFilterFacets(env: Env, query: Record<string, string> =
     ...groupList.map(facetRead),
     ...(initialsGroup ? [] : [{ sql: `
       SELECT ${INITIAL} AS initial,
-             COUNT(DISTINCT COALESCE(NULLIF(p.name_key, ''), CAST(p.id AS TEXT))) AS count
+             ${PRODUCTS_BY_NAME} AS count
       FROM products p
       ${joinSql(variants.initials)}
       ${sql(variants.initials)}
