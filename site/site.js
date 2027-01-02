@@ -104,7 +104,7 @@ const STRINGS = {
     s_how: 'How',
     s_h1: 'Security',
 
-    limits_h: 'Limits',
+    sizes_h: 'Size and speed',
 
     h_contact: 'Contact us',
     contact_telegram: 'Telegram',
@@ -240,7 +240,7 @@ const STRINGS = {
     s_how: 'របៀប',
     s_h1: 'សុវត្ថិភាព',
 
-    limits_h: 'ដែនកំណត់',
+    sizes_h: 'ទំហំ និងល្បឿន',
 
     h_contact: 'ទាក់ទងមកយើង',
     contact_telegram: 'Telegram',
@@ -469,12 +469,15 @@ if (typeof document !== 'undefined') {
 
   const comingTag = () => el('span', 'tag', t('coming'))
 
-  const limitsList = () => (plansData.limits || [])
-
-  const limitValue = (limit, planKey) => {
-    const v = limit.values[planKey]
-    if (v == null) return '\u2013'
-    return typeof v === 'object' ? pick(v) : String(v)
+  const planSizes = (plan) => {
+    const list = el('dl', 'plan-fit')
+    plansData.sizes.forEach((size) => {
+      const row = el('div')
+      row.appendChild(el('dt', null, pick(size.label)))
+      row.appendChild(el('dd', null, pick(size.values[plan.key])))
+      list.appendChild(row)
+    })
+    return list
   }
 
   const planTile = (plan) => {
@@ -490,6 +493,7 @@ if (typeof document !== 'undefined') {
     li.setAttribute('data-plan', plan.key)
     li.appendChild(oneRow(el('h3', 'plan-name', plan.name)))
     li.appendChild(clamped('p', 'plan-sum clamp-3', pick(plan.summary)))
+    li.appendChild(planSizes(plan))
     li.appendChild(priceBlock(plan))
     const a = el('a', 'btn btn-sec plan-see', t('plan_see'))
     a.href = '#compare'
@@ -644,18 +648,18 @@ if (typeof document !== 'undefined') {
     thead.appendChild(head)
     host.appendChild(thead)
 
-    if (limitsList().length) {
+    if (plansData.sizes.length) {
       const tbody = el('tbody')
       const label = el('tr', 'group')
-      const gh = el('th', null, t('limits_h'))
+      const gh = el('th', null, t('sizes_h'))
       gh.scope = 'rowgroup'
       gh.colSpan = plansData.plans.length + 1
       label.appendChild(gh)
       tbody.appendChild(label)
-      limitsList().forEach((limit) => {
+      plansData.sizes.forEach((size) => {
         const row = el('tr')
-        row.appendChild(labelCell(pick(limit.label), null))
-        plansData.plans.forEach((p) => row.appendChild(el('td', 'cell cell-limit', limitValue(limit, p.key))))
+        row.appendChild(labelCell(pick(size.label), size.note ? pick(size.note) : null))
+        plansData.plans.forEach((p) => row.appendChild(el('td', 'cell cell-size', pick(size.values[p.key]))))
         tbody.appendChild(row)
       })
       host.appendChild(tbody)

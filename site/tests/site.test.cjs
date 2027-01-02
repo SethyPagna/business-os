@@ -122,7 +122,7 @@ if (STR.en.cr_title !== 'Create your shop' || STR.en.cr_line !== 'Online sign-up
 check('links: Create shop box on every page, Marketplace only from an https links.marketplace and in the same tab, BM Shop listed', linkProblems)
 
 const splitProblems = []
-const PLAN_FILE_KEYS = ['currency', 'show_planned', 'plans', 'groups', 'every_plan', 'features', 'limits']
+const PLAN_FILE_KEYS = ['currency', 'show_planned', 'plans', 'groups', 'every_plan', 'features', 'sizes']
 const INFO_FILE_KEYS = ['product', 'contact', 'links', 'shops', 'about']
 if (Object.keys(planFile).join(',') !== PLAN_FILE_KEYS.join(',')) splitProblems.push('plans.json holds ' + Object.keys(planFile).join(','))
 if (Object.keys(infoFile).join(',') !== INFO_FILE_KEYS.join(',')) splitProblems.push('site-info.json holds ' + Object.keys(infoFile).join(','))
@@ -588,12 +588,16 @@ const basic = plans.plans.find((p) => p.key === 'basic')
 if (/website|site/i.test(basic.summary.en) || basic.summary.km.includes('គេហទំព័រ')) tierProblems.push('Basic summary mentions the website')
 if (!/website/i.test(plans.plans.find((p) => p.key === 'pro').summary.en)) tierProblems.push('Pro summary must name the website')
 if (/website/i.test(plans.product.tagline.en) || plans.product.tagline.km.includes('គេហទំព័រ')) tierProblems.push('tagline promises a website to every shop')
-if (!Array.isArray(plans.limits)) tierProblems.push('limits must be a list')
-else plans.limits.forEach((lim) => {
-  if (!bilingual(lim.label)) tierProblems.push('limit label')
-  PLAN_KEYS.forEach((k) => { if (!(lim.values && k in lim.values)) tierProblems.push('limit value for ' + k) })
+if (!Array.isArray(plans.sizes) || !plans.sizes.length) tierProblems.push('sizes must be a list')
+else plans.sizes.forEach((size) => {
+  if (!bilingual(size.label)) tierProblems.push('size label')
+  PLAN_KEYS.forEach((k) => {
+    if (!bilingual(size.values && size.values[k])) tierProblems.push(size.key + ' in words for ' + k)
+    else if (/\p{Nd}/u.test(size.values[k].en + size.values[k].km)) tierProblems.push(size.key + ' names a figure for ' + k)
+  })
 })
-check('plans: website and website editor start at Pro, Basic says nothing about a website, limits is a list', tierProblems)
+if ('limits' in plans) tierProblems.push('the limits of the system are on the public page')
+check('plans: website and website editor start at Pro, Basic says nothing about a website, sizes are words and no limit is published', tierProblems)
 
 const secProblems = []
 const FORBIDDEN_FIELDS = ['evidence', 'confidence', 'proof_shot', 'km_check', 'km_note', 'not_found', 'lead_notes', 'must_show', 'reach']

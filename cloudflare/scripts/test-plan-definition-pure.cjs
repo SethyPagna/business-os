@@ -96,6 +96,9 @@ refused('an unknown status', (d) => { d.features[0].status = 'soon' }, 'unknown 
 refused('an unknown kind', (d) => { d.features[0].kind = 'other' }, 'unknown kind')
 refused('needs that is not a list', (d) => { d.features[0].needs = null }, 'needs must be a list')
 refused('a ladder of one step', (d) => { d.ladders[0].steps = ['reports_core'] }, 'two or more')
+refused('a size with a figure', (d) => { d.sizes[2].values.basic.en = 'Up to 500' }, 'holds a figure')
+refused('a size with a Khmer figure', (d) => { d.sizes[2].values.basic.km = '៥០០' }, 'holds a figure')
+refused('a size missing for a plan', (d) => { delete d.sizes[0].values.max }, 'needs English and Khmer text')
 refused('a limit with no unit', (d) => { d.limits[0].unit = '' }, 'has no unit')
 refused('a limit with an unknown mode', (d) => { d.limits[0].mode = 'warn' }, 'mode must be')
 refused('a limit value for an unknown plan', (d) => { d.limits[0].values.mega = 1 }, 'listed by plan')
@@ -112,7 +115,7 @@ check('the two committed copies are what the build writes', async () => {
   assert.equal(run.status, 0, run.stderr)
 })
 
-check('the page copy: listed plans only, "from" is the lowest of them, a limit shows once it has a number', async () => {
+check('the page copy: listed plans only, "from" is the lowest of them, sizes in words, never a limit', async () => {
   const build = await import(pathToFileURL(path.join(repoRoot, 'ops', 'scripts', 'plans-build.mjs')).href)
   const d = structuredClone(seed)
   d.plans[1].listed = false
@@ -120,7 +123,8 @@ check('the page copy: listed plans only, "from" is the lowest of them, a limit s
   const page = JSON.parse(build.pageCopy(d))
   assert.deepEqual(page.plans.map((p) => p.key), ['basic', 'max', 'ultra'])
   assert.equal(page.features.find((f) => f.key === 'telegram').from, 'max')
-  assert.deepEqual(page.limits.map((l) => l.key), ['staff'])
+  assert.deepEqual(page.sizes.map((s) => Object.keys(s.values)), seed.sizes.map(() => ['basic', 'max', 'ultra']))
+  assert.ok(!('limits' in page))
 })
 
 async function main() {

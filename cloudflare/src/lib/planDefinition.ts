@@ -33,6 +33,13 @@ export type PlanDefinition = {
     readonly note: PlanText | null
   }[]
   readonly ladders: readonly { readonly key: string; readonly label: PlanText; readonly steps: readonly string[] }[]
+  /** Whom a plan suits, in words without figures. This is what the public page shows; `limits` never leave the system. */
+  readonly sizes?: readonly {
+    readonly key: string
+    readonly label: PlanText
+    readonly note: PlanText | null
+    readonly values: Readonly<Record<string, PlanText>>
+  }[]
   readonly limits: readonly {
     readonly key: string
     readonly group: string
@@ -172,6 +179,22 @@ export function validatePlanDefinition(input: unknown, previous?: PlanDefinition
     for (let i = 1; i < steps.length; i += 1) {
       const before = planSets.get(steps[i - 1]) as Set<string>
       for (const plan of planSets.get(steps[i]) as Set<string>) if (!before.has(plan)) bad(`${at}: ${plan} has ${steps[i]} without the step before it`)
+    }
+  }
+
+  if (input.sizes !== undefined) {
+    const sizes = rows('sizes')
+    keysOf('sizes', sizes)
+    for (const size of sizes) {
+      const at = `size ${String(size.key)}`
+      text(`${at} label`, size.label, PLAN_LABEL_MAX)
+      if (size.note !== null) text(`${at} note`, size.note)
+      const values = isRow(size.values) ? size.values : {}
+      if (Object.keys(values).some((k) => !planKeys.has(k))) bad(`${at} values must be listed by plan`)
+      for (const plan of order) {
+        text(`${at} ${plan}`, values[plan], PLAN_LABEL_MAX)
+        if (/\p{Nd}/u.test(JSON.stringify(values[plan] ?? ''))) bad(`${at} ${plan} holds a figure; use words`)
+      }
     }
   }
 

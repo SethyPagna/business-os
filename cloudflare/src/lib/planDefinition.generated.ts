@@ -319,8 +319,8 @@ export const PLAN_DEFINITION = {
       "kind": "base",
       "needs": [],
       "label": {
-        "en": "Three built-in roles",
-        "km": "តួនាទីមានស្រាប់បី"
+        "en": "Ready-made roles",
+        "km": "តួនាទីមានស្រាប់"
       },
       "note": {
         "en": "Administrator, Manager and Employee.",
@@ -577,8 +577,8 @@ export const PLAN_DEFINITION = {
         "branch2"
       ],
       "label": {
-        "en": "More than two branches",
-        "km": "សាខាច្រើនជាងពីរ"
+        "en": "More branches",
+        "km": "សាខាបន្ថែម"
       },
       "note": null
     },
@@ -706,6 +706,115 @@ export const PLAN_DEFINITION = {
         "branch2",
         "branches_more"
       ]
+    }
+  ],
+  "sizes": [
+    {
+      "key": "business",
+      "label": {
+        "en": "Business",
+        "km": "អាជីវកម្ម"
+      },
+      "note": null,
+      "values": {
+        "basic": {
+          "en": "One",
+          "km": "មួយ"
+        },
+        "pro": {
+          "en": "One",
+          "km": "មួយ"
+        },
+        "max": {
+          "en": "One",
+          "km": "មួយ"
+        },
+        "ultra": {
+          "en": "One",
+          "km": "មួយ"
+        }
+      }
+    },
+    {
+      "key": "places",
+      "label": {
+        "en": "Places",
+        "km": "ទីតាំង"
+      },
+      "note": null,
+      "values": {
+        "basic": {
+          "en": "One shop",
+          "km": "ហាងមួយ"
+        },
+        "pro": {
+          "en": "One shop",
+          "km": "ហាងមួយ"
+        },
+        "max": {
+          "en": "With warehouse",
+          "km": "ហាង និងឃ្លាំង"
+        },
+        "ultra": {
+          "en": "With warehouse",
+          "km": "ហាង និងឃ្លាំង"
+        }
+      }
+    },
+    {
+      "key": "range",
+      "label": {
+        "en": "Products",
+        "km": "ផលិតផល"
+      },
+      "note": null,
+      "values": {
+        "basic": {
+          "en": "Hundreds",
+          "km": "រាប់រយ"
+        },
+        "pro": {
+          "en": "Thousands",
+          "km": "រាប់ពាន់"
+        },
+        "max": {
+          "en": "Large range",
+          "km": "ច្រើនប្រភេទ"
+        },
+        "ultra": {
+          "en": "Large range",
+          "km": "ច្រើនប្រភេទ"
+        }
+      }
+    },
+    {
+      "key": "speed",
+      "label": {
+        "en": "Speed",
+        "km": "ល្បឿន"
+      },
+      "note": {
+        "en": "Big lists and reports open faster.",
+        "km": "បញ្ជីធំៗ និងរបាយការណ៍ បើកលឿនជាង។"
+      },
+      "values": {
+        "basic": {
+          "en": "Standard",
+          "km": "ធម្មតា"
+        },
+        "pro": {
+          "en": "Standard",
+          "km": "ធម្មតា"
+        },
+        "max": {
+          "en": "Faster",
+          "km": "លឿនជាង"
+        },
+        "ultra": {
+          "en": "Faster",
+          "km": "លឿនជាង"
+        }
+      }
     }
   ],
   "limits": [

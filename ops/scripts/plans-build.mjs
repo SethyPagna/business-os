@@ -28,8 +28,8 @@ export function pageCopy(def) {
     groups: def.groups,
     every_plan: def.every_plan,
     features: def.features.filter(from).map((f) => ({ key: f.key, group: f.group, label: f.label, from: from(f), status: f.status, note: f.note })),
-    // A limit with no number in any plan has nothing to show.
-    limits: def.limits.filter((l) => plans.some((p) => l.values[p.key] != null)).map((l) => ({ key: l.key, label: l.label, values: l.values })),
+    // Words only: the limits with their figures stay in the system.
+    sizes: (def.sizes ?? []).map((s) => ({ key: s.key, label: s.label, note: s.note, values: Object.fromEntries(plans.map((p) => [p.key, s.values[p.key]])) })),
   }, null, 2) + '\n'
 }
 

@@ -38,7 +38,7 @@
     { "key": "website", "group": "website", "in": ["pro", "max", "ultra"], "status": "built", "kind": "switch", "needs": [], "label": { "en": "Public website with products and prices", "km": "គេហទំព័រសាធារណៈ មានផលិតផល និងតម្លៃ" }, "note": { "en": "Visitors can browse products and prices, search and filter.", "km": "អ្នកទស្សនាអាចមើលផលិតផល តម្លៃ ស្វែងរក និងតម្រង។" } },
     { "key": "site_editor", "group": "website", "in": ["pro", "max", "ultra"], "status": "built", "kind": "switch", "needs": ["website"], "label": { "en": "Website editor", "km": "កម្មវិធីកែសម្រួលគេហទំព័រ" }, "note": { "en": "Edit text, pictures, posts and contact details.", "km": "កែអត្ថបទ រូបភាព ការប្រកាស និងព័ត៌មានទំនាក់ទំនង។" } },
     { "key": "reports_core", "group": "money", "in": ["basic", "pro", "max", "ultra"], "status": "built", "kind": "base", "needs": [], "label": { "en": "Core reports with CSV and print", "km": "របាយការណ៍សំខាន់ៗ ជាមួយ CSV និងការបោះពុម្ព" }, "note": null },
-    { "key": "roles_builtin", "group": "safety", "in": ["basic", "pro", "max", "ultra"], "status": "built", "kind": "base", "needs": [], "label": { "en": "Three built-in roles", "km": "តួនាទីមានស្រាប់បី" }, "note": { "en": "Administrator, Manager and Employee.", "km": "អ្នកគ្រប់គ្រងជាន់ខ្ពស់ អ្នកគ្រប់គ្រង និងបុគ្គលិក។" } },
+    { "key": "roles_builtin", "group": "safety", "in": ["basic", "pro", "max", "ultra"], "status": "built", "kind": "base", "needs": [], "label": { "en": "Ready-made roles", "km": "តួនាទីមានស្រាប់" }, "note": { "en": "Administrator, Manager and Employee.", "km": "អ្នកគ្រប់គ្រងជាន់ខ្ពស់ អ្នកគ្រប់គ្រង និងបុគ្គលិក។" } },
     { "key": "accounts", "group": "customers", "in": ["pro", "max", "ultra"], "status": "planned", "kind": "switch", "needs": ["website"], "label": { "en": "Customer accounts on the website", "km": "គណនីអតិថិជននៅលើគេហទំព័រ" }, "note": null },
     { "key": "loyalty", "group": "customers", "in": ["pro", "max", "ultra"], "status": "partly", "kind": "switch", "needs": [], "label": { "en": "Loyalty points and promotions", "km": "ពិន្ទុសមាជិក និងប្រូម៉ូសិន" }, "note": { "en": "Points at the till; customers cannot see their points yet.", "km": "មានពិន្ទុនៅ POS ប៉ុន្តែអតិថិជនមិនទាន់មើលពិន្ទុរបស់ខ្លួនបានទេ។" } },
     { "key": "telegram", "group": "messages", "in": ["pro", "max", "ultra"], "status": "built", "kind": "switch", "needs": [], "label": { "en": "Telegram messages and commands", "km": "សារ និងពាក្យបញ្ជា Telegram" }, "note": null },
@@ -52,7 +52,7 @@
     { "key": "gdrive", "group": "safety", "in": ["max", "ultra"], "status": "built", "kind": "switch", "needs": ["backup_auto"], "label": { "en": "Google Drive backup copy, without pictures", "km": "ចម្លងបម្រុងទុកទៅ Google Drive ដោយគ្មានរូបភាព" }, "note": null },
     { "key": "reports_all", "group": "money", "in": ["max", "ultra"], "status": "built", "kind": "switch", "needs": ["reports_core"], "label": { "en": "All reports, with Excel export", "km": "របាយការណ៍ទាំងអស់ និងការនាំចេញជា Excel" }, "note": null },
     { "key": "import_history", "group": "setup", "in": ["max", "ultra"], "status": "built", "kind": "switch", "needs": ["import"], "label": { "en": "Import of old sales history", "km": "នាំចូលប្រវត្តិការលក់ចាស់" }, "note": null },
-    { "key": "branches_more", "group": "stock", "in": ["ultra"], "status": "planned", "kind": "switch", "needs": ["branch2"], "label": { "en": "More than two branches", "km": "សាខាច្រើនជាងពីរ" }, "note": null },
+    { "key": "branches_more", "group": "stock", "in": ["ultra"], "status": "planned", "kind": "switch", "needs": ["branch2"], "label": { "en": "More branches", "km": "សាខាបន្ថែម" }, "note": null },
     { "key": "own_brand", "group": "website", "in": ["ultra"], "status": "planned", "kind": "switch", "needs": [], "label": { "en": "Your own name, icon and address", "km": "ឈ្មោះ រូបតំណាង និងអាសយដ្ឋានផ្ទាល់ខ្លួន" }, "note": { "en": "Your own name, icon and web address for the website and the app.", "km": "ឈ្មោះ រូបតំណាង និងអាសយដ្ឋានគេហទំព័រផ្ទាល់ខ្លួន សម្រាប់គេហទំព័រ និងកម្មវិធី" } },
     { "key": "instalments", "group": "selling", "in": ["ultra"], "status": "planned", "kind": "switch", "needs": [], "label": { "en": "Instalment payments", "km": "ការបង់រំលស់" }, "note": null },
     { "key": "online_pay", "group": "selling", "in": ["ultra"], "status": "planned", "kind": "switch", "needs": ["website"], "label": { "en": "Online payment", "km": "ការទូទាត់តាមអ៊ីនធឺណិត" }, "note": null },
@@ -64,6 +64,12 @@
     { "key": "backup", "label": { "en": "Backup", "km": "បម្រុងទុក" }, "steps": ["backup_auto", "gdrive"] },
     { "key": "imports", "label": { "en": "Imports", "km": "ការនាំចូល" }, "steps": ["import", "import_history"] },
     { "key": "branches", "label": { "en": "Branches", "km": "សាខា" }, "steps": ["branch2", "branches_more"] }
+  ],
+  "sizes": [
+    {"key":"business","label":{"en":"Business","km":"អាជីវកម្ម"},"note":null,"values":{"basic":{"en":"One","km":"មួយ"},"pro":{"en":"One","km":"មួយ"},"max":{"en":"One","km":"មួយ"},"ultra":{"en":"One","km":"មួយ"}}},
+    {"key":"places","label":{"en":"Places","km":"ទីតាំង"},"note":null,"values":{"basic":{"en":"One shop","km":"ហាងមួយ"},"pro":{"en":"One shop","km":"ហាងមួយ"},"max":{"en":"With warehouse","km":"ហាង និងឃ្លាំង"},"ultra":{"en":"With warehouse","km":"ហាង និងឃ្លាំង"}}},
+    {"key":"range","label":{"en":"Products","km":"ផលិតផល"},"note":null,"values":{"basic":{"en":"Hundreds","km":"រាប់រយ"},"pro":{"en":"Thousands","km":"រាប់ពាន់"},"max":{"en":"Large range","km":"ច្រើនប្រភេទ"},"ultra":{"en":"Large range","km":"ច្រើនប្រភេទ"}}},
+    {"key":"speed","label":{"en":"Speed","km":"ល្បឿន"},"note":{"en":"Big lists and reports open faster.","km":"បញ្ជីធំៗ និងរបាយការណ៍ បើកលឿនជាង។"},"values":{"basic":{"en":"Standard","km":"ធម្មតា"},"pro":{"en":"Standard","km":"ធម្មតា"},"max":{"en":"Faster","km":"លឿនជាង"},"ultra":{"en":"Faster","km":"លឿនជាង"}}}
   ],
   "limits": [
     { "key": "products", "group": "stock", "unit": "count", "mode": "block", "label": { "en": "Products", "km": "ផលិតផល" }, "values": { "basic": null, "pro": null, "max": null, "ultra": null } },

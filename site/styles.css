@@ -334,6 +334,11 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 .plan-card { padding-bottom: var(--s-16); }
 .plan-card .plan-see { width: 100%; margin-top: auto; }
 .plan-switch { display: grid; width: 100%; margin: 0 0 var(--s-12); position: sticky; top: calc(var(--head-h) + var(--guide-h)); z-index: 5; background: var(--bg); }
+.plan-fit { margin: 0; display: grid; gap: var(--s-4); padding-block: var(--s-8); border-block: 1px solid var(--line); }
+.plan-fit > div { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--s-8); }
+.plan-fit dt { color: var(--ink-2); }
+.plan-fit dd { margin: 0; font-weight: 600; }
+
 .plan-cards { --cols: 2; }
 @media (min-width: 900px) {
   .plan-switch { display: none; }
@@ -411,7 +416,8 @@ html[lang="km"] .plan-card .plan-sum { min-height: calc(3 * 1.7em); }
 .plan-line { margin: var(--s-8) 0 0; color: var(--ink-2); font-size: var(--t-14); }
 .plan-line + .muted:empty { display: none; }
 .cmp tbody tr:not(.group-row):hover > th, .cmp tbody tr:not(.group-row):hover > td { background: var(--accent-soft); }
-.cmp td.cell-limit { font-weight: 600; font-variant-numeric: tabular-nums; }
+.cmp td.cell-size { font-weight: 600; }
+.cmp tr.group th { background: var(--accent-soft); color: var(--accent-ink, var(--accent)); font-weight: 600; text-align: start; }
 .cell-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 var(--s-8); border-radius: var(--r-chip); background: var(--accent-soft); color: var(--accent-ink); font-size: var(--t-12); font-weight: 600; line-height: 1.4; }
 @media (min-width: 900px) {
   .table-scroll { display: block; }
